@@ -1,0 +1,147 @@
+namespace eye
+
+const FLAT: ride.Lab = ride.Lab {}
+
+fn put(speed: f32) -> ride.Ride { ride.Ride.new(FLAT, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed }, 1) }
+
+fn roll_of(l: Look) -> f32 {
+    let f = ride.frame(l.turn)
+    std.f32.atan2(-f.right.y, f.up.y)
+}
+
+test "the horizon tilts with the bike, but less" {
+    let r = put(20.0)
+    let e = Eye.new(r.pose())
+    for _ in 0..180 {
+        r.step(FLAT, hands.Meaning { throttle: 0.4, lean: 1.0 })
+        e.step(r.pose(), 0.0)
+    }
+    let roll = roll_of(e.look)
+    assert roll > 0.35
+    assert roll < 0.60
+    assert roll < r.lean * 0.7
+}
+
+test "the eyes lead into the turn" {
+    let r = put(20.0)
+    let e = Eye.new(r.pose())
+    for _ in 0..150 {
+        r.step(FLAT, hands.Meaning { throttle: 0.4, lean: 1.0 })
+        e.step(r.pose(), 0.3)
+    }
+    let looks = ride.heading_of(ride.frame(e.look.turn).ahead)
+    let goes = ride.heading_of(r.going)
+    assert looks - goes > 0.08
+    assert looks - goes < 0.6
+}
+
+test "the view widens from about 85 to about 105 degrees" {
+    let still = put(0.0)
+    let e = Eye.new(still.pose())
+    let across: f32 = 16.0 / 9.0
+    let wide = 2.0 * std.f32.atan(std.f32.tan(e.look.high(across) * 0.5) * across) * 57.2958
+    assert std.f32.abs(wide - 85.0) < 1.0
+    let full = Look { rush: 1.0, ..e.look }
+    let wider = 2.0 * std.f32.atan(std.f32.tan(full.high(across) * 0.5) * across) * 57.2958
+    assert std.f32.abs(wider - 105.0) < 1.0
+    assert full.high(0.5) > full.high(across)
+}
+
+test "on rough ground the bike pitches and the view hardly does" {
+    let g = ride.Lab { drop: 0.15, shape: .Rough }
+    let r = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 15.0 }, 1)
+    let e = Eye.new(r.pose())
+    let bike: f32 = 0.0
+    let view: f32 = 0.0
+    let nose = r.pose().pitch
+    let sees = ride.frame(e.look.turn).ahead.y
+    for _ in 0..600 {
+        r.step(g, hands.Meaning { throttle: 0.7 })
+        e.step(r.pose(), 0.0)
+        let y = ride.frame(e.look.turn).ahead.y
+        bike += std.f32.abs(r.pose().pitch - nose)
+        view += std.f32.abs(y - sees)
+        nose = r.pose().pitch
+        sees = y
+    }
+    assert view < bike * 0.4
+}
+
+test "a hard landing pushes the head down, and never far" {
+    let g = ride.Lab { shape: .Lip }
+    let r = ride.Ride.new(g, ride.Place { x: 0.0, z: -42.0, heading: 0.0, speed: 20.0 }, 1)
+    let e = Eye.new(r.pose())
+    let lowest: f32 = 9.0
+    for _ in 0..420 {
+        r.step(g, hands.Meaning { throttle: 0.4 })
+        e.step(r.pose(), 0.0)
+        lowest = std.f32.min(lowest, e.look.at.y - r.at.y)
+    }
+    assert lowest < UP - 0.08
+    assert lowest > UP - 0.30
+}
+
+/// Where the bars stand in the view: how far below its middle and to the side, in radians.
+fn bars_in(l: Look) -> (f32, f32) {
+    let b = l.turn.back().apply(l.bars)
+    (std.f32.atan2(-b.y, -b.z), std.f32.atan2(b.x, -b.z))
+}
+
+test "the bars stay in the lower half of the view, in a full lean, a slide and a hard landing" {
+    let lip = ride.Lab { shape: .Lip }
+    for (g, z, want) in [
+        (FLAT, 0.0f32, hands.Meaning { throttle: 0.4, lean: 1.0 }), (FLAT, 0.0f32, hands.Meaning { slide: 1.0, lean: -0.8 }),
+        (lip, -42.0f32, hands.Meaning { throttle: 0.4 }),
+    ] {
+        let r = ride.Ride.new(g, ride.Place { x: 0.0, z, heading: 0.0, speed: 20.0 }, 1)
+        let e = Eye.new(r.pose())
+        for _ in 0..260 {
+            r.step(g, want)
+            e.step(r.pose(), 0.0)
+            let (low, side) = bars_in(e.look)
+            assert low > 0.10
+            assert low < 0.62
+            assert std.f32.abs(side) < 0.45
+        }
+    }
+}
+
+test "being put back does not smear the view across the mountain" {
+    let r = put(20.0)
+    let e = Eye.new(r.pose())
+    r.back = ride.Place { x: 300.0, z: 40.0, heading: 2.0 }
+    let was = e.look
+    r.step(FLAT, hands.Meaning { back: true })
+    e.step(r.pose(), 0.0)
+    assert e.look.going.long() == 0.0
+    assert was.toward(e.look, 0.5).at == e.look.at
+}
+
+test "a head that makes room and glances leaves the bike where it is, and comes back" {
+    let r = put(20.0)
+    let (e, plain) = (Eye.new(r.pose()), Eye.new(r.pose()))
+    let most: f32 = 0.0
+    let was: f32 = 0.0
+    for i in 0..360u32 {
+        r.step(FLAT, hands.Meaning { throttle: 0.4, lean: 0.8 })
+        let near = i >= 120 && i < 200
+        e.makes_room(if near { space.v3(-0.2, -0.2, 0.7) } else { space.ZERO }, if near { 1.0 } else { 0.0 })
+        e.step(r.pose(), 0.0)
+        plain.step(r.pose(), 0.0)
+        // The bars turn with the bike and not with the head.
+        assert e.look.bike.back().after(plain.look.bike).apply(space.AHEAD).minus(space.AHEAD).long() < 0.001
+        let apart = ride.frame(e.look.turn).ahead.minus(ride.frame(plain.look.turn).ahead).long()
+        // Softly: never faster than 0.6 radians a second.
+        assert std.f32.abs(apart - was) < 0.6 * STEP
+        most = std.f32.max(most, apart)
+        was = apart
+    }
+    assert most > 0.10 && most < 0.20
+    assert was < 0.01 && e.look.at.minus(plain.look.at).long() < 0.02
+}
+
+test "a head that nods keeps the bars up for thumbs on the glass" {
+    let l = Look { nod: 0.1, ..Eye.new(put(20.0).pose()).look }
+    let (thumbs, keys) = (l.framed(0.5, true), l.framed(0.5))
+    assert thumbs.turn.back().apply(thumbs.bars).y > keys.turn.back().apply(keys.bars).y + 0.03
+}

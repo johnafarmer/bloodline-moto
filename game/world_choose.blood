@@ -1,0 +1,96 @@
+// Choosing a trail in a step of the world: whether there is anything to choose, where the bike stands meanwhile, and leaving for the other place.
+namespace world
+
+/// For tests: the plain slope can be chosen like a real second place.
+pub const PAIR: u32 = 256
+/// What waits on its stand is drawn as `tools/still.mjs` keeps it: square, without words and without the bike, but with its shade.
+pub const STILL: u32 = 512
+/// The race is counted down as soon as the place is there: somebody chose it in another one.
+pub const AT_ONCE: u32 = 1024
+
+/// Nowhere else to go.
+pub const STAYS: u32 = 4294967295
+
+/// The first two places side by side, or one and the same twice when there is only one. With more than two the others wait until somebody thinks of a way.
+fn choices(flags: u32, here: place.Name) -> choose.Choice {
+    let n = place.number(here)
+    if flags & PAIR != 0 { return choose.between(0, place.SLOPE, n) }
+    if place.MANY < 2 || n > 1 { choose.between(n, n, n) } else { choose.between(0, 1, n) }
+}
+
+fn chooses(w: World) -> bool { w.choice.left != w.choice.right }
+
+/// Whether what draws the other place has to be made.
+pub fn shows_two(w: World) -> bool { chooses(w) || w.flags & STILL != 0 }
+
+/// The place whose picture and best run the page should hand over, or `STAYS` when there is none.
+pub fn wants(w: World) -> u32 { if chooses(w) { w.choice.other() } else { STAYS } }
+
+/// Puts the bike where it waits on its stand, for a place that has a better spot for that than its start.
+fn stand_by(mut w: World) {
+    let .Some(at) = place.stand(w.land[0].place()) else { return }
+    // Set it down on the grade under its wheels in the direction it actually faces.
+    w.pose = ride.Ride.new(w.land[0], ride.Place { heading: at.heading + title.PARKED, ..at }, w.seed).pose()
+    w.posed = w.pose
+}
+
+/// The eye before the waiting bike. While a trail is chosen it keeps still, because the picture of the other place was taken from there. `aside` is an angle.
+fn waits_before(w: World, time: f32, aside: f32) -> eye.Look { title.round(w.land[0], bike_whole_ride.stance(w.pose, 0, FULL, false).at, w.pose.heading, time, aside) }
+
+fn waiting_eye(w: World) -> eye.Look {
+    if w.flags & STILL != 0 { return waits_before(w, 0.0, title.MIDDLE) }
+    let usual = title.aside(across(w))
+    if chooses(w) { waits_before(w, 0.0, w.choice.steps_aside(usual)) } else { waits_before(w, w.race.clock.to_f32() * STEP, usual) }
+}
+
+/// One step of choosing. `start` is what keys or a controller ask for. Answers whether the race begins here. For the other place the page has to go there first.
+fn chosen(mut w: World, start: bool) -> bool {
+    if !w.choice.step(mut w.hands, start, across(w)) { return false }
+    if w.choice.chosen() == w.choice.here { return true }
+    w.goes = w.choice.chosen()
+    false
+}
+
+/// The other place while it is chosen, so that the page can make it before anybody presses Enter.
+@derive(Copy)
+pub struct Soon {
+    /// What the page was told last.
+    told: u32 = STAYS
+    /// Seconds the choice has rested there.
+    rested: f32 = 0.0
+}
+
+const RESTS: f32 = 0.3
+
+/// What the page should hear about it now, `seconds` after the last time. Two places take twice the room on the card. A phone has not got it, and a card that is late already has enough to do.
+pub fn soon(mut w: World, seconds: f32) -> Option<u32> {
+    if !(w.race.phase is .Waiting) {
+        if w.soon.told == STAYS { return .None }
+        w.soon = Soon {}
+        return .Some(STAYS)
+    }
+    let there = w.choice.chosen()
+    if there == w.choice.here || w.flags & POCKET != 0 || w.pace.plain() > 0 {
+        w.soon.rested = 0.0
+        return .None
+    }
+    w.soon.rested += seconds
+    if w.soon.rested < RESTS || w.soon.told == there { return .None }
+    w.soon.told = there
+    .Some(there)
+}
+
+/// Whether keys or a controller lead from the finish back to the choice. Thumbs have a line of their own for that.
+fn leaves(mut w: World, back: bool) -> bool {
+    let escape = w.hands.pressed(stage.ESCAPE)
+    chooses(w) && w.race.phase is .Done && !w.hands.glass && (escape || back && w.hands.has_pad)
+}
+
+/// What stands past the line of blood.
+pub fn scenery(w: World, between: f32) -> Option<choose.Scenery> {
+    if w.apart || w.lens > 0.0 || !(w.race.phase is .Waiting) || !chooses(w) || w.flags & STILL != 0 { return .None }
+    let (here, there) = (place.day(w.land[0].place()).sunlight, place.day(place.numbered(w.choice.other())).sunlight)
+    let tint: [f32; 3] = [0.0; 3]
+    for i in 0..3 { tint[i] = there[i] / here[i] }
+    .Some(choose.Scenery { choice: w.choice, right: w.choice.other() == w.choice.right, turn: waits_before(w, 0.0, title.MIDDLE).turn.back().after(w.was.toward(w.now, between).turn), tint })
+}

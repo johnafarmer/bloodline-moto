@@ -1,0 +1,325 @@
+namespace ride
+
+fn ride_home(seed: u32, name: place.Name, aims: bool) {
+    let w = world.new(seed, world.BLIND, name)
+    while world.rise(mut w) < 1.0 {}
+    world.count(mut w)
+    // Alone on the same trail as the other crude rider tests.
+    w.pack.all.clear()
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    assert !w.set.helps
+    let rider = Follower {}
+    let falls: u32 = 0
+    let brakes: u32 = 0
+    let last = 0u32
+    while w.race.phase is .Riding && w.race.time < 270 * 120 {
+        rider.press(mut w.hands, w.line, w.near, w.pose.speed, w.well.warning, aims)
+        let before = w.well.warning.pooled
+        world.step(mut w)
+        if w.pose.said & SAID_BACK != 0 { last = 0 }
+        if w.well.warning.pooled != before {
+            assert last == 0 || w.race.time - last > 48
+            assert w.pose.air_time == 0.0 && w.pose.landed >= 0.1
+            last = w.race.time
+        }
+        if w.want.front > 0.0 { brakes += 1 }
+        if w.ride.said & ride.SAID_FALL != 0 { falls += 1 }
+    }
+    assert w.race.phase is .Done
+    assert falls <= 3 && brakes > 0
+    // A rider who steers for the middle and brakes only at the pool.
+    if !aims { assert w.race.time <= if name is .Dolomites { 26809 } else { 22184 } }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the line in the Dolomites, seed 3" { ride_home(3, .Dolomites, true) }
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 1 to 3" {
+    for seed in 1u32..4u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 4 to 6" {
+    for seed in 4u32..7u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 7 to 9" {
+    for seed in 7u32..10u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 10 to 12" {
+    for seed in 10u32..13u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 13 to 15" {
+    for seed in 13u32..16u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 16 to 18" {
+    for seed in 16u32..19u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 19 to 21" {
+    for seed in 19u32..22u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in the Dolomites, seeds 22 to 24" {
+    for seed in 22u32..25u32 { ride_home(seed, .Dolomites, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the line in Utah, seed 3" { ride_home(3, .Utah, true) }
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 1 to 3" {
+    for seed in 1u32..4u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 4 to 6" {
+    for seed in 4u32..7u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 7 to 9" {
+    for seed in 7u32..10u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 10 to 12" {
+    for seed in 10u32..13u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 13 to 15" {
+    for seed in 13u32..16u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 16 to 18" {
+    for seed in 16u32..19u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 19 to 21" {
+    for seed in 19u32..22u32 { ride_home(seed, .Utah, false) }
+}
+
+@tag("native")
+test "braking with the blood and aiming at the middle in Utah, seeds 22 to 24" {
+    for seed in 22u32..25u32 { ride_home(seed, .Utah, false) }
+}
+
+priv fn calm(name: place.Name) {
+    let w = world.new(7, world.BLIND | world.AUTO, name)
+    while world.rise(mut w) < 1.0 {}
+    w.pack.all.clear()
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    assert !w.set.helps
+    let thin = 0.0f32
+    while w.race.phase is .Riding && w.race.time < 270 * 120 {
+        let start = w.near.along
+        world.step(mut w)
+        if w.well.pressure == 0.0 { thin += (w.near.along - start).max(0.0) }
+    }
+    assert w.race.phase is .Done
+    assert thin >= 0.90 * w.land[0].trail.length()
+}
+
+@tag("native")
+test "the good rider sees a thin line for nine tenths of the Dolomites" { calm(.Dolomites) }
+
+@tag("native")
+test "the good rider sees a thin line for nine tenths of Utah" { calm(.Utah) }
+
+/// Give the rider half a second once the pool is full. Keep a second bike
+/// there. When the first goes out too fast, see where the second can be
+/// back down to speed by letting go of the gas and pressing the brake.
+priv fn in_time(name: place.Name, restart: f32 = 0.0, boost: bool = false) {
+    let w = world.new(7, world.BLIND | world.AUTO | world.CRUDE, name)
+    while world.rise(mut w) < 1.0 {}
+    w.pack.all.clear()
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    assert !w.set.helps
+    // The rider gets stuck at the first hairpin. Start again farther
+    // down the trail to check the other approaches.
+    if restart > 0.0 {
+        w.near = trail.Near { along: restart, side: 0.0 }
+        w.ride = Ride.new(w.land[0], world.place(w.land[0].trail.at(restart), 12.0), 7)
+        w.ride.nimble = true
+        w.pose = w.ride.pose()
+    }
+    if boost { w.hands.key("ShiftLeft", true) }
+    let furthest = restart
+    let full = 0u32
+    let behind = w.ride
+    let grip = w.grip
+    let from = 0.0f32
+    let outside = false
+    let exits = 0u32
+    while w.race.phase is .Riding && w.race.time < 270 * 120 {
+        world.step(mut w)
+        let s = w.near.along
+        if boost && s < 70.0 { assert w.ride.boost.on && !w.well.warning.pooled }
+        furthest = furthest.max(s)
+        if restart > 0.0 && (s > restart + 860.0 || s < furthest - 90.0) { break }
+        full = if w.well.pressure >= 0.999 { full + 1 } else { 0 }
+        if full == 61 {
+            behind = w.ride
+            grip = w.grip
+            from = s
+        }
+        let m = w.line.at(s)
+        let leaves = !outside && w.near.side.abs() >= m.half
+        outside = w.near.side.abs() >= m.half
+        if !leaves && w.ride.said & SAID_FALL == 0 { continue }
+        if blood_line.forward(w.land[0].trail.at(s), w.pose.going) <= m.speed { continue }
+        exits += 1
+        assert full >= 61
+        let bike = behind
+        let keys = grip
+        let raw = stage.Raw.none()
+        raw.key("KeyS", true)
+        let at = from
+        let rider = Rider.new(GOOD, at, 7)
+        for _ in 0..900 {
+            if bike.speed() <= m.speed || at >= s { break }
+            let hand = keys.step(mut raw)
+            hand.lean = rider.step(w.land[0].trail, bike).lean
+            bike.step(w.land[0], hand)
+            at = w.land[0].trail.near(bike.at.x, bike.at.z, at).along
+            assert !(bike.phase is .Falling) && bike.said & SAID_BACK == 0
+        }
+        assert at <= s && bike.speed() <= m.speed
+    }
+    assert exits > 0
+}
+
+@tag("native")
+test "the pool gives time to brake before a fast exit in the Dolomites" { in_time(.Dolomites) }
+
+@tag("native")
+test "the pool gives time to brake before a fast exit in Utah" { in_time(.Utah) }
+
+@tag("native")
+test "the pool gives time to brake below the first hairpin" {
+    for s in [1620.0f32, 1770.0, 1920.0] { in_time(.Dolomites, s) }
+}
+
+@tag("native")
+test "the pool gives time to brake on the lower slopes of the Dolomites" {
+    for s in [2330.0f32, 2620.0, 3430.0] { in_time(.Dolomites, s) }
+}
+
+/// Coast over a real lip. The bike drifts less than half a meter past
+/// the edge on the landing. There is no turn to brake for.
+priv fn straight_jump(name: place.Name, lip: f32, speed: f32, off: f32) {
+    let w = world.new(7, world.BLIND | world.AUTO, name)
+    while world.rise(mut w) < 1.0 {}
+    let s = lip - 15.0
+    let p = w.land[0].trail.at(s)
+    let b = Ride.new(w.land[0], Place { x: p.x - p.hz * off, z: p.z + p.hx * off, ..world.place(p, speed) }, 7)
+    b.nimble = true
+    let well = blood_line.Well {}
+    let thin = false
+    for _ in 0..420 {
+        b.step(w.land[0], hands.Meaning {})
+        let n = w.land[0].trail.near(b.at.x, b.at.z, s)
+        s = n.along
+        well.read(w.line, w.land[0].trail, s, b.pose())
+        if b.air_time > 0.15 && !well.warning.pooled { thin = true }
+        if b.landed < 0.21 {
+            assert thin && !well.warning.pooled && b.falls == 0
+            if b.landed <= 0.08 { assert n.side.abs() <= w.line.at(s).half + 0.55 }
+            if b.landed >= 0.20 { return }
+        }
+    }
+    assert false
+}
+
+@tag("native")
+test "the line stays thin over a straight jump in the Dolomites" { straight_jump(.Dolomites, 2278.716, 22.0, 1.5) }
+
+@tag("native")
+test "the line stays thin over a straight jump in Utah" { straight_jump(.Utah, 2625.4148, 20.0, -1.0) }
+
+@tag("native")
+test "putting the bike back clears the pool and reads the new stretch at once" {
+    let w = world.new(7, world.BLIND, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    let well = blood_line.Well {}
+    for _ in 0..15 { well.step(8.0) }
+    assert well.pressure >= 0.999
+    for s in [60.0f32, 1558.0] {
+        let p = w.land[0].trail.at(s)
+        w.ride.back = world.place(p, 13.33)
+        w.ride.put_back(w.land[0])
+        well.read(w.line, w.land[0].trail, s, w.ride.pose())
+        if s == 60.0 {
+            assert !well.warning.pooled && well.pressure == 0.0 && well.before == 0.0
+        } else {
+            assert well.warning.pooled && well.pressure > 0.0
+        }
+    }
+}
+
+@tag("native")
+test "a drift onto the grass on a straight is no reason to brake" {
+    let w = world.new(7, world.BLIND, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    let s = 60.0f32
+    let p = w.land[0].trail.at(s)
+    let well = blood_line.Well {}
+    let pose = w.ride.pose()
+    pose.going = space.v3(p.hx * 25.0, -6.0, p.hz * 25.0)
+    for extra in [0.4f32, 3.5] {
+        let off = p.wide * 0.5 + extra
+        pose.at = space.v3(p.x - p.hz * off, p.y, p.z + p.hx * off)
+        for _ in 0..120 {
+            well.read(w.line, w.land[0].trail, s, pose)
+            assert !well.warning.pooled
+        }
+    }
+}
+
+@tag("native")
+test "boosting on the straight gives time to brake at a bend in the Dolomites" { in_time(.Dolomites, 0.0, true) }
+
+@tag("native")
+test "boosting on the straight gives time to brake at a bend in Utah" { in_time(.Utah, 0.0, true) }
+
+@tag("native")
+test "boosting up to the straight jump in Utah stays clear as the line moves back to the middle" {
+    let w = world.new(7, world.BLIND | world.AUTO | world.BOOST, .Utah)
+    while world.rise(mut w) < 1.0 {}
+    let boosted = false
+    while w.near.along < 2660.0 && w.steps < 240 * 120 {
+        world.step(mut w)
+        if w.near.along < 2590.0 { continue }
+        if w.ride.boost.on { boosted = true }
+        assert !w.well.warning.pooled
+    }
+    assert boosted && w.near.along >= 2660.0
+}
+
+@tag("native")
+test "the rider who rolls off between the two halves of a hairpin can keep coasting" {
+    let w = world.new(7, world.BLIND, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    let s = 1566.0f32
+    let p = w.land[0].trail.at(s)
+    let well = blood_line.Well {}
+    let pose = w.ride.pose()
+    pose.going = space.v3(p.hx * 11.8, 0.0, p.hz * 11.8)
+    for _ in 0..120 { well.read(w.line, w.land[0].trail, s, pose, 0.0, 0.0) }
+    assert !well.warning.pooled
+    well.read(w.line, w.land[0].trail, s, pose, 0.0, 1.0)
+    assert well.warning.pooled
+}

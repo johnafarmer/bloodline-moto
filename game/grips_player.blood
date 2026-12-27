@@ -1,0 +1,88 @@
+// Somebody with a phone, made of rules, for tests and films: two thumbs that know what the rider wants, make up their mind ten times a second, are only so quick, and tremble.
+namespace grips
+
+@derive(Copy)
+pub struct Player {
+    priv wait: u32
+    priv luck: u32
+    /// Where both thumbs are, where they are going, and whether each is on the glass.
+    pub x: [f32; 2]
+    pub y: [f32; 2]
+    priv to_x: [f32; 2]
+    priv to_y: [f32; 2]
+    pub on: [bool; 2]
+    /// A thumb that lands again is another finger.
+    priv id: [f32; 2]
+    /// How much they tremble, in points.
+    pub trembles: f32
+}
+
+/// Steps from one decision to the next, the quickest a thumb goes in points a second, and how much it trembles.
+const THINKS: u32 = 12
+const QUICK: f32 = 520.0
+pub const CALM: f32 = 1.5
+pub const SHAKY: f32 = 5.0
+
+pub fn player(seed: u32, trembles: f32) -> Player {
+    Player { wait: 0, luck: seed | 1, x: [0.0, 0.0], y: [0.0, 0.0], to_x: [0.0, 0.0], to_y: [0.0, 0.0], on: [false, false], id: [1.0, 2.0], trembles }
+}
+
+/// Where a thumb lies best.
+fn home(i: u64, f: stage.Fingers) -> (f32, f32) { ((if i == 0 { 0.16f32 } else { 0.84f32 }) * f.wide, f.high * (if f.wide > f.high { 0.74 } else { 0.88 })) }
+
+fn Player.lay(mut p: Player, i: u64, f: stage.Fingers) {
+    if p.on[i] { return }
+    p.on[i] = true
+    p.id[i] += 2.0
+    let (x, y) = home(i, f)
+    p.x[i] = x
+    p.y[i] = y
+    p.to_x[i] = x
+    p.to_y[i] = y
+}
+
+/// One step: `ideal` is what the rider wants, `t` what the thumbs hold now. Puts both on the glass.
+pub fn Player.press(mut p: Player, mut f: stage.Fingers, ideal: hands.Meaning, t: Grips) {
+    if p.wait > 0 { p.wait -= 1 } else {
+        p.wait = THINKS - 1
+        p.decide(f, ideal, t)
+    }
+    for i in 0..2u64 {
+        let (dx, dy) = (p.to_x[i] - p.x[i], p.to_y[i] - p.y[i])
+        let most = std.f32.min(1.0, QUICK * STEP / std.f32.max(std.f32.hypot(dx, dy), 0.001))
+        p.x[i] += dx * most
+        p.y[i] += dy * most
+    }
+    let n: [f32; 15] = [f.wide, f.high, f.kept[0], f.kept[1], f.kept[2], f.kept[3], 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let long = stage.GLASS
+    for i in 0..2u64 {
+        if !p.on[i] { continue }
+        n[long] = p.id[i]
+        n[long + 1] = p.x[i]
+        n[long + 2] = p.y[i]
+        n[long + 3] = 30.0
+        long += stage.EACH_FINGER
+    }
+    let _ = f.put(n[0..long])
+}
+
+fn Player.decide(mut p: Player, f: stage.Fingers, ideal: hands.Meaning, t: Grips) {
+    let (a, b) = (parts.next(mut p.luck) - 0.5, parts.next(mut p.luck) - 0.5)
+    let shake = 2.0 * p.trembles
+    p.lay(0, f)
+    p.lay(1, f)
+    // He feels how far the bike leans and moves the thumb by what is missing. Where it landed he has long forgotten.
+    let (lean, gas, brake) = t.holds()
+    p.to_x[0] = p.x[0] + (reached(ideal.lean) - reached(lean)) * 0.8 + a * shake
+    let up = if ideal.front > 0.05 { -SLACK - PULL * std.f32.sqrt(ideal.front) } else { reached(ideal.throttle) }
+    let is = if brake > 0.02 { -SLACK - PULL * brake } else { reached(gas) }
+    p.to_y[1] = p.y[1] - (up - is) * 0.8 + b * shake
+    // Where it costs nothing a thumb creeps back to where it lies best.
+    p.to_y[0] += std.f32.clamp(home(0, f).1 - p.y[0], -0.9, 0.9)
+    p.to_x[1] += std.f32.clamp(home(1, f).0 - p.x[1], -1.0, 1.0)
+    // A hand does not wander off the glass: he sets it down anew before the edge.
+    for i in 0..2u64 {
+        let from = if i == 0 { 0.03f32 } else { 0.53f32 }
+        if p.x[i] < from * f.wide || p.x[i] > (from + 0.44) * f.wide || p.y[i] < 0.3 * f.high || p.y[i] > 0.97 * f.high { p.on[i] = false }
+    }
+}

@@ -1,0 +1,142 @@
+// Wind twists the junipers across the rock. Sage and grass gather where a little sand collects.
+namespace utah
+
+fn stem(mut m: body.Bodies, a: space.V3, b: space.V3, thick: f32, thin: f32) {
+    let n = b.minus(a).unit()
+    let x = n.cross(space.AHEAD).unit()
+    let z = n.cross(x)
+    let k = m.next()
+    for (p, r) in [(a, thick), (b, thin)] {
+        for j in 0..5u32 {
+            let (sn, cs) = (j.to_f32() * (std.f32.TAU / 5.0)).sin_cos()
+            m.put(p.along(x, r * cs).along(z, r * sn), BARK, 0.0)
+        }
+    }
+    m.join(k, 5, true)
+}
+
+/// Separate tufts give the crown a ragged edge and leave light between the branches.
+fn tuft(mut m: body.Bodies, p: space.V3, radius: f32, kind: f32, h: u32) {
+    let a = m.next()
+    for (up, out) in [(-0.49f32, 0.39f32), (0.0, 1.0), (0.41, 0.68)] {
+        let row = m.next()
+        for i in 0..7u32 {
+            let k = grain.hash(i.to_i32(), row.to_i32(), h)
+            let (sn, cs) = ((i.to_f32() + grain.unit(k, 0) * 0.56) * (std.f32.TAU / 7.0)).sin_cos()
+            let size = out * (0.54 + 0.8 * grain.unit(k, 1))
+            let leaf = space.v3(cs * size, up + 0.44 * grain.unit(k, 2), sn * size)
+            m.put(p.along(leaf, radius), kind, (0.2 + up * 0.68 + 0.59 * grain.unit(k, 3)).clamp(0.0, 1.0))
+        }
+        if row > a { m.join(row - 7, 7, true) }
+    }
+    m.cap(a + 14, 7)
+    m.cap(a, 7)
+}
+
+fn blades(mut m: body.Bodies, p: space.V3, size: f32, h: u32, yucca: bool) {
+    let kind = if yucca { SAGE } else { STRAW }
+    let many: i32 = if yucca { 30 } else { 23 }
+    for i in 0..many {
+        let k = grain.hash(i, 7, h)
+        let (sn, cs) = (grain.unit(k, 0) * std.f32.TAU).sin_cos()
+        let out = space.v3(cs, 0.0, sn)
+        let edge = space.v3(-sn, 0.0, cs).times(size * if yucca { 0.043 } else { 0.023 })
+        let open = grain.unit(k, 1)
+        let crown = p.along(out, size * (0.09 + 0.66 * open)).along(space.UP, size * (0.71 - 0.5 * open + 0.51 * grain.unit(k, 2)))
+        let root = p.along(out, size * 0.24 * open).along(space.UP, -0.043)
+        let middle = root.toward(crown, 0.44).along(space.UP, size * 0.13 * open)
+        let a = m.next()
+        m.put(root.minus(edge), kind, 0.0)
+        m.put(root.plus(edge), kind, 0.06)
+        m.put(middle.plus(edge), kind, 0.52)
+        m.put(middle.minus(edge), kind, 0.37)
+        m.put(crown, kind, 0.69 + 0.31 * grain.unit(k, 3))
+        m.quad(a, a + 1, a + 2, a + 3)
+        for j in [a + 3, a + 2, a + 4] { m.faces.push(j) }
+    }
+}
+
+/// The exact triangle under a root or a chip, even across a step in the rock.
+fn earth(m: body.Bodies, s: f32, side: f32) -> space.V3 {
+    let v = (s + 34.0) * 2.0
+    let along = v - v.floor()
+    let width = CROSS.len().to_u32() + 2
+    let row = width * v.to_u32()
+    let i: u64 = 1
+    while i + 1 < CROSS.len() && side > CROSS[i] { i += 1 }
+    let across = (side - CROSS[i - 1]) / (CROSS[i] - CROSS[i - 1])
+    let k = row + i.to_u32()
+    let a = m.place(k)
+    let d = m.place(k + width + 1)
+    if across > along {
+        return a.toward(d, along).along(m.place(k + 1).minus(a), across - along)
+    }
+    a.toward(d, across).along(m.place(k + width).minus(a), along - across)
+}
+
+fn scrub(mut m: body.Bodies, l: land.Land, from: f32, cover: f32) {
+    for k in 0..(52.0 * cover).to_i32() {
+        let h = grain.hash(k, from.to_i32(), 846)
+        let g = grain.hash(k, from.to_i32(), 847)
+        let s = from + 24.0 * grain.unit(h, 0)
+        if (s - l.trail.mark(FLOCK)).abs() < 12.0 { continue }
+        let p = l.trail.at(s)
+        let side: f32 = if grain.unit(h, 1) < 0.36 { -1.0 } else { 1.0 }
+        let off = p.wide * 0.5 + 0.21 + grain.unit(g, 0) * grain.unit(g, 1) * 4.1
+        if s < 802.0 && !open(s, side) && (off > foot(p, s, side) || grain.unit(h, 3) < 0.62) { continue }
+        if grain.at(s / 3.6, side * off / 2.1, 715) < -0.27 { continue }
+        let at = earth(m, s, off * side)
+        if at.y < p.y - 1.35 || at.y > p.y + 3.6 { continue }
+        let size = 0.24 + grain.unit(h, 2) * 0.56
+        if grain.unit(g, 2) < 0.23 {
+            blades(mut m, at, size * 0.94, g, true)
+            for j in 0..5i32 {
+                let b = grain.hash(j, k, h)
+                let q = space.v3(grain.unit(b, 0) - 0.5, 0.32 * grain.unit(b, 2), grain.unit(b, 1) - 0.5)
+                tuft(mut m, at.along(q, size), size * 0.38, SAGE, b)
+            }
+        } else {
+            blades(mut m, at, size, h, grain.unit(h, 3) < 0.26)
+        }
+    }
+}
+
+fn growth(mut m: body.Bodies, l: land.Land) {
+    for i in 0..((l.trail.length() + 30.0) / 24.0).to_i32() {
+        let from = i.to_f32() * 24.0
+        // Long stretches are swept clean. At the crossing, leave the chase down to the shelf open.
+        let drift = grain.at(from / 58.0, 0.4, 860) + 0.42 * grain.at(from / 18.0, 1.7, 861)
+        let fringe = 1.0 - grain.step(22.0, 42.0, (from + 12.0 - l.trail.mark(FLOCK)).abs())
+        let cover = if from < 1344.0 { 1.0 } else { grain.step(-0.49, 0.59, drift).max(0.86 * fringe) }
+        grit(mut m, l, from, cover)
+        if from >= 840.0 { ledges(mut m, l, from, cover) }
+        scrub(mut m, l, from, cover)
+        m.part(here(l.trail.at(from + 12.0), 0.0, 0.0), 24.0, true)
+    }
+    junipers(mut m, l, true)
+}
+
+/// The junipers stand on whole meters. Each root lies on one edge of a row.
+fn junipers(mut m: body.Bodies, l: land.Land, draw: bool) {
+    for (s, side, size) in [
+        (853.0f32, 4.0f32, 1.13f32), (881.0, 6.0, 1.24), (959.0, 3.0, 0.95), (984.0, 3.0, 1.26), (1040.0, 5.7, 1.35),
+        (1124.0, 5.3, 1.18), (1161.0, 5.6, 1.20), (1242.0, 3.8, 1.83), (1267.0, 6.2, 1.3), (1301.0, 5.0, 1.38),
+        (1382.0, 3.9, 1.66), (1389.0, 5.7, 0.85), (1395.0, 3.2, 1.00), (1531.0, 4.3, 1.58),
+        (1564.0, 3.9, 1.38), (1572.0, 6.7, 0.79), (1714.0, 4.7, 1.8), (1720.0, 3.3, 0.85),
+        (1851.0, 4.8, 1.22), (2001.0, 4.6, 1.61), (2008.0, 3.8, 1.18), (2134.0, 4.0, 1.46),
+        (2259.0, 4.4, 1.61), (2266.0, 3.5, 0.98), (2287.0, 6.1, 1.91), (2440.0, 3.76, 1.63),
+        (2582.0, 4.5, 1.02), (2589.0, 4.9, 1.62), (2595.0, 3.5, 0.9), (2660.0, 3.6, 1.54),
+        (2789.0, 4.8, 1.64), (2795.0, 3.8, 1.2), (2907.0, 4.3, 1.57), (2912.0, 5.7, 0.97),
+        (3094.0, 3.4, 1.46), (3102.0, 5.2, 1.62), (3113.0, 4.4, 0.74), (3197.0, 3.6, 1.0),
+        (3339.0, 6.9, 1.52), (3384.0, 6.6, 1.48), (3484.0, 3.9, 1.27), (3490.0, 4.2, 0.89),
+        (3681.0, 4.0, 1.78), (3687.0, 4.1, 1.09), (3693.0, 5.6, 1.4), (3841.0, 3.7, 1.3),
+        (3920.0, 3.6, 1.4), (3928.0, 4.6, 1.6)
+    ] {
+        let col = column(side)
+        let i = ((s + 34.0) * 2.0).to_u64() * CROSS.len() + col
+        let at = l.shelf[i].toward(l.shelf[i + 1], (side - CROSS[col]) / (CROSS[col + 1] - CROSS[col]))
+        if (at.y - l.trail.at(s).y).abs() > 5.2 { continue }
+        tree(mut m, at, size, s.to_u32(), draw)
+        if draw { m.part(at, 8.0, true) }
+    }
+}

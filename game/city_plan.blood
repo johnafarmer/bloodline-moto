@@ -1,0 +1,388 @@
+// Where the streets cross, what carries them and which district lies on every face.
+namespace city_plan
+
+const TILE: f32 = city_district.SIZE
+// Four districts across and three up take exactly five districts along the ceiling.
+const PITCH: f32 = 0.75
+// Especially on the east turn, keep full houses on nearby walls and a wider band of arched edges.
+const WALL_REACH: f32 = 800.0
+const EDGE_REACH: f32 = 1120.0
+
+/// A straight solid of city. `along` is its long way, `half` its half sizes along, up and across.
+@derive(Copy)
+pub struct Solid {
+    pub at: space.V3
+    pub along: space.V3
+    pub half: space.V3
+    /// Close enough to the trail for real houses.
+    pub close: bool
+    /// How big its districts are: 1, or 2 where they are too far away for anybody to tell.
+    pub unit: f32
+    /// It is a pillar.
+    pub stands: bool
+    /// Nobody ever sees it from below.
+    pub low: bool
+    /// The district with a church square where the two streets meet.
+    pub square: Option<u32> = .None
+    /// The first district on its top is a tower that looks out over everything.
+    pub lookout: bool = false
+    /// The trail runs close below, so nothing hangs down far.
+    pub shallow: bool = false
+    /// The underside rises three districts in four toward the near wall.
+    pub rising: bool = false
+    /// The stone, including the curves, comes from the place. Fit whole districts to its exact span.
+    pub fitted: bool = false
+}
+
+/// One district on its beam: where its middle is, how it is turned, what it is, and how much sky its face sees.
+@derive(Copy)
+pub struct Tile {
+    pub at: space.V3
+    pub turn: space.Turn
+    pub kind: u32
+    pub luck: u32
+    pub open: f32
+    pub near: bool
+    pub twice: bool
+    /// Flat ones have 0, 0. One that lies in a great curve has `BENT`, and the angle that keeps its houses upright, or 0 when it is a wall. One beside a curve has the middle of that curve on its own ground, and
+    /// everything closer to it than `HAUNCH` is left out.
+    /// For districts fitted to their own stone, the two numbers give the scale along and across.
+    pub bent: (f32, f32)
+}
+
+pub const BENT: f32 = 10000.0
+/// How far the great curve between a pillar and a beam reaches, in meters, and how many districts lie along it.
+pub const HAUNCH: f32 = 256.0
+pub const PIECES: u32 = 6
+
+/// Room inside a curve, where nothing is built.
+@derive(Copy)
+struct Filled {
+    at: space.V3
+    along: space.V3
+    half: space.V3
+}
+
+pub struct Plan {
+    pub solids: Vec<Solid>
+    filled: Vec<Filled>
+    pub near: Vec<Tile>
+    pub far: Vec<Tile>
+}
+
+/// Level, turned away from the right by an angle. More than 0 goes into the valley.
+pub fn level(angle: f32) -> space.V3 { space.v3(std.f32.cos(angle), 0.0, -std.f32.sin(angle)) }
+
+/// Covers the solids of a place, in their order: the pillars come last in each group.
+pub fn make(move solids: Vec<Solid>) -> Plan {
+    let p = Plan { solids, filled: [], near: [], far: [] }
+    let luck: u32 = 99
+    let joints = joints(p.solids)
+    for j in joints { p.filled.push(j.room()) }
+    // Finish the arches of each group of streets before the next, so a new group leaves its houses in place.
+    let next: u64 = 0
+    for i in 0..p.solids.len() {
+        cover(mut p, i, mut luck)
+        edges(mut p, i, mut luck)
+        if p.solids[i].stands && (i + 1 == p.solids.len() || !p.solids[i + 1].stands) {
+            while next < joints.len() && joints[next].pier <= i {
+                curve(mut p, joints[next], mut luck)
+                next += 1
+            }
+        }
+    }
+    p
+}
+
+/// One line of the lattice. A beam runs `from` to `to` districts along it, `high` and `wide` districts thick, on pillars whose first district is at `feet`.
+pub struct Line {
+    /// The corner between districts that all others are counted from, in the middle of the beam, at the height of its underside.
+    pub at: space.V3
+    pub along: space.V3
+    pub from: i32
+    pub to: i32
+    pub high: u32
+    pub wide: u32
+    /// Pillars: the first district of each, and how many districts it goes on above the beam.
+    pub feet: Vec<(i32, u32)>
+    /// How many districts of the beam one pillar takes.
+    pub post: u32
+    pub close: bool
+    pub unit: f32
+    pub low: bool
+    pub shallow: bool = false
+    pub rising: bool = false
+}
+
+pub fn Line.build(l: Line, mut all: Vec<Solid>, mut posts: Vec<Solid>) {
+    l.lay(mut all, mut posts)
+    if l.rising && l.close {
+        // At the valley edge the ceiling levels out. A wide arcade carries this last strip.
+        let edge = Line { at: l.at.along(l.along.cross(space.UP), -3.0 * TILE), wide: 2, rising: false, feet: l.feet.clone(), ..l }
+        edge.lay(mut all, mut posts)
+    }
+}
+
+fn Line.lay(l: Line, mut all: Vec<Solid>, mut posts: Vec<Solid>) {
+    let t = TILE * l.unit
+    let tall = l.high.to_f32() * t
+    let rise = if l.rising { 0.5 * l.wide.to_f32() * t * PITCH } else { 0.0 }
+    all.push(Solid { at: l.at.along(l.along, (l.from + l.to).to_f32() * t * 0.5).along(space.UP, (tall + rise) * 0.5), along: l.along, half: space.v3((l.to - l.from).to_f32() * t * 0.5, (tall - rise) * 0.5, l.wide.to_f32() * t * 0.5), close: l.close, unit: l.unit, stands: false, low: l.low, shallow: l.shallow, rising: l.rising })
+    for (foot, more) in l.feet {
+        // Down to the valley floor in whole districts.
+        let down = std.f32.ceil((l.at.y - 195.0) / t) * t
+        let up = tall + more.to_f32() * t
+        let mid = l.at.along(l.along, (foot.to_f32() + l.post.to_f32() * 0.5) * t).along(space.UP, (up - down) * 0.5)
+        posts.push(Solid { at: mid, along: l.along, half: space.v3(l.post.to_f32() * t * 0.5, (up + down) * 0.5, l.wide.to_f32() * t * 0.5), close: l.close, unit: l.unit, stands: true, low: l.low })
+        // One that goes on above its beam ends in a town of its own that steps back twice.
+        if more > 0 {
+            let top = l.at.along(l.along, (foot.to_f32() + l.post.to_f32() * 0.5) * t).along(space.UP, up)
+            for (wide, deep, from, high) in [(4.0f32, 3.0f32, 0.0f32, 3.0f32), (2.0f32, 1.0f32, 3.0f32, 2.0f32)] {
+                all.push(Solid { at: top.along(space.UP, (from + high * 0.5) * t), along: l.along, half: space.v3(wide, high, deep).times(t * 0.5), close: l.close, unit: l.unit, stands: false, low: true, lookout: deep == 1.0 })
+            }
+        }
+    }
+}
+
+/// Three distant streets each way, with a corner left open for the mountain.
+pub fn grid(mid: space.V3, angle: f32, gap: i32, close: bool, mut all: Vec<Solid>, mut posts: Vec<Solid>) {
+    for (way, turned) in [(level(angle), false), (level(angle - std.f32.HALF_PI), true)] {
+        let side = way.cross(space.UP)
+        for k in [-1i32, 0i32, 1i32] {
+            let short = k == 1
+            let feet: Vec<(i32, u32)> = []
+            if !turned {
+                for i in [-1i32, 0i32, 1i32] {
+                    if !short || i != -1 { feet.push((i * gap - 1, 0)) }
+                }
+            }
+            // Each street ends flush with the outside of its last pillar.
+            let from = if short && !turned { -1 } else { -gap - 1 }
+            let to = if short && turned { 1 } else { gap + 1 }
+            let at = mid.along(side, (k * gap).to_f32() * TILE)
+            Line { at, along: way, from, to, high: 2, wide: 2, feet, post: 2, close, unit: 1.0, low: true }.build(mut all, mut posts)
+        }
+    }
+}
+
+/// The way across a solid, level.
+fn wide_way(s: Solid) -> space.V3 { s.along.cross(space.UP) }
+
+fn holds(at: space.V3, along: space.V3, half: space.V3, p: space.V3, more: f32) -> bool {
+    let d = p.minus(at)
+    std.f32.abs(d.y) < half.y + more && std.f32.abs(d.dot(along)) < half.x + more && std.f32.abs(d.dot(along.cross(space.UP))) < half.z + more
+}
+
+/// Height of the underside, measured at the middle of the street and adjusted for the slope across it.
+fn Solid.under(s: Solid, p: space.V3) -> f32 {
+    s.at.y - s.half.y + if s.rising { PITCH * p.minus(s.at).dot(wide_way(s)) } else { 0.0 }
+}
+
+fn Solid.inside(s: Solid, p: space.V3) -> bool {
+    let d = p.minus(s.at)
+    d.y < s.half.y && p.y > s.under(p) && d.dot(s.along).abs() < s.half.x && d.dot(wide_way(s)).abs() < s.half.z
+}
+
+/// The turn of a district whose x, y and z go these ways.
+fn turned(x: space.V3, y: space.V3) -> space.Turn { space.facing(x.cross(y).times(-1.0), y) }
+
+/// Whether nobody could stand here: inside another solid, inside a curve, or on a face that an earlier solid has already covered.
+fn Plan.hidden(p: Plan, me: u64, at: space.V3, n: space.V3) -> bool {
+    let u = p.solids[me].unit
+    let (out, in_) = (at.along(n, 6.0 * u), at.along(n, -6.0 * u))
+    for i in 0..p.solids.len() {
+        if i == me { continue }
+        let s = p.solids[i]
+        // Keep the inner wall of the pier whole behind an inclined ceiling.
+        if s.rising && p.solids[me].stands && n.dot(s.along).abs() > 0.99 { continue }
+        if s.fitted {
+            // A district that only partly overlaps another street still needs its houses at the join.
+            if holds(s.at, s.along, s.half, out, -17.0) || i < me && holds(s.at, s.along, s.half, at.along(n, -24.0), -17.0) { return true }
+        } else if s.inside(out) || i < me && s.inside(in_) { return true }
+    }
+    for f in p.filled { if holds(f.at, f.along, f.half, out, 0.0) { return true } }
+    false
+}
+
+fn Plan.add(mut p: Plan, t: Tile) { if t.near { p.near.push(t) } else { p.far.push(t) } }
+
+/// Lays districts on all faces of a solid, but not where another solid is.
+fn cover(mut p: Plan, i: u64, mut luck: u32) {
+    let s = p.solids[i]
+    let t = TILE * s.unit
+    let side = wide_way(s)
+    for f in 0u32..6u32 {
+        if f == 1 && (s.stands || s.low) { continue }
+        // Each face: the way it looks, the way along it, its half sizes, and how far out it is.
+        let rise = if s.rising { s.half.z * PITCH } else { 0.0 }
+        let lift = if f == 2 { rise * 0.5 } else if f > 2 { -rise * 0.5 } else { 0.0 }
+        let (n, x, half_x, half_z, out) = match f {
+            0 => (space.UP, s.along, s.half.x, s.half.z, s.half.y),
+            1 => (space.UP.times(-s.half.z).along(side, rise).unit(), s.along, s.half.x, s.half.z.hypot(rise), 0.0f32),
+            2 => (side, s.along, s.half.x, s.half.y - lift, s.half.z),
+            3 => (side.times(-1.0), s.along.times(-1.0), s.half.x, s.half.y - lift, s.half.z),
+            4 => (s.along, side.times(-1.0), s.half.z, s.half.y - lift, s.half.x),
+            _ => (s.along.times(-1.0), side, s.half.z, s.half.y - lift, s.half.x),
+        }
+        // Down on a side, so that its houses stand upright.
+        let z = x.cross(n)
+        let (nx, nz) = (std.f32.round(half_x * 2.0 / t).to_u32(), std.f32.round(half_z * 2.0 / t).to_u32())
+        let dx = if s.fitted { 2.0 * half_x / nx.to_f32() } else { t }
+        let dz = if s.fitted { 2.0 * half_z / nz.to_f32() } else { t }
+        // Keep real roofs on the crossings and the underside overhead. On distant walls the baked districts suffice.
+        let built = s.close && !(s.rising && f == 0) && (f <= 1 || !s.low && (s.fitted || s.at.x.abs() < WALL_REACH))
+        let face = city_quarters.Face { which: if f == 0 { city_quarters.TOP } else if f == 1 { city_quarters.UNDER } else { city_quarters.SIDE }, stands: s.stands, nx, nz, seed: i.to_u32() * 8 + f, shallow: s.shallow }
+        // Where nobody could stand, first: a great district needs four free places.
+        let shut: Vec<bool> = []
+        let at = s.at.along(space.UP, if f == 1 { -s.half.y } else { lift })
+        let corner = at.along(n, out + if s.fitted { 0.45 + 0.11 * (i % 5).to_f32() } else { 0.0 }).along(x, 0.5 * dx - half_x).along(z, 0.5 * dz - half_z)
+        for a in 0..nx { for b in 0..nz { shut.push(p.hidden(i, corner.along(x, a.to_f32() * dx).along(z, b.to_f32() * dz), n)) } }
+        let open: f32 = if f == 0 { 1.0 } else if f == 1 { 0.13 } else { 0.62 }
+        for a in 0..nx {
+            for b in 0..nz {
+                parts.next(mut luck)
+                if shut[(a * nz + b).to_u64()] { continue }
+                let kind = if f == 0 && s.square == .Some(a) { city_district.TOPS } else if s.lookout && f == 0 && a == 0 && b == nz / 2 { city_district.LOOKOUT } else { face.one(a, b) }
+                let more: f32 = 0.0
+                if face.great(a, b) is .Some((a0, b0, big)) {
+                    let k = (a0 * nz + b0).to_u64()
+                    if !shut[k] && !shut[k + 1] && !shut[k + nz.to_u64()] && !shut[k + nz.to_u64() + 1] {
+                        if a != a0 || b != b0 { continue }
+                        kind = big
+                        more = 0.5
+                    }
+                }
+                let at = corner.along(x, (a.to_f32() + more) * dx).along(z, (b.to_f32() + more) * dz)
+                p.add(Tile { at, turn: turned(x, n), kind, luck: luck >> 5, open, near: built, twice: s.unit > 1.5, bent: if s.fitted { (dx / t, dz / t) } else { (0.0, 0.0) } })
+            }
+        }
+    }
+}
+
+/// Closes the edges: a promenade along the top, houses that grip the lower edge, and round towers up the corners.
+fn edges(mut p: Plan, i: u64, mut luck: u32) {
+    let s = p.solids[i]
+    // The farthest are too small for edges.
+    if !s.close || s.unit > 1.5 { return }
+    let side = wide_way(s)
+    // Up the corners, on pillars and where a beam ends.
+    if !s.rising && !s.low && s.at.x.abs() < WALL_REACH { for n in [side, side.times(-1.0)] { for e in [s.along, s.along.times(-1.0)] { line(mut p, i, s.at.along(n, s.half.z).along(e, s.half.x), n, e, s.half.y, city_district.CORNER, 0.7, mut luck) } } }
+    for (n, out, half) in [(side, s.half.z, s.half.x), (side.times(-1.0), s.half.z, s.half.x), (s.along, s.half.x, s.half.z), (s.along.times(-1.0), s.half.x, s.half.z)] {
+        line(mut p, i, s.at.along(n, out).along(space.UP, s.half.y), n, space.UP, half, city_district.CORNICE, 1.0, mut luck)
+        if !s.low && !s.stands && (!s.rising || n.dot(side).abs() > 0.5) {
+            let at = s.at.along(n, out)
+            line(mut p, i, at.along(space.UP, s.under(at) - at.y), n, space.UP.times(-1.0), half, city_district.KEEL, 0.5, mut luck)
+        }
+    }
+}
+
+/// Districts for one straight edge around its middle, `half` meters to each side. `x` and `y` are the ways the two faces look that meet here.
+fn line(mut p: Plan, i: u64, mid: space.V3, x: space.V3, y: space.V3, half: f32, kind: u32, open: f32, mut luck: u32) {
+    // The long way is z. On a corner it has to go down, so that the houses stand upright.
+    let (a, b) = if kind == city_district.CORNER && x.cross(y).y > 0.0 { (y, x) } else { (x, y) }
+    let z = a.cross(b)
+    let many = std.f32.round(half * 2.0 / TILE).to_u32()
+    let step = if p.solids[i].fitted { half * 2.0 / many.to_f32() } else { TILE }
+    for k in 0..many {
+        parts.next(mut luck)
+        let at = mid.along(z, (k.to_f32() + 0.5) * step - half)
+        if kind >= city_district.KEEL && at.x.abs() > EDGE_REACH { continue }
+        if p.hidden(i, at.along(b, -8.0), a) || p.hidden(i, at.along(a, -8.0), b) { continue }
+        // Edges for the top and the underside come in two.
+        let which: u32 = if kind != city_district.CORNER && luck >> 9 & 7 < 2 { 1 } else { 0 }
+        p.add(Tile { at, turn: turned(a, b), kind: kind + which, luck: luck >> 5, open, near: true, twice: false, bent: if p.solids[i].fitted { (1.0, step / TILE) } else { (0.0, 0.0) } })
+    }
+}
+
+/// A place where a beam rests on a pillar: which way the beam goes from here, whether the curve lies above or below it, and where it begins.
+struct Joint {
+    pier: u64
+    out: space.V3
+    side: space.V3
+    over: f32
+    /// Where the beam's face meets the pillar, in the middle of the beam.
+    root: space.V3
+    /// Half the width of the beam.
+    half: f32
+    beam: Solid
+}
+
+fn joints(all: Vec<Solid>) -> Vec<Joint> {
+    let found: Vec<Joint> = []
+    for i in 0..all.len() {
+        let post = all[i]
+        if !post.stands { continue }
+        for b in all {
+            // Only a street that meets this pillar can have an arch here.
+            if b.fitted || b.stands || b.rising || post.at.y + post.half.y < b.at.y || b.half.x < HAUNCH || !holds(b.at, b.along, b.half, space.v3(post.at.x, b.at.y, post.at.z), 0.0) || post.at.y - post.half.y > b.at.y { continue }
+            // The pillar's own size along this beam, which may be the other beam's.
+            let reach = std.f32.abs(post.along.dot(b.along)) * post.half.x + std.f32.abs(post.along.dot(wide_way(b))) * post.half.z
+            for way in [1.0f32, -1.0f32] {
+                // There is no arch on the outside of the last pillar.
+                if b.half.x - way * post.at.minus(b.at).dot(b.along) < reach + HAUNCH { continue }
+                for over in [-1.0f32, 1.0f32] {
+                    // Above only where the pillar goes on.
+                    if over > 0.0 && post.at.y + post.half.y < b.at.y + b.half.y + HAUNCH { continue }
+                    let out = b.along.times(way)
+                    found.push(Joint { pier: i, out, side: wide_way(b), over, root: space.v3(post.at.x, b.at.y + over * b.half.y, post.at.z).along(out, reach), half: b.half.z, beam: b })
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The room the curve takes, a little smaller than it is, so that what lies on its outside is not taken for hidden.
+fn Joint.room(j: Joint) -> Filled {
+    let h = HAUNCH * j.beam.unit * 0.5
+    Filled { at: j.root.along(j.out, h).along(space.UP, j.over * h), along: j.out, half: space.v3(h - 1.0, h - 1.0, j.half - 1.0) }
+}
+
+/// Fills the corner with a great curve, and the town goes on along it and on both its sides.
+fn curve(mut p: Plan, j: Joint, mut luck: u32) {
+    let u = j.beam.unit
+    let (t, r) = (TILE * u, HAUNCH * u)
+    let close = j.beam.close && j.root.x.abs() < EDGE_REACH
+    // The middle of the curve, in the open.
+    let mid = j.root.along(j.out, r).along(space.UP, j.over * r)
+    let many = std.f32.round(j.half * 2.0 / t).to_u32()
+    for k in 0..PIECES {
+        let a = (k.to_f32() + 0.5) / PIECES.to_f32() * std.f32.HALF_PI
+        let (sn, cs) = std.f32.sin_cos(a)
+        let n = j.out.times(cs).along(space.UP, j.over * sn)
+        let at = mid.along(n, -r)
+        let x = space.UP.cross(n).unit()
+        // Steep parts are walls, flat ones are ground or ceiling.
+        let steep = a < 0.5
+        for c in 0..many {
+            let face = city_quarters.Face { which: if steep { city_quarters.SIDE } else if j.over > 0.0 { city_quarters.TOP } else { city_quarters.UNDER }, stands: false, nx: 40, nz: 6, seed: 900 + k, shallow: j.beam.shallow }
+            parts.next(mut luck)
+            let who = luck >> 5
+            let kind = face.one(c + who % 30, k % 4)
+            p.add(Tile { at: at.along(j.side, (c.to_f32() + 0.5) * t - j.half), turn: turned(x, n), kind, luck: who, open: if j.over > 0.0 { 0.85 } else { 0.42 - 0.26 * sn }, near: close, twice: u > 1.5, bent: (BENT, if steep { 0.0 } else if j.over > 0.0 { std.f32.PI - a } else { a }) })
+        }
+        if close {
+            for e in [j.side, j.side.times(-1.0)] {
+                parts.next(mut luck)
+                p.add(Tile { at: at.along(e, j.half), turn: turned(e, n), kind: city_district.RIB, luck: luck >> 5, open: 0.5, near: true, twice: false, bent: (BENT, 0.0) })
+            }
+        }
+    }
+    // Its two sides: districts like everywhere, cut along the curve.
+    for e in [j.side, j.side.times(-1.0)] {
+        let x = space.UP.cross(e).unit()
+        let z = x.cross(e)
+        let span = (HAUNCH / TILE).to_u32()
+        for a in 0..span {
+            for b in 0..span {
+                if (span - a) * (span - a) + (span - b) * (span - b) > span * span {
+                    parts.next(mut luck)
+                    let at = j.root.along(j.out, (a.to_f32() + 0.5) * t).along(space.UP, j.over * (b.to_f32() + 0.5) * t).along(e, j.half)
+                    let to = mid.along(e, j.half).minus(at).times(1.0 / u)
+                    let who = luck >> 5
+                    p.add(Tile { at, turn: turned(x, e), kind: city_district.SIDES + [0u32, 1u32, 2u32, 3u32, 10u32, 7u32][(who % 6).to_u64()], luck: who, open: 0.6, near: close, twice: u > 1.5, bent: (to.dot(x), to.dot(z)) })
+                }
+            }
+        }
+    }
+}

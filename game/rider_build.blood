@@ -1,0 +1,396 @@
+// The rider's body and clothes as soft solids, made sitting on the bike with the hands on the bars, then tied to the bones of rider.blood.
+namespace rider_build
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The rider's joints and the ways back into the frames of trunk, pelvis and head, so that nothing is asked twice.
+pub struct Body {
+    j: rider.Joints
+    chest: space.Turn
+    pelvis: space.Turn
+    head: space.Turn
+}
+
+pub fn Body.new() -> Body {
+    let j = rider.still()
+    let (chest, pelvis, head) = (j.chest.back(), j.pelvis.back(), j.head.back())
+    Body { j, chest, pelvis, head }
+}
+
+/// Seen from the neck, along the trunk.
+@inline
+fn Body.on_chest(b: Body, p: space.V3) -> space.V3 { b.chest.apply(p.minus(b.j.neck)) }
+
+@inline
+fn right(p: space.V3) -> space.V3 { v(std.f32.abs(p.x), p.y, p.z) }
+
+/// Folds across a limb or a trunk: sharp ridges with soft valleys, 0 to 1. `k` is how many of them go by in a meter, `lean` how much they wind.
+fn folds(up: f32, around: f32, k: f32, lean: f32) -> f32 {
+    let a = up * k + lean * around + 0.9 * std.f32.sin(around * 2.0 + up * 11.0) + 0.6 * std.f32.sin(around + up * 23.0 + 2.0)
+    let r = 1.0 - std.f32.abs(std.f32.sin(a))
+    r * std.f32.sqrt(r)
+}
+
+/// A place beside the way from `a` to `b`: how far past `b` along it, and the angle around it.
+fn beside(p: space.V3, a: space.V3, b: space.V3) -> (f32, f32) {
+    let way = b.minus(a).unit()
+    let q = p.minus(b)
+    let up = q.dot(way)
+    let (u, w) = shape.across(way)
+    (up, std.f32.atan2(q.dot(u), q.dot(w)))
+}
+
+@inline
+fn bell(x: f32, wide: f32) -> f32 { std.f32.exp(-(x / wide) * (x / wide)) }
+
+/// How far along the way from `a` to `b`, from 0 to 1.
+fn along(p: space.V3, a: space.V3, b: space.V3) -> f32 {
+    let d = b.minus(a)
+    std.f32.clamp(p.minus(a).dot(d) / d.dot(d), 0.0, 1.0)
+}
+
+/// 1 close to `at`, nothing past `wide`.
+fn close(p: space.V3, at: space.V3, wide: f32) -> f32 { 1.0 - std.f32.smoothstep(0.0, wide, p.minus(at).long()) }
+
+fn trunk(b: Body, p: space.V3) -> f32 {
+    // `y` is 0 at the neck and -0.47 at the hips.
+    let q = b.on_chest(p)
+    let y = q.y
+    let wide = 0.162 + 0.034 * std.f32.smoothstep(-0.42, -0.14, y) - 0.105 * std.f32.smoothstep(-0.09, 0.020, y)
+    let deep = 0.116 + 0.014 * std.f32.smoothstep(-0.44, -0.18, y) - 0.052 * std.f32.smoothstep(-0.08, 0.020, y)
+    // The back is flatter than the belly, and rounded over from top to bottom.
+    let z = q.z - 0.020 * std.f32.sin((y + 0.10) * 5.0) + 0.012
+    let e = std.f32.pow(std.f32.pow(std.f32.abs(q.x) / wide, 2.5) + std.f32.pow(std.f32.abs(z) / deep, 2.5), 0.4)
+    shape.both_round((e - 1.0) * deep * 0.92, std.f32.abs(y + 0.228) - 0.275, 0.030)
+}
+
+pub fn jacket(b: Body, p: space.V3) -> f32 {
+    let r = right(p)
+    let (s, e, w) = (b.j.shoulder[1], b.j.elbow[1], b.j.wrist[1])
+    let body = trunk(b, p)
+    let q = b.on_chest(p)
+    // Bloused over a band at the hips.
+    body -= 0.012 * std.f32.exp(-std.f32.pow((q.y + 0.400) * 22.0, 2.0)) - 0.010 * std.f32.exp(-std.f32.pow((q.y + 0.462) * 45.0, 2.0))
+    let upper = shape.cone(r, s, e, 0.0655, 0.0555)
+    let lower = shape.cone(r, e, w, 0.0560, 0.0400)
+    let arm = shape.melt(upper, lower, 0.030)
+    // A cuff at the wrist.
+    arm = shape.melt(arm, shape.cone(r, w.along(w.minus(e).unit(), -0.030), w.along(w.minus(e).unit(), -0.012), 0.0415, 0.0405), 0.008)
+    let d = shape.melt(body, arm, 0.055)
+    // The collar.
+    d = shape.melt(d, shape.cone(q, v(0.0, -0.030, -0.004), v(0.0, 0.034, -0.010), 0.064, 0.060), 0.016)
+    if d > 0.032 || d < -0.032 { return d }
+    // Folds gather at the elbow, hang from the shoulder, and pile up over the belt; the back is pulled tight.
+    let (at_e, round_e) = beside(r, s, e)
+    let (at_w, round_w) = beside(r, e, w)
+    let out = std.f32.smoothstep(-0.02, 0.05, body - arm)
+    let sleeve = out * (0.0105 * bell(at_e, 0.085) * folds(at_e, round_e, 46.0, 0.8) + 0.0050 * bell(at_e + 0.170, 0.080) * folds(at_e, round_e, 38.0, 1.0) + 0.0070 * bell(at_w + 0.085, 0.075) * folds(at_w, round_w, 58.0, 0.6))
+    let round = std.f32.atan2(q.x, q.z)
+    let coat = (1.0 - out) * (0.0100 * bell(q.y + 0.370, 0.070) * folds(q.y, round, 48.0, 1.2) + 0.0034 * std.f32.smoothstep(0.35, 0.95, std.f32.abs(round) * 0.55) * folds(q.y, round, 17.0, 3.1))
+    d + 0.004 * (out * bell(at_e, 0.10) + (1.0 - out) * bell(q.y + 0.37, 0.09)) - sleeve - coat
+}
+
+pub fn trousers(b: Body, p: space.V3) -> f32 {
+    let r = right(p)
+    let (h, k, a) = (b.j.hip[1], b.j.knee[1], b.j.ankle[1])
+    let q = b.pelvis.apply(p.minus(b.j.hips))
+    let seat = shape.egg(q.minus(v(0.0, -0.004, 0.006)), v(0.154, 0.106, 0.112))
+    let waist = shape.both_round((std.f32.hypot(q.x / 1.55, q.z) - 0.092) * 0.9, std.f32.abs(q.y - 0.055) - 0.055, 0.012)
+    let thigh = shape.cone(r, h.plus(v(0.0, -0.006, 0.010)), k, 0.0940, 0.0760)
+    let shin = shape.cone(r, k, k.toward(a, 0.44), 0.0740, 0.0760)
+    // Room over the knee, and the shape of the guard beneath.
+    let cap = shape.egg(r.minus(k.toward(a, 0.05)), v(0.066, 0.080, 0.075))
+    let d = shape.melt(shape.melt(seat, waist, 0.030), shape.melt(shape.melt(thigh, shin, 0.028), cap, 0.020), 0.040)
+    if d > 0.032 || d < -0.032 { return d }
+    // Pulled from hip to knee, heaped behind the knee and over the boot.
+    let (at_k, round_k) = beside(r, h, k)
+    let (at_a, round_a) = beside(r, k, a)
+    let thighs = std.f32.smoothstep(0.02, -0.06, at_k)
+    let pulls = 0.0075 * thighs * std.f32.smoothstep(0.012, 0.05, r.x) * folds(at_k * 0.35, round_k, 26.0, 2.6)
+    let heap = 0.0105 * bell(at_k, 0.090) * folds(at_k, round_k, 42.0, 0.7) + 0.0095 * bell(at_a + 0.262, 0.055) * folds(at_a, round_a, 60.0, 0.5)
+    let lap = 0.0075 * bell(r.minus(h).long(), 0.120) * folds(r.minus(h).dot(k.minus(h).unit()), round_k, 40.0, 1.0)
+    d + 0.004 * bell(at_k, 0.11) - pulls - heap - lap
+}
+
+/// A boot: a stiff shaft with a rounded shin, a foot, and a sole that stands out.
+fn shaft(b: Body, r: space.V3) -> f32 {
+    let (k, a) = (b.j.knee[1], b.j.ankle[1])
+    let top = k.toward(a, 0.42)
+    let leg = shape.cone(r, top, a, 0.0690, 0.0540)
+    // A plate over the shin, and a bend at the ankle.
+    let front = shape.cone(r, top.plus(v(0.0, 0.0, -0.016)), a.plus(v(0.0, 0.030, -0.018)), 0.0600, 0.0440)
+    let leg = shape.join(leg, front - 0.002) + 0.0040 * bell(r.minus(a).dot(top.minus(a).unit()) - 0.030, 0.014)
+    // Cut straight at the top, with a soft edge.
+    let way = top.minus(a).unit()
+    shape.both_round(leg, r.minus(top).dot(way) - 0.008, 0.010)
+}
+
+/// Seen from the ankle, along the foot: the toes are at -z.
+fn on_foot(b: Body, r: space.V3) -> space.V3 { b.j.foot[1].back().apply(r.minus(b.j.ankle[1])) }
+
+pub fn boot(b: Body, p: space.V3) -> f32 {
+    let r = right(p)
+    let q = on_foot(b, r)
+    let toe = std.f32.smoothstep(0.0, -0.16, q.z)
+    let high = 0.050 - 0.022 * toe
+    let foot = shape.block(v(q.x, q.y + 0.048 + 0.014 * toe, q.z + 0.062), v(0.0465 - 0.004 * std.f32.smoothstep(-0.02, 0.04, q.z), high, 0.142), 0.036)
+    shape.melt(shaft(b, r), foot, 0.040)
+}
+
+pub fn sole(b: Body, p: space.V3) -> f32 {
+    let q = on_foot(b, right(p))
+    let x = std.f32.abs(q.x) / (1.0 - 0.22 * std.f32.smoothstep(0.02, -0.01, q.z + 0.06) * std.f32.smoothstep(-0.10, -0.03, q.z))
+    let edge = shape.outline(x, q.z + 0.062, [[-0.052, -0.110], [-0.030, -0.146], [0.030, -0.146], [0.052, -0.110], [0.050, 0.120], [0.034, 0.142], [-0.034, 0.142], [-0.050, 0.120]])
+    // A heel, and bars across.
+    let bars = 0.0022 * std.f32.sin(q.z * 330.0)
+    let low = if q.z > 0.015 { -0.116 } else { -0.106 }
+    shape.both_round(edge * 0.9, std.f32.max(q.y + 0.086, low + bars - q.y), 0.004)
+}
+
+pub fn glove(b: Body, p: space.V3) -> f32 {
+    let r = right(p)
+    let (hand, grip) = (bike_whole_bars.HAND, bike_whole_bars.GRIP)
+    let w = b.j.wrist[1]
+    let ahead = space.UP.cross(grip).unit()
+    let up = ahead.cross(grip).unit().times(-1.0)
+    let q = r.minus(hand)
+    let q = v(q.dot(grip), q.dot(up), q.dot(ahead))
+    // The back of the hand, then four fingers around the grip, the thumb below.
+    let back = shape.block(q.minus(v(-0.002, 0.026, -0.018)), v(0.046, 0.017, 0.036), 0.014)
+    let d = shape.melt(back, shape.cone(r, w.along(b.j.elbow[1].minus(w).unit(), 0.050), hand.along(up, 0.022).along(ahead, -0.030), 0.0425, 0.0320), 0.026)
+    let fingers: f32 = 1.0
+    for i in 0..4 {
+        let x = -0.036 + i.to_f32() * 0.0225
+        let long = 0.0355 - 0.0022 * std.f32.abs(i.to_f32() - 1.3)
+        fingers = shape.join(fingers, shape.stick(q, v(x, 0.024, 0.014), v(x, 0.008, long), 0.0120))
+        fingers = shape.join(fingers, shape.stick(q, v(x, 0.008, long), v(x, -0.020, 0.022), 0.0112))
+    }
+    d = shape.melt(d, fingers, 0.007)
+    let thumb = shape.stick(q, v(-0.048, 0.010, -0.018), v(-0.050, -0.018, 0.010), 0.0128)
+    d = shape.melt(d, thumb, 0.012)
+    // A stiff plate over the knuckles, and a cuff.
+    let plate = shape.block(q.minus(v(0.0, 0.041, 0.002)), v(0.040, 0.0060, 0.015), 0.005)
+    let cuff = shape.cone(r, w.along(b.j.elbow[1].minus(w).unit(), 0.018), w.along(b.j.elbow[1].minus(w).unit(), 0.046), 0.0440, 0.0465)
+    shape.melt(shape.join(d, plate), cuff, 0.006)
+}
+
+/// Seen from the middle of the helmet.
+fn Body.on_head(b: Body, p: space.V3) -> space.V3 { b.head.apply(p.minus(b.j.neck)).minus(v(0.0, 0.150, -0.045)) }
+
+const PORT: [[f32; 2]; 6] = [[-0.200, -0.036], [-0.078, -0.052], [-0.012, -0.020], [-0.016, 0.034], [-0.070, 0.058], [-0.200, 0.050]]
+
+fn shell(q: space.V3) -> f32 {
+    // The skull, wider behind, with a ridge along each side, and the bar before the chin.
+    let skull = shape.egg(q.minus(v(0.0, 0.012, 0.010)), v(0.121, 0.130, 0.148))
+    let low = shape.egg(q.minus(v(0.0, -0.062, -0.030)), v(0.108, 0.078, 0.132))
+    let chin = shape.block(q.minus(v(0.0, -0.086, -0.128)), v(0.048 - 0.25 * std.f32.max(-q.z - 0.130, 0.0), 0.034, 0.052), 0.026)
+    let d = shape.melt(shape.melt(skull, low, 0.045), chin, 0.060)
+    // Lines pressed into it from front to back.
+    let x = std.f32.abs(q.x)
+    let ridge = q.y - 0.052 - 0.10 * q.z
+    d = d - 0.0045 * std.f32.exp(-std.f32.pow(ridge * 62.0, 2.0)) * std.f32.smoothstep(0.05, 0.10, x)
+    // Open below.
+    shape.carve(d, shape.egg(q.minus(v(0.0, -0.160, 0.010)), v(0.088, 0.075, 0.105)), 0.012)
+}
+
+pub fn helmet(b: Body, p: space.V3) -> f32 {
+    let q = b.on_head(p)
+    let port = shape.raised(shape.rounded(q.z, q.y, PORT, 0.014), q.x, 0.140, 0.004)
+    shape.carve(shell(q), port, 0.007)
+}
+
+/// Goggles in the opening, and dark inside.
+pub fn goggles(b: Body, p: space.V3) -> f32 {
+    let q = b.on_head(p)
+    shape.both(shell(q) + 0.012, shape.outline(q.z, q.y, PORT) - 0.012)
+}
+
+/// The peak, a bent sheet over the eyes with a fold along each side.
+fn peak(mut m: bike_whole_build.Maker, b: Body) {
+    shape.sheet(mut m.s, m.many(18), m.many(12), 0.0045, { u, w =>
+        let x = (u - 0.5) * 2.0
+        let a = std.f32.abs(x)
+        let wide = 0.098 - 0.024 * w - 0.020 * std.f32.pow(w, 8.0)
+        let fold = std.f32.smoothstep(0.58, 0.74, a) * 0.010 + 0.022 * a * a
+        let z = -0.018 - (0.205 - 0.030 * a * a * a) * w
+        let y = 0.126 + 0.034 * w - 0.030 * w * w - fold * (1.0 - 0.45 * w)
+        b.j.neck.plus(b.j.head.apply(v(x * wide, y + 0.150, z - 0.045)))
+    })
+}
+
+pub fn neck(b: Body, p: space.V3) -> f32 { shape.cone(b.on_chest(p), v(0.0, -0.02, 0.0), v(0.0, 0.110, -0.060), 0.055, 0.060) }
+
+// The backpack, seen from the neck along the trunk: `z` is away from the back.
+
+pub fn pack(b: Body, p: space.V3) -> f32 {
+    let q = b.on_chest(p)
+    let y = q.y + 0.235
+    let z = q.z - 0.172
+    let up = std.f32.smoothstep(-0.17, 0.19, y)
+    // Fuller below, drawn together at the top.
+    let main = shape.block(v(q.x, y, z + 0.012 * up), v(0.134 - 0.016 * up, 0.182, 0.062 - 0.012 * up), 0.044)
+    let lid = shape.block(v(q.x, y - 0.150, z - 0.004), v(0.120, 0.036, 0.064), 0.026)
+    let pocket = shape.block(v(q.x, y + 0.062, z - 0.056), v(0.094, 0.082, 0.026), 0.020)
+    let side = shape.block(v(std.f32.abs(q.x) - 0.130, y + 0.080, z + 0.004), v(0.024, 0.070, 0.036), 0.020)
+    let d = shape.melt(shape.melt(main, lid, 0.006), shape.join(pocket, side), 0.008)
+    // Seams draw in, cloth between them stands out.
+    let seam = std.f32.exp(-std.f32.pow((y - 0.112) * 130.0, 2.0)) + 0.6 * std.f32.exp(-std.f32.pow((y + 0.020) * 150.0, 2.0)) * std.f32.smoothstep(0.02, 0.04, z)
+    d + 0.0034 * seam - 0.0060 * std.f32.smoothstep(0.03, -0.12, y) * folds(q.y, q.x * 7.0, 30.0, 1.0) - 0.0035 * bell(y - 0.09, 0.05) * folds(q.x, q.y * 9.0, 40.0, 1.0)
+}
+
+/// Lays everything the rider is made of. `piece` counts from 0 to 2.
+pub fn make(mut m: bike_whole_build.Maker, piece: u32) {
+    let b = Body.new()
+    match piece {
+        0 => {
+            m.lay(v(-0.56, 0.93, -0.22), v(0.56, 1.56, 0.56), 0.0158, { p => jacket(b, p) })
+            tie(mut m, b, bike_whole_build.JACKET)
+        },
+        1 => {
+            m.lay(v(-0.30, 0.66, -0.16), v(0.30, 1.16, 0.60), 0.0165, { p => trousers(b, p) })
+            tie(mut m, b, bike_whole_build.TROUSERS)
+            for s in [-1.0f32, 1.0f32] {
+                let x = b.j.ankle[1].x * s
+                m.lay(v(x - 0.10, 0.37, -0.09), v(x + 0.10, 0.78, 0.27), 0.0130, { p => boot(b, p) })
+                tie(mut m, b, bike_whole_build.BOOT)
+                m.lay(v(x - 0.08, 0.35, -0.10), v(x + 0.08, 0.44, 0.27), if m.plain == 0 { 0.0105 } else { 0.0125 }, { p => sole(b, p) })
+                tie(mut m, b, bike_whole_build.SOLE)
+                buckles(mut m, b, s)
+            }
+        },
+        _ => {
+            for s in [-1.0f32, 1.0f32] {
+                let h = bike_whole_bars.HAND
+                m.lay(v(h.x * s - 0.09, h.y - 0.06, h.z - 0.06), v(h.x * s + 0.09, h.y + 0.10, h.z + 0.18), 0.0092, { p => glove(b, p) })
+                tie(mut m, b, bike_whole_build.GLOVE)
+            }
+            let c = b.j.neck.plus(b.j.head.apply(v(0.0, 0.150, -0.045)))
+            m.lay(c.plus(v(-0.15, -0.17, -0.22)), c.plus(v(0.15, 0.17, 0.18)), 0.0122, { p => helmet(b, p) })
+            m.is(bike_whole_build.HELMET, rider.HEAD)
+            m.lay(c.plus(v(-0.13, -0.09, -0.18)), c.plus(v(0.13, 0.11, 0.02)), 0.0165, { p => goggles(b, p) })
+            m.is(bike_whole_build.VISOR, rider.HEAD)
+            peak(mut m, b)
+            m.is(bike_whole_build.HELMET, rider.HEAD)
+            m.lay(b.j.neck.plus(v(-0.08, -0.06, -0.14)), b.j.neck.plus(v(0.08, 0.14, 0.08)), 0.0220, { p => neck(b, p) })
+            m.is(bike_whole_build.SOFT, rider.CHEST)
+            let t = b.j.neck.plus(b.j.chest.apply(v(0.0, -0.235, 0.172)))
+            m.lay(t.plus(v(-0.19, -0.26, -0.22)), t.plus(v(0.19, 0.26, 0.22)), 0.0150, { p => pack(b, p) })
+            m.is(bike_whole_build.PACK, rider.PACK)
+            straps(mut m, b)
+        },
+    }
+}
+
+/// What a corner of the clothes moves with: the two bones on both sides of the nearest joint, one going over into the other.
+fn tie(mut m: bike_whole_build.Maker, b: Body, kind: u32) {
+    while m.stuff.len() < m.s.places.len() {
+        let p = m.s.places[m.stuff.len()]
+        let side: u32 = if p.x < 0.0 { 0 } else { 1 }
+        let r = right(p)
+        let (one, two, w): (u32, u32, f32) = match kind {
+            bike_whole_build.JACKET => {
+                let (s, e, h) = (b.j.shoulder[1], b.j.elbow[1], b.j.wrist[1])
+                let body = trunk(b, p)
+                let arm = std.f32.min(shape.stick(r, s, e, 0.058), shape.stick(r, e, h, 0.046))
+                let q = b.on_chest(p)
+                if shape.stick(r, e, h, 0.046) < shape.stick(r, s, e, 0.058) + 0.012 && arm < body {
+                    (rider.UPPER_ARM + side, rider.LOWER_ARM + side, 1.0 - joint(r, s, e, h, 0.055))
+                } else if arm < body + 0.045 && r.x > 0.10 {
+                    let out = std.f32.smoothstep(-0.045, 0.045, body - arm)
+                    (rider.UPPER_ARM + side, rider.CHEST, out * std.f32.smoothstep(-0.02, 0.10, r.minus(s).dot(e.minus(s).unit()) + 0.03))
+                } else { (rider.CHEST, rider.PELVIS, std.f32.smoothstep(-0.44, -0.20, q.y)) }
+            },
+            bike_whole_build.TROUSERS => {
+                let (h, k, a) = (b.j.hip[1], b.j.knee[1], b.j.ankle[1])
+                let t = r.minus(h).dot(k.minus(h).unit())
+                let bent = joint(r, h, k, a, 0.060)
+                if t > 0.20 { (rider.THIGH + side, rider.SHIN + side, 1.0 - bent) } else {
+                    (rider.THIGH + side, rider.PELVIS, std.f32.smoothstep(-0.02, 0.13, t) * std.f32.smoothstep(0.0, 0.055, r.x))
+                }
+            },
+            bike_whole_build.BOOT => {
+                let q = on_foot(b, r)
+                (rider.SHIN + side, rider.FOOT + side, std.f32.smoothstep(-0.035, 0.050, q.y))
+            },
+            bike_whole_build.GLOVE => {
+                let (e, h) = (b.j.elbow[1], b.j.wrist[1])
+                (rider.HAND + side, rider.LOWER_ARM + side, std.f32.smoothstep(-0.040, 0.010, r.minus(h).dot(h.minus(e).unit())))
+            },
+            _ => (rider.FOOT + side, rider.FOOT + side, 1.0),
+        }
+        m.stuff.push(kind | one << 8 | two << 16 | std.f32.round(std.f32.clamp(w, 0.0, 1.0) * 255.0).to_u32() << 24)
+    }
+}
+
+/// 0 before the joint `j` between `a` and `b`, 1 past it.
+fn joint(p: space.V3, a: space.V3, j: space.V3, b: space.V3, wide: f32) -> f32 {
+    let through = j.minus(a).unit().plus(b.minus(j).unit()).unit()
+    std.f32.smoothstep(-wide, wide, p.minus(j).dot(through))
+}
+
+/// Straps of the pack, over the shoulders and round the ribs, laid on the jacket.
+fn straps(mut m: bike_whole_build.Maker, b: Body) {
+    for s in [-1.0f32, 1.0f32] {
+        let over: Vec<space.V3> = []
+        // Found by walking around the trunk and stepping out until the cloth ends.
+        for i in 0u32..13u32 {
+            let t = i.to_f32() / 12.0
+            let a = -1.15 + 3.75 * t
+            let middle = v(s * (0.098 + 0.030 * t), -0.085 - 0.235 * std.f32.smoothstep(0.45, 1.0, t), 0.0)
+            let way = v(s * 0.35 * std.f32.smoothstep(0.55, 1.0, t), std.f32.cos(a), -std.f32.sin(a)).unit()
+            let far: f32 = 0.0
+            for _ in 0..14 {
+                let q = b.j.neck.plus(b.j.chest.apply(middle.along(way, far)))
+                far += std.f32.max(-trunk(b, q) * 0.8, 0.0)
+            }
+            over.push(b.j.neck.plus(b.j.chest.apply(middle.along(way, far + 0.011))))
+        }
+        let path = shape.line(over, m.many(3).to_u64())
+        shape.flat_tube(mut m.s, path, 0.0230, 0.0150, 0.22, b.j.chest.apply(v(0.0, 0.2, 1.0)), m.sides(10))
+    }
+    m.is(bike_whole_build.STRAP, rider.CHEST)
+    if m.plain > 0 { return }
+    // Two straps with buckles over the lid, laid on the cloth, and a loop at the top.
+    for s in [-1.0f32, 1.0f32] {
+        let over: Vec<space.V3> = []
+        for i in 0u32..9u32 {
+            let y = -0.055 - i.to_f32() * 0.0285
+            let z: f32 = 0.34
+            for _ in 0..16 { z -= std.f32.max(pack(b, b.j.neck.plus(b.j.chest.apply(v(s * 0.060, y, z)))), 0.0) * 0.8 }
+            over.push(b.j.neck.plus(b.j.chest.apply(v(s * 0.060, y, z + 0.0015))))
+        }
+        shape.flat_tube(mut m.s, shape.line(over, 2), 0.0100, 0.0100, 0.22, b.j.chest.apply(v(0.0, 0.0, 1.0)), 8)
+        shape.brick(mut m.s, over[4].plus(b.j.chest.apply(v(0.0, 0.0, 0.0035))), b.j.chest.after(space.turn(space.RIGHT, -0.12)), v(0.0135, 0.0125, 0.0040), 0.002, 0.9)
+    }
+    let loop_ = [v(-0.028, -0.042, 0.165), v(-0.022, -0.018, 0.160), v(0.022, -0.018, 0.160), v(0.028, -0.042, 0.165)]
+    let ring: Vec<space.V3> = []
+    for i in 0..4 { ring.push(b.j.neck.plus(b.j.chest.apply(loop_[i]))) }
+    shape.tube(mut m.s, shape.line(ring, 5), 0.0050, 0.0050, 6)
+    m.is(bike_whole_build.STRAP, rider.PACK)
+}
+
+/// Three straps with buckles across each boot.
+fn buckles(mut m: bike_whole_build.Maker, b: Body, s: f32) {
+    if m.plain > 1 { return }
+    let (k, a) = (b.j.knee[1], b.j.ankle[1])
+    let part = if s < 0.0 { rider.SHIN } else { rider.SHIN + 1 }
+    for t in [0.50f32, 0.64f32, 0.79f32] {
+        let at = k.toward(a, t)
+        let way = a.minus(k).unit()
+        let ring: Vec<space.V3> = []
+        let (u, w) = shape.across(way)
+        for i in 0u32..15u32 {
+            let (sn, cs) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / 14.0)
+            let out = u.times(cs).along(w, sn)
+            let far: f32 = 0.03
+            for _ in 0..8 { far += std.f32.max(-shaft(b, at.along(out, far)), 0.0) }
+            let q = at.along(out, far + 0.0015)
+            ring.push(v(q.x * s, q.y, q.z))
+        }
+        shape.flat_tube(mut m.s, ring, 0.0075, 0.0075, 0.30, v(s, 0.0, 0.0), m.sides(8))
+        let side = at.plus(v(0.062, 0.0, 0.004))
+        shape.brick(mut m.s, v(side.x * s, side.y, side.z), space.facing(way, v(s, 0.0, 0.0)), v(0.0095, 0.006, 0.0190), 0.002, 0.85)
+    }
+    m.is(bike_whole_build.BUCKLE, part)
+}

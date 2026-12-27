@@ -1,0 +1,70 @@
+// A strand of something thick that runs down between two ends, seen flat: it swings like a rope, drags behind whoever pulls it, and what runs through it gathers in beads that fall.
+// Lengths are in heights of the picture. Sixteen places, from its foot to its head.
+namespace liquid
+
+pub const PLACES: u64 = 16
+
+@derive(Copy)
+pub struct Strand {
+    /// How far each place is to the right of where it hangs straight, and how fast that changes.
+    pub off: [f32; 16]
+    priv goes: [f32; 16]
+    /// How thick it is at each place, 1 being as it runs by itself.
+    pub thick: [f32; 16]
+    /// How far what runs through it has come, in heights, and how long it runs, in seconds.
+    pub run: f32
+    pub time: f32
+}
+
+/// How firmly it is drawn straight by its own skin, how firmly it comes back to where it hangs, and how soon it is calm. It is thick: it swings past once and no more.
+const SKIN: f32 = 900.0
+const HANGS: f32 = 14.0
+const CALM: f32 = 5.0
+/// How fast it runs down, in heights a second, and how soon a bead gives in to the skin around it.
+const FALLS: f32 = 0.30
+const EVENS: f32 = 0.25
+/// How much more there is in a bead than between two of them.
+const BEAD: f32 = 1.5
+
+pub fn hung() -> Strand { Strand { off: [0.0; 16], goes: [0.0; 16], thick: [1.0; 16], run: 0.0, time: 0.0 } }
+
+/// How much comes in at the head: a slow pulse, never quite the same.
+fn comes(t: f32) -> f32 {
+    let a = std.f32.max(std.f32.sin(t * 2.3) * 0.6 + std.f32.sin(t * 1.43 + 1.0) * 0.4, 0.0)
+    0.85 + BEAD * a * a
+}
+
+/// One step of `dt` seconds. `moved` is how far the place it hangs from has gone to the right since the last one: its head goes along, and the rest stays behind and is drawn after it.
+/// `held` is how high somebody holds it, or less than 0: there it does not stay behind.
+pub fn Strand.step(mut s: Strand, moved: f32, held: f32, dt: f32) {
+    s.time += dt
+    s.run += FALLS * dt
+    let last = PLACES - 1
+    let push: [f32; 16] = [0.0; 16]
+    for i in 0..PLACES {
+        let (a, b) = (s.off[if i == 0 { 0 } else { i - 1 }], s.off[if i == last { last } else { i + 1 }])
+        push[i] = SKIN * (a + b - 2.0 * s.off[i]) - HANGS * s.off[i] - CALM * s.goes[i]
+    }
+    let from = s.thick
+    for i in 0..PLACES {
+        let y = i.to_f32() / last.to_f32()
+        let holds = if held < 0.0 { 0.0 } else { std.f32.exp(-((y - held) * 5.0) * ((y - held) * 5.0)) }
+        s.goes[i] += push[i] * dt
+        s.off[i] += s.goes[i] * dt - moved * (1.0 - 0.85 * holds)
+        s.off[i] = if i == last { 0.0 } else { std.f32.clamp(s.off[i], -0.35, 0.35) }
+        if i == last { s.goes[i] = 0.0 }
+        // What is above comes down, and the skin evens it out. Where the strand is drawn long there is less of it.
+        let above = if i == last { comes(s.time) } else { from[i + 1] }
+        let below = if i == 0 { from[0] } else { from[i - 1] }
+        let next = if i == last { 0.0 } else { std.f32.abs(s.off[i + 1] - s.off[i]) * last.to_f32() }
+        s.thick[i] += dt * (FALLS * last.to_f32() * (above - from[i]) + EVENS * (above + below - 2.0 * from[i]))
+        s.thick[i] = std.f32.clamp(s.thick[i] - dt * 0.8 * std.f32.min(next, 1.0) * s.thick[i], 0.45, 2.4)
+    }
+}
+
+/// The fastest any of it goes to the side, in heights a second.
+pub fn Strand.swings(s: Strand) -> f32 {
+    let most: f32 = 0.0
+    for v in s.goes { most = std.f32.max(most, std.f32.abs(v)) }
+    most
+}

@@ -1,0 +1,111 @@
+// The ground's paint for a machine that has given up everything else. Every color comes from `land_paint.blood` as it is there. What costs so much is to find out for every point where the
+// trail runs and what lies here: that is asked at the corners of the squares and carried across, and only beside the trail is a point asked again. Then the paint is asked once, without what
+// is smaller than two points of the picture, and nothing is asked beside it for its slope.
+namespace land_plain
+
+pub fn corners(l: land.Land) -> shade.Piece {
+    shade.piece("plain_corners", [light.frame(), land_paint.paint(l)], shade.Glsl"""
+        layout(location = 0) in vec2 cell;
+        layout(location = 1) in vec4 square;
+        // How the ground leans toward +x and +z, and how far along the trail and beside it a place is.
+        out vec3 from;
+        out vec2 leans, beside_;
+        // Loose rock, bare rock, turf worn through, and woods. Then shade under a face, how steep the turf is, turf that wheels go over, and how far beside the floor of a wood.
+        out vec4 made, more;
+        void main() {
+          level = eye.y;
+          float step_ = square.z / ${land_tiles.CELLS.to_f32()};
+          vec2 p = square.xy + cell * step_;
+          float ends = square.z * ${land_tiles.CUT}, slid = clamp((distance(p, eye.xz) - ends * ${land_tiles.SLIDE}) / (ends * ${1.0 - land_tiles.SLIDE}), 0.0, 1.0);
+          p -= mod(cell, 2.0) * step_ * slid;
+          foot = step_ * (1.0 + slid);
+          vec3 b = bed(p);
+          // Far away the trail does not shape the squares any more, but its ribbon is still seen on them.
+          float guess = hint(p); bool by = foot < 4.0 && guess >= 0.0;
+          vec2 near = vec2(0.0, 999.0);
+          Way w; w.wide = 0.0;
+          if (guess >= 0.0) { near = beside(p, guess, 4); w = way_at(near.x); }
+          Ground g = ground_of(p, b, by, w, w.at.y, near);
+          float y = drawn_height(g, b.x), high = b.x + level;
+          from = vec3(p.x - eye.x, y, p.y - eye.z); leans = b.yz; beside_ = near;
+          float drop = smoothstep(1.05, 1.56, g.slope) * smoothstep(2.4, 7.0, abs(near.y));
+          made = vec4(g.scree, max(g.bare, g.slab), max(g.bald, g.thrown), foot > 0.12 ? woods(p, high, b.y) : 0.0);
+          more = vec4(g.dusk, max(g.sheer, drop), g.trod, near.y > 0.0 ? under_trees(p, high, near.y - w.wide * 0.5) : 0.0);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+}
+
+pub fn points(l: land.Land) -> shade.Piece {
+    shade.piece("plain_points", [sky.surface(), land_paint.paint(l), blood_line.paint()], shade.Glsl"""
+        in vec3 from;
+        in vec2 leans, beside_;
+        in vec4 made, more;
+        out vec4 color;
+        void main() {
+          level = eye.y;
+          vec2 p = from.xz + eye.xz, a = dFdx(p), c_ = dFdy(p);
+          float far = length(from), high = from.y + level, la = length(a), lc = length(c_), low = 1.0 - smoothstep(560.0, 900.0, high), shiny = 0.0, dusk = 0.0;
+          foot = clamp(sqrt(la * lc) * 0.8 + 0.2 * max(la, lc), far * 0.0006, 200.0);
+          vec3 surface_ = vec3(0.0, 1.0, 0.0);
+          vec3 c, n;
+          if (low >= 1.0) { c = valley(p, high, far, shiny); n = normalize(vec3(-leans.x, 1.0, -leans.y)); }
+          else {
+            float real = foot, up = 0.0;
+            foot *= 2.0;
+            vec3 flat_ = normalize(cross(dFdx(from), dFdy(from))); flat_ *= sign(flat_.y);
+            surface_ = flat_;
+            float steep = 1.0 - smoothstep(0.51, 0.81, flat_.y), field = smoothstep(14.0, 50.0, far) * (1.0 - steep), slope = length(leans);
+            float scree = clamp(made.x, 0.0, 1.0), rock = clamp(made.y, 0.0, 1.0), grass = (1.0 - scree) * (1.0 - rock);
+            c = vec3(0.0);
+            if (grass > 0.0) {
+              vec4 turf = vec4(0.0);
+              if (field > 0.0) turf += field * pasture(p, high, slope);
+              if (steep > 0.0) turf += steep * hillside(p, high, more.y);
+              if (field + steep < 1.0) turf.rgb += (1.0 - field - steep) * meadow(p, high, slope);
+              if (real < 1.6) turf.rgb = mix(season(turf.rgb, p), turf.rgb, smoothstep(0.8, 1.6, real));
+              c = mix(turf.rgb, vec3(0.082, 0.122, 0.034), 0.30 * more.z); up = grass * turf.a;
+              if (more.w > 0.0) c = mix(c, vec3(0.012, 0.022, 0.009), 0.80 * more.w);
+              if (made.w > 0.0) c = mix(c, crowns(p), smoothstep(0.15, 0.85, made.w + 0.55 * seen(p, 7.0, 321u)) * smoothstep(0.25, 1.0, real) * (1.0 - low));
+              if (low > 0.0) c = mix(c, valley(p, high, far, shiny), low);
+            }
+            if (scree > 0.0) { vec4 stones = rubble(p, high); c = mix(c, stones.rgb, scree); up += scree * stones.a; }
+            if (rock > 0.0) {
+              vec2 face = abs(leans.x) > abs(leans.y) ? vec2(p.y, high) : vec2(p.x + 900.0, high);
+              c = mix(c, limestone(flat_.y < 0.8 ? face : p, p, high), rock * (1.0 - low));
+            }
+            dusk = more.x;
+            // The earth, as it is for everybody: where its edge runs, how it is trodden, and the stones in it.
+            float dirt = 0.0;
+            foot = real;
+            if (abs(beside_.y) < 5.0 || made.z > 0.02) {
+              Ground g; g.on_trail = abs(beside_.y) < 5.0; g.near = beside_; g.worn = g.loose = g.stony = g.gap = g.rim = 0.0;
+              if (g.on_trail) {
+                Way w = way_at(beside_.x);
+                g.cut = cut_of(w, beside_.x, beside_.y);
+                g.worn = g.cut.worn; g.loose = g.cut.loose; dirt = g.cut.dirt;
+                g.stony = w.stony * (1.0 - smoothstep(0.6, 1.8, abs(beside_.y) - w.wide * 0.5));
+                if (g.cut.lip < 9.0) g.gap = smoothstep(-0.03, 0.05, g.cut.lip) * (1.0 - smoothstep(0.45, 1.25, g.cut.lip)) * (1.0 - smoothstep(0.95, 1.5, abs(g.cut.wear.y)));
+              }
+              // What is worn through beside it is known at the corners only. Its edge is made up here.
+              float bald = made.z > 0.02 ? smoothstep(0.35, 0.65, made.z + 0.22 * seen(p, 0.34, 305u) + 0.18 * seen(p, 0.13, 306u)) : 0.0;
+              dirt = max(dirt, max(bald, g.gap));
+              if (dirt > 0.0) { vec4 soil = earth(p, g); c = mix(c, soil.rgb, dirt); up += dirt * soil.a; }
+            }
+            dusk *= 1.0 - dirt;
+            // The corners are smooth and the squares are not. Between the two lies what one sees, and on it what the paint stands up.
+            vec2 lean = mix(leans, clamp(-flat_.xz / max(flat_.y, 0.25), -3.0, 3.0), 0.5), rise_ = vec2(dFdx(up), dFdy(up));
+            float turned = a.x * c_.y - a.y * c_.x;
+            if (abs(turned) > 1.0e-12) lean += clamp(vec2(rise_.x * c_.y - rise_.y * a.y, rise_.y * a.x - rise_.x * c_.x) / turned, -1.2, 1.2);
+            n = normalize(vec3(-lean.x, 1.0, -lean.y));
+          }
+          c *= 1.0 - 0.45 * dusk;
+          float sunny = sunlit(from + n * (0.10 * (1.0 - max(dot(n, sun.xyz), 0.0))), n);
+          vec3 seen_ = lit(c, n, sunny, 1.0 - 0.62 * dusk);
+          seen_ = runningBlood(seen_, beside_ + vec2(${l.trail.ends().0}, 0.0), from, surface_, sunny);
+          if (shiny * low > 0.0) seen_ = mix(seen_, sky(reflect(from / far, vec3(0.0, 1.0, 0.0))) * 0.55, shiny * low * 0.8);
+          if (low > 0.0) seen_ = mix(seen_, vec3(0.016, 0.073, 0.151), smoothstep(4800.0, 11000.0, far) * low * 0.65);
+          color = vec4(air(seen_, from), far);
+        }
+        """)
+}

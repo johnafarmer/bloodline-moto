@@ -1,0 +1,250 @@
+namespace ride
+
+fn jumper() -> Ride {
+    let lip = Lab { shape: .Lip }
+    let r = Ride.new(lip, Place { x: 0.0, z: -42.0, heading: 0.0, speed: 20.0 }, 7)
+    r.nimble = true
+    for _ in 0..180 {
+        r.step(lip, hands.Meaning { throttle: 0.4 })
+        if r.air_time >= 0.1 { break }
+    }
+    assert r.air_time >= 0.1
+    r
+}
+
+test "each arrow wins in flight within a third of a second and letting go lands the jump" {
+    let start = jumper()
+    let lip = Lab { shape: .Lip }
+    for key in ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"] {
+        let h = hands.OPEN
+        let raw = stage.Raw.none()
+        raw.key(key, true)
+        let r = start
+        for _ in 0..40 { r.step(lip, h.step(mut raw)) }
+        assert r.air_time > 0.4
+        if key == "ArrowDown" { assert r.pose().pitch > 0.8 }
+        if key == "ArrowUp" { assert r.pose().pitch < -0.8 }
+        if key == "ArrowRight" { assert r.lean > 0.85 }
+        if key == "ArrowLeft" { assert r.lean < -0.85 }
+        raw.key(key, false)
+        for _ in 0..150 {
+            r.step(lip, h.step(mut raw))
+            if r.said & SAID_LAND != 0 { break }
+        }
+        assert r.last_air > 0.8
+        assert std.f32.abs(r.lean) < 0.15 && std.f32.abs(r.pose().pitch) < 0.15
+        let _ = hold_still(mut r, lip, hands.Meaning {}, 2.0)
+        assert r.falls == 0 && r.front.touching && r.rear.touching
+    }
+}
+
+test "a small error lands but holding the bike far over or on end throws the rider" {
+    let start = jumper()
+    let lip = Lab { shape: .Lip }
+    for m in [hands.Meaning { body: 1.0 }, hands.Meaning { body: -1.0 }, hands.Meaning { hang: 1.0 }, hands.Meaning { hang: -1.0 }] {
+        let fair = start
+        let far = start
+        for _ in 0..145 {
+            fair.step(lip, hands.Meaning { body: m.body * 0.4, hang: m.hang * 0.4 })
+            far.step(lip, m)
+        }
+        assert fair.last_air > 0.8 && fair.falls == 0
+        assert far.falls == 1
+    }
+}
+
+test "hanging inside the turn tightens it a little and outside eases it" {
+    let r = put(FLAT, 18.0)
+    r.nimble = true
+    let angles: [f32; 3] = [0.0; 3]
+    for i in 0..3 {
+        let bike = r
+        let _ = hold_still(mut bike, FLAT, hands.Meaning { lean: 0.5, hang: i.to_f32() - 1.0 }, 1.0)
+        angles[i] = bike.heading()
+        assert bike.falls == 0
+    }
+    assert angles[0] < angles[1] * 0.95 && angles[0] > angles[1] * 0.80
+    assert angles[2] > angles[1] * 1.05 && angles[2] < angles[1] * 1.20
+}
+
+const BACK: hands.Meaning = hands.Meaning { throttle: 1.0, body: -1.0 }
+
+test "one wheel over a drop keeps its height until a fresh press tips the bike" {
+    let r = put(FLAT, 12.0)
+    r.nimble = true
+    let _ = hold_still(mut r, FLAT, BACK, 1.0)
+    r.at.y += 4.0
+    let _ = hold_still(mut r, FLAT, BACK, 0.3)
+    assert r.pose().airborne && (r.pose().pitch - LIFT_HIGH).abs() < 0.08
+    let fresh = r
+    fresh.step(FLAT, GAS)
+    let _ = hold_still(mut fresh, FLAT, BACK, 0.4)
+    assert fresh.pose().airborne && fresh.pose().pitch > 0.9
+    let _ = hold_still(mut fresh, FLAT, BACK, 0.5)
+    assert fresh.falls == 1
+    for _ in 0..120 {
+        r.step(FLAT, BACK)
+        if r.said & SAID_LAND != 0 { break }
+    }
+    assert r.said & SAID_LAND != 0 && !r.front.touching && r.rear.touching
+    let _ = hold_still(mut r, FLAT, BACK, 1.0)
+    assert r.falls == 0 && !r.front.touching && r.pose().pitch > 0.5
+}
+
+fn over_crests(where_: place.Name, kmh: f32) {
+    let w = world.new(7, world.BLIND, where_)
+    while world.rise(mut w) < 1.0 {}
+    world.count(mut w)
+    w.hands.key("KeyW", true)
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    while w.pose.speed < kmh * KMH && w.race.time < 600 { world.step(mut w) }
+    assert w.pose.speed >= kmh * KMH
+    w.hands.key("ArrowDown", true)
+    let landed = false
+    for i in 0..2400 {
+        if i % 18 == 0 {
+            w.hands.key("KeyA", w.near.side > 1.0)
+            w.hands.key("KeyD", w.near.side < -1.0)
+        }
+        if i % 18 == 12 {
+            w.hands.key("KeyA", false)
+            w.hands.key("KeyD", false)
+        }
+        world.step(mut w)
+        assert w.ride.falls == 0
+        if w.pose.said & SAID_LAND != 0 && w.pose.last_air > 0.25 {
+            assert w.pose.rear.touching && !w.pose.front.touching
+            landed = true
+        }
+    }
+    if where_ == .Dolomites { assert landed }
+}
+
+@tag("native")
+test "twenty seconds on one wheel over the crests of the Dolomites from 5 km/h" { over_crests(.Dolomites, 5.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of the Dolomites from 15 km/h" { over_crests(.Dolomites, 15.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of the Dolomites from 30 km/h" { over_crests(.Dolomites, 30.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of the Dolomites from 60 km/h" { over_crests(.Dolomites, 60.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of Utah from 5 km/h" { over_crests(.Utah, 5.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of Utah from 15 km/h" { over_crests(.Utah, 15.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of Utah from 30 km/h" { over_crests(.Utah, 30.0) }
+@tag("native")
+test "twenty seconds on one wheel over the crests of Utah from 60 km/h" { over_crests(.Utah, 60.0) }
+
+fn turn_on_one_wheel(speed: f32) {
+    let r = put(FLAT, speed * KMH)
+    r.nimble = true
+    let _ = hold_still(mut r, FLAT, BACK, 1.0)
+    let spin = r.front.spin
+    for i in 0..1200 {
+        r.step(FLAT, hands.Meaning { lean: if i < 360 { 0.24 } else { 0.0 }, ..BACK })
+        assert r.pose().pitch > 0.5 && r.pose().pitch < 0.78
+        assert !r.front.touching && r.rear.touching
+    }
+    assert r.falls == 0 && r.heading() > 0.35
+    assert r.front.spin < spin * 0.05 && std.f32.abs(r.bars) < 0.03
+}
+
+test "one wheel balances for ten seconds through a twenty degree turn from 15 km/h" { turn_on_one_wheel(15.0) }
+test "one wheel balances for ten seconds through a twenty degree turn from 30 km/h" { turn_on_one_wheel(30.0) }
+test "one wheel balances for ten seconds through a twenty degree turn from 60 km/h" { turn_on_one_wheel(60.0) }
+
+test "from a stop only full gas and full back together go over and letting either go saves it" {
+    let r = put(FLAT, 0.0)
+    r.nimble = true
+    let _ = hold_still(mut r, FLAT, BACK, 1.50)
+    assert r.pose().pitch > 0.80 && r.falls == 0
+    let lost = r
+    let _ = hold_still(mut lost, FLAT, BACK, 0.4)
+    assert lost.falls == 1 && lost.phase is .Falling
+    for save in [GAS, hands.Meaning { body: -1.0 }] {
+        let safe = r
+        let _ = hold_still(mut safe, FLAT, save, 1.6)
+        assert safe.falls == 0
+        assert safe.front.touching
+    }
+    for less in [hands.Meaning { throttle: 0.99, body: -1.0 }, hands.Meaning { throttle: 1.0, body: -0.99 }] {
+        let easy = put(FLAT, 0.0)
+        easy.nimble = true
+        let _ = hold_still(mut easy, FLAT, less, 3.0)
+        assert easy.falls == 0 && easy.pose().pitch > 0.5
+    }
+}
+
+fn steady_on_one_wheel(speed: f32) {
+    let r = put(FLAT, speed * KMH)
+    r.nimble = true
+    for i in 0..1320 {
+        let gas = std.f32.clamp(0.16 + 0.35 * (speed * KMH - r.speed()), 0.10, 0.9)
+        let steers = i >= 300 && i < 600
+        r.step(FLAT, hands.Meaning { throttle: gas, body: -1.0, lean: if steers { 0.2 } else { 0.0 } })
+        if i < 120 { continue }
+        assert std.f32.abs(r.speed() - speed * KMH) < 1.0
+        assert r.pose().pitch > 0.24 && r.pose().pitch < 0.55
+        assert !r.front.touching && r.rear.touching
+    }
+    assert r.heading() > 0.35 && r.falls == 0
+}
+
+test "one wheel balances and turns for ten seconds at a steady 15 km/h" { steady_on_one_wheel(15.0) }
+test "one wheel balances and turns for ten seconds at a steady 30 km/h" { steady_on_one_wheel(30.0) }
+test "one wheel balances and turns for ten seconds at a steady 60 km/h" { steady_on_one_wheel(60.0) }
+
+test "either hand adjusts the height and either release lowers it softly" {
+    let high = put(FLAT, 12.0)
+    high.nimble = true
+    let _ = hold_still(mut high, FLAT, BACK, 1.0)
+    for lower in [hands.Meaning { throttle: 0.5, body: -1.0 }, hands.Meaning { throttle: 1.0, body: -0.65 }] {
+        let r = high
+        let _ = hold_still(mut r, FLAT, lower, 1.0)
+        assert r.pose().pitch < high.pose().pitch - 0.10 && r.pose().pitch > 0.35
+        assert r.motor.throttle > 0.15 && !r.front.touching
+    }
+    for release in [GAS, hands.Meaning { body: -1.0 }] {
+        let r = high
+        for _ in 0..180 {
+            r.step(FLAT, release)
+            if r.front.touching { break }
+        }
+        assert r.front.touching && r.falls == 0
+        assert std.f32.abs(r.spin.dot(frame(r.turn).right)) < 1.1
+    }
+}
+
+test "the countdown cannot spend the time to save a launch" {
+    let r = put(FLAT, 0.0)
+    r.nimble = true
+    r.held = true
+    let h = hands.OPEN
+    let raw = stage.Raw.none()
+    raw.key("KeyW", true)
+    raw.key("ArrowDown", true)
+    for _ in 0..300 { r.step(FLAT, h.step(mut raw)) }
+    assert r.front.touching && r.falls == 0
+    r.held = false
+    for _ in 0..180 { r.step(FLAT, h.step(mut raw)) }
+    assert r.pose().pitch > 0.8 && r.falls == 0
+    raw.key("KeyW", false)
+    for _ in 0..200 { r.step(FLAT, h.step(mut raw)) }
+    assert r.falls == 0 && r.front.touching
+}
+
+test "back takes weight off the fork over a step and forward holds it down uphill" {
+    for hill in [Lab { shape: .Slab }, Lab { drop: -0.22 }] {
+        let back = Ride.new(hill, Place { x: 0.0, z: -35.0, heading: 0.0, speed: 10.0 }, 7)
+        back.nimble = true
+        let ahead = back
+        let middle = back
+        let light = hold_still(mut back, hill, hands.Meaning { body: -1.0 }, 0.65)
+        let firm = hold_still(mut ahead, hill, hands.Meaning { body: 1.0 }, 0.65)
+        let plain = hold_still(mut middle, hill, hands.Meaning {}, 0.65)
+        assert light.pitch > plain.pitch && plain.pitch > firm.pitch
+        assert back.falls == 0 && ahead.falls == 0
+    }
+}

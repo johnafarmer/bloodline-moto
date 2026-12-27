@@ -1,0 +1,325 @@
+// The town goes over the lip of a mesa and on underneath. Each square has one plan, however near the rider comes.
+namespace pueblo
+
+pub fn district(kind: u32, plain: u32) -> city_build.Shape {
+    let s = city_build.Shape.new(plain)
+    let luck = kind * 6719 + 947
+    let half = city_district.half(kind)
+    if kind < city_district.SIDES || kind == city_district.GREAT_TOP || kind == city_district.LOOKOUT {
+        roofs(mut s, half, kind, mut luck)
+    } else if kind < city_district.UNDERS || kind >= city_district.GREAT && kind < city_district.GREAT_TOP {
+        cliffs(mut s, half, kind, mut luck)
+    } else if kind < city_district.EDGES {
+        hanging(mut s, half, kind, mut luck)
+    } else {
+        lip(mut s, kind, mut luck)
+    }
+    s
+}
+
+/// A circular court. The inward face of the stone curb surrounds the dark, sunken floor.
+fn kiva(mut s: city_build.Shape, p: city_build.Spot, r: f32, key: u32) {
+    let many: u32 = if s.plain == 2 { 8 } else { 16 }
+    let lip = coat(LIME, key, 0.82, 1.0)
+    let dark = coat(city_build.DEEP, key, 0.15, 0.55)
+    for i in 0..many {
+        let step = std.f32.TAU / many.to_f32()
+        let (x, z) = std.f32.sin_cos(i.to_f32() * step)
+        let (u, v) = std.f32.sin_cos((i + 1).to_f32() * step)
+        let a = p.point(x * r, 1.2, z * r)
+        let b = p.point(u * r, 1.2, v * r)
+        let c = p.point(x * (r - 1.0), 1.2, z * (r - 1.0))
+        let d = p.point(u * (r - 1.0), 1.2, v * (r - 1.0))
+        s.quad(a, b, d, c, 0.0, 0.0, lip)
+        s.quad(p.point(x * r, 0.0, z * r), p.point(u * r, 0.0, v * r), b, a, 0.0, 0.0, coat(EARTH, key, 0.39, 0.71))
+        s.quad(c, d, p.point(u * (r - 1.0), 0.0, v * (r - 1.0)), p.point(x * (r - 1.0), 0.0, z * (r - 1.0)), 0.0, 0.0, dark)
+        s.three(p.point(x * r, 0.05, z * r), p.point(u * r, 0.05, v * r), p.point(0.0, 0.05, 0.0), 0.0, 0.0, dark)
+    }
+    ladder(mut s, p.moved(0.0, 0.0, r - 1.6), 4.8, key)
+}
+
+/// Adjoining rooms share a broad ground floor. One end rises high, the other leaves a sunny terrace.
+fn block(mut s: city_build.Shape, p: city_build.Spot, w: f32, d: f32, h: f32, key: u32, tower: bool) {
+    room(mut s, p, w, d, h, key, 0.94)
+    let top = p.moved(0.0, h, 0.0)
+    let sign: f32 = if key % 2 == 0 { -1.0 } else { 1.0 }
+    if tower {
+        let r = std.f32.min(w - 0.58, 8.8)
+        let at = top.moved(0.64 * (w - r), 0.0, 0.0)
+        room(mut s, at, r, r, 32.0, key >> 4, 1.0, true)
+        room(mut s, at.moved(0.0, 32.0, 0.0), 0.72 * r, 0.72 * r, 6.7, key >> 6, 1.0, true)
+    } else if key % 7 != 2 {
+        room(mut s, top.moved(w * 0.34 * sign, 0.0, -d * 0.23), w * 0.60, d * 0.68, 3.8 + (key % 4).to_f32() * 2.67, key >> 2, 1.0)
+        if w > 10.0 { room(mut s, top.moved(-w * 0.60 * sign, 0.0, -d * 0.34), w * 0.30, d * 0.57, 4.1, key >> 6, 1.0) }
+    }
+    if key % 5 == 0 { awning(mut s, top.moved(0.0, 0.0, 0.40 * d), w * 0.57, key) }
+}
+
+fn garden(mut s: city_build.Shape, p: city_build.Spot, w: f32, d: f32, key: u32) {
+    s.lid(p, w, d, 0.14, coat(city_build.VINE, key, 0.82, 0.92))
+    tree(mut s, p.moved(w * 0.48, 0.0, -0.21 * d), 6.3, key)
+    tree(mut s, p.moved(-0.49 * w, 0.0, d * 0.44), 4.4, key >> 2)
+}
+
+/// The avenue runs along x. Shorter lanes cross it between clusters of houses.
+fn roofs(mut s: city_build.Shape, half: f32, kind: u32, mut luck: u32) {
+    let avenue = kind == 7
+    let court = kind == 5 || kind == 0 || half > 32.0
+    s.lid(LEVEL, half, half, 0.0, coat(city_build.STREET, luck, 0.42, 0.57))
+    if avenue { s.lid(LEVEL, half, 6.8, 0.12, coat(city_build.STREET, luck, 0.97, 0.97)) }
+    if court {
+        if kind == 5 { garden(mut s, LEVEL, 14.0, 11.6, luck) } else { kiva(mut s, LEVEL, std.f32.min(half * 0.32, 14.5), luck) }
+        for sign in [-1.0f32, 1.0] {
+            let at = LEVEL.moved(0.34 * half * sign, 0.0, -0.30 * half * sign)
+            tree(mut s, at, 6.7, luck)
+            awning(mut s, at, 5.2, luck)
+        }
+    }
+    let rows: u32 = if half > 32.0 { 5 } else if avenue { 2 } else { 3 }
+    let step = (2.0 * half - 2.0) / rows.to_f32()
+    for i in 0..rows {
+        if court && i == rows / 2 { continue }
+        let z = if avenue { i.to_f32() * 39.0 - 19.5 } else { 1.0 - half + (i.to_f32() + 0.5) * step }
+        let d = if avenue { 11.1 } else if court { step * 0.35 } else { step * 0.485 }
+        let count = if half > 32.0 { 6 } else if kind == 6 { 2 } else { 2 + (luck >> 5) % 3 }
+        let dx = (2.0 * half - 4.0) / count.to_f32()
+        let x = 2.0 - half
+        for j in 0..count {
+            let end = if j + 1 == count { half - 2.0 } else { 2.0 - half + (j.to_f32() + draw(mut luck, 0.81, 1.19)) * dx }
+            let w = (end - x) * 0.5
+            let at = LEVEL.moved(x + w, 0.0, z)
+            x = end
+            let h = draw(mut luck, 3.5, 12.0)
+            let key = luck >> 7
+            let tower = kind == 6 && i == 1 && j == 0 || half > 32.0 && i == 0 && j == 4
+            if !tower && (key % 8 == 2 || kind == 5 && j == 0) {
+                garden(mut s, at, w * 0.89, d, key)
+            } else {
+                let depth = if tower { 10.0 } else { d * draw(mut luck, 0.60, 1.0) }
+                let side: f32 = if key % 4 == 2 { -1.0 } else { 1.0 }
+                block(mut s, at.moved(0.0, 0.0, side * (d - depth)), w - 0.29, depth, h, key, tower)
+            }
+        }
+        if avenue {
+            tree(mut s, LEVEL.moved(draw(mut luck, -26.0, -9.0), 0.0, z * 0.36), 4.9, luck)
+            tree(mut s, LEVEL.moved(draw(mut luck, 9.0, 26.0), 0.0, z * 0.36), 6.3, luck)
+        }
+    }
+}
+
+/// A cliff face has z out and y up, with its foot on the bottom edge of the district.
+fn cliff(half: f32) -> city_build.Spot {
+    city_build.Spot { at: space.v3(0.0, 0.0, half), side: space.RIGHT, up: space.v3(0.0, 0.0, -1.0), front: space.UP }
+}
+
+/// A shaded lane with several houses and a hot edge open to the sky.
+fn lane(mut s: city_build.Shape, p: city_build.Spot, w: f32, deep: f32, h: f32, mut luck: u32) {
+    let key = luck >> 7
+    let ledge = coat(WALK, key, 0.34, 0.94)
+    s.ledge(p, w, deep, 1.6, city_build.STREET, ledge)
+    let many = (2.0 * w / 13.0).round().to_u32()
+    let width = 2.0 * w / many.to_f32()
+    for i in 0..many {
+        let d = draw(mut luck, 0.52, 0.84) * deep
+        let up = draw(mut luck, 0.34, 0.87) * h
+        let id = luck >> 9
+        let at = p.moved((i.to_f32() + 0.5) * width - w, 0.0, d * 0.49)
+        let x = width * (0.39 + 0.026 * (id % 5).to_f32())
+        if id % 10 == 6 {
+            tree(mut s, at, 5.3, id)
+        } else {
+            room(mut s, at, x, d * 0.5, up, id, 0.84)
+            if id % 3 != 0 && (id % 2 == 0 || up < h * 0.6) { room(mut s, at.moved(-x * 0.19, up, -d * 0.16), x * 0.71, d * 0.33, h - up + 1.3, id >> 2, 0.93) }
+            if id % 4 == 2 { awning(mut s, at.moved(0.0, 0.0, d * 0.5), x * 0.92, id) }
+            if s.plain == 0 && up > 6.1 && id % 3 != 2 {
+                let front = at.moved(0.0, 3.8, d * 0.5)
+                s.ledge(front, x, 2.4, 0.4, city_build.STREET, timber(id))
+                s.box(front.moved(0.0, 0.0, 2.2), x, 0.12, 0.0, 1.3, coat(SLATS, id, 0.4, 0.8))
+            }
+        }
+    }
+    rail(mut s, p.moved(0.0, 0.0, deep - 0.24), w - 0.35, key)
+    if s.plain == 0 {
+        for i in 0..many {
+            let at = p.moved((i.to_f32() + 0.5) * width - w, -1.7, deep)
+            if (i + key) % 4 == 0 { continue }
+            let shift = ((key >> i) % 6).to_f32() - 3.0
+            let out = ((key >> i) % 5).to_f32() * 0.29
+            for x in [shift - 1.1, shift + 1.1] {
+                s.box(at.moved(x, 0.0, -3.1), 0.27, 3.8 + out, -0.34, 0.36, timber(key))
+            }
+        }
+    }
+}
+
+/// Deep gates serve several streets, with a square tower on each side.
+fn gate(mut s: city_build.Shape, at: city_build.Spot, half: f32, key: u32) {
+    let w = 0.39 * half
+    let h = 1.41 * half
+    let p = at.moved(0.0, 0.0, 2.0)
+    s.quad(p.point(-w, 0.0, 0.0), p.point(w, 0.0, 0.0), p.point(w, h, 0.0), p.point(-w, h, 0.0), 0.0, 0.0, coat(city_build.DEEP, key, 0.14, 0.19))
+    s.arch(p, w, 0.90 * half, 0.65 * half, h, 0.0, 20.0, coat(EARTH, key, 0.53, 0.85))
+    s.arch(p, w * 0.95, 0.90 * half, 0.53 * half, h - 0.25, 19.8, 22.0, coat(LIME, key, 0.63, 1.0))
+    // A smaller opening and two galleries sit well back from the bright outer ring.
+    s.arch(p, w * 0.62, half * 0.59, w, h * 0.82, 0.1, 6.4, coat(EARTH, key >> 2, 0.18, 0.53))
+    for sign in [-1.0f32, 1.0] {
+        let landing = p.moved(sign * w * 0.85, 0.0, 7.0)
+        room(mut s, landing, w * 0.22, 4.5, 0.27 * half, key, 0.75)
+        s.ledge(landing.moved(0.0, 0.27 * half, -6.0), w * 0.25, 12.0, 1.4, city_build.STREET, coat(LIME, key, 0.33, 0.68))
+    }
+    s.ledge(p, half, 26.0, 3.2, city_build.STREET, coat(LIME, key, 0.37, 1.0))
+    for sign in [-1.0f32, 1.0] {
+        let side = p.moved(sign * half * 0.73, 0.0, 11.0)
+        room(mut s, side, half * 0.23, 11.0, h, key >> 3, 0.88, true)
+        room(mut s, side.moved(0.0, h, 1.0), half * 0.16, 8.0, half * 0.32, key >> 5, 1.0, true)
+        if s.plain < 2 {
+            let step = side.moved(0.0, 0.51 * h, 11.0)
+            s.ledge(step, half * 0.24, 5.0, 1.6, city_build.STREET, coat(LIME, key, 0.36, 0.97))
+            rail(mut s, step.moved(0.0, 0.0, 4.7), half * 0.24, key)
+            awning(mut s, step, half * 0.12, key)
+        }
+    }
+    s.ledge(at.moved(0.0, h, 0.0), half * 0.64, 24.0, 1.9, city_build.STREET, coat(LIME, key, 0.61, 0.97))
+    rail(mut s, p.moved(0.0, 0.0, 25.3), half - 0.5, key)
+}
+
+/// An open floor between two houses. The room above rests on piers in front of a dark passage.
+fn gallery(mut s: city_build.Shape, p: city_build.Spot, w: f32, deep: f32, key: u32) {
+    let a = p.moved(0.0, 0.0, 1.0)
+    s.quad(a.point(-w, 0.0, 0.0), a.point(w, 0.0, 0.0), a.point(w, 10.0, 0.0), a.point(-w, 10.0, 0.0), 0.0, 0.0, coat(city_build.DEEP, key, 0.19, 0.32))
+    for sign in [-1.0f32, 1.0] {
+        let post = p.moved(sign * (w - 1.13), 0.0, deep * 0.48)
+        let plaster = coat(EARTH, key, 0.36, 0.90)
+        if s.plain == 2 {
+            let front = post.moved(0.0, 0.0, deep * 0.5)
+            s.quad(front.point(-1.13, 0.0, 0.0), front.point(1.13, 0.0, 0.0), front.point(1.13, 9.0, 0.0), front.point(-1.13, 9.0, 0.0), 0.0, 0.0, plaster)
+        } else { s.walls(post, 1.13, deep * 0.5, 0.0, 9.0, plaster) }
+    }
+    s.ledge(p.moved(0.0, 10.0, 0.0), w, deep + 0.76, 1.24, city_build.STREET, timber(key))
+}
+
+fn cliffs(mut s: city_build.Shape, half: f32, kind: u32, mut luck: u32) {
+    let p = cliff(half)
+    s.backed = true
+    let key = luck >> 5
+    let n = if kind >= city_district.GREAT { kind - city_district.GREAT } else { kind - city_district.SIDES }
+    s.lid(LEVEL, half, half, 0.0, coat(SHADE, key, 0.23, 0.36))
+    if n == 6 || n == 9 {
+        // A public walk at the foot of the wall, close above the trail. The upper streets recede.
+        lane(mut s, p, half, 17.4, 16.8, mut luck)
+        lane(mut s, p.moved(0.0, 18.0, 0.0), half, 12.5, 23.0, mut luck)
+        lane(mut s, p.moved(0.0, 42.0, 0.0), half, 9.0, 20.0, mut luck)
+        return
+    }
+    if half > 32.0 || n == 4 || n == 5 {
+        gate(mut s, p, half, key)
+        lane(mut s, p.moved(0.0, 1.47 * half, 0.0), half, 14.0, half * 0.47, mut luck)
+        return
+    }
+    // A tall unbroken house, a clump of smaller ones and an open gallery can share a face.
+    // The party walls run up through the terraces. Steps and roof lines seldom line up with the next plot.
+    let x = -half
+    let many: u32 = if n % 3 == 2 { 2 } else { 3 }
+    for i in 0..many {
+        let end = if i + 1 == many { half } else { (i.to_f32() + draw(mut luck, 0.79, 1.21)) * 64.0 / many.to_f32() - half }
+        let w = (end - x) * 0.5
+        let at = p.moved(x + w, 0.0, 0.0)
+        x = end
+        let deep = draw(mut luck, 17.0, 32.0)
+        let h = draw(mut luck, 10.0, 26.0)
+        let id = luck >> 7
+        let step = draw(mut luck, 4.0, 9.0)
+        let gap = if id % 4 == 1 { 2.8 } else { 0.43 }
+        let first = at.moved(0.0, 0.0, deep * 0.49)
+        if s.plain < 2 { s.ledge(at, w, deep + 0.56, 1.6, city_build.STREET, coat(WALK, id, 0.29, 0.79)) }
+        room(mut s, first, w - gap, deep * 0.5, h, id, 0.95)
+        let porch = at.moved(0.0, h, 0.0)
+        let upper = deep - step
+        let tall = if id % 3 == 1 { 62.0 } else { 47.0 + (id % 15).to_f32() }
+        let ledge = h + if (n + i) % 3 == 1 {
+            gallery(mut s, porch, w - gap, upper, id)
+            10.0
+        } else {
+            if id % 3 != 1 { tree(mut s, porch.moved(w * 0.34, 0.0, deep - step * 0.5), 5.5, id) }
+            if id % 4 == 0 { awning(mut s, porch.moved(-0.2 * w, 0.0, upper), w * 0.67, id) }
+            0.0
+        }
+        let shoulder = ledge + (tall - ledge) * draw(mut luck, 0.37, 0.72)
+        room(mut s, at.moved(0.0, ledge, upper * 0.49), w - gap, upper * 0.5, shoulder - ledge, id >> 3, 0.98)
+        let back = upper * draw(mut luck, 0.50, 0.88)
+        let offset = if id % 2 == 0 { 0.20 } else { -0.22 }
+        room(mut s, at.moved(w * offset, shoulder, back * 0.49), w * 0.64, back * 0.5, tall - shoulder, id >> 6, 1.0, id % 8 == 3)
+        if s.plain == 2 { continue }
+        // Some houses carry a balcony across two fronts. Others have only a parapet.
+        let z = if id % 2 == 0 { deep } else { upper }
+        let y = if id % 2 == 0 { h } else { shoulder }
+        let balcony = at.moved(0.0, y, z - 0.44)
+        s.ledge(balcony, w, 3.9, 0.86, city_build.STREET, coat(WALK, id, 0.52, 1.0))
+        rail(mut s, balcony.moved(0.0, 0.0, 3.57), w - 0.44, id)
+        if id % 3 != 0 {
+            let at = first.moved(0.0, h * 0.41, deep * 0.5)
+            s.ledge(at, w * 0.78, 4.1, 0.59, city_build.STREET, timber(id))
+            rail(mut s, at.moved(0.0, 0.0, 3.8), w * 0.75, id)
+            awning(mut s, at, w * 0.68, id)
+        }
+    }
+    if n == 8 || n == 15 || n == 17 {
+        let run = p.moved(0.0, 32.0, 16.0)
+        ramp(mut s, run, 32.0, 10.0, key)
+        if s.plain == 0 {
+            for i in 0..128 {
+                let x = i.to_f32() * 0.5 - 32.0
+                s.ledge(run.moved(x + 0.25, x + 0.52, 4.0), 0.25, 5.3, 0.59, city_build.STREET, timber(key))
+            }
+        }
+    }
+}
+
+/// Streets along the edge, with broad timber galleries standing clear of the houses below.
+fn lip(mut s: city_build.Shape, kind: u32, mut luck: u32) {
+    let key = luck >> 5
+    if kind == city_district.CORNER {
+        room(mut s, cliff(32.0), 7.8, 7.8, 64.0, key, 0.93)
+        return
+    }
+    if kind == city_district.RIB {
+        ramp(mut s, cliff(0.0), 9.0, 29.0, key)
+        return
+    }
+    if kind == city_district.BELLS {
+        room(mut s, LEVEL.moved(-13.0, 0.0, 11.0), 11.4, 10.1, 21.3, key, 0.88)
+        room(mut s, LEVEL.moved(6.0, 0.0, -3.0), 8.6, 9.2, 14.6, key >> 4, 0.96)
+        return
+    }
+    if kind == city_district.TOWER {
+        // A stepped silhouette stands against the haze beyond the painted roofs.
+        room(mut s, LEVEL, 12.8, 11.6, 17.0, key, 0.97)
+        room(mut s, LEVEL.moved(1.7, 17.0, 2.0), 8.6, 8.6, 28.0, key >> 3, 1.0, true)
+        room(mut s, LEVEL.moved(1.7, 45.0, 2.0), 5.6, 5.6, 5.2, key >> 4, 1.0)
+        room(mut s, LEVEL.moved(20.0, 0.0, -2.0), 7.1, 9.2, 12.0, key >> 2, 0.87)
+        return
+    }
+    let high = kind >= city_district.STEPS
+    if kind >= city_district.KEEL && !high {
+        fringe(mut s, mut luck)
+        return
+    }
+    let p = city_build.Spot { at: space.v3(-2.0, 0.0, 0.0), side: space.AHEAD, up: space.UP, front: space.RIGHT }
+    let h: f32 = if high { 18.5 } else { 9.0 }
+    lane(mut s, p, 32.0, 13.0, h, mut luck)
+    if high {
+        room(mut s, p.moved(4.0, 0.0, 5.1), 7.4, 6.3, h + 6.7, key, 1.0)
+    }
+}
+
+/// The road has a pale lip over a dark soffit, with a timber rail for the climb round the pillar.
+fn ramp(mut s: city_build.Shape, p: city_build.Spot, rise: f32, deep: f32, key: u32) {
+    let a = p.point(-32.0, -rise, deep)
+    let b = p.point(32.0, rise, deep)
+    let back = p.front.times(-deep)
+    let down = p.up.times(-3.3)
+    s.quad(a, b, b.plus(back), a.plus(back), 0.0, 0.0, coat(city_build.STREET, key, 0.91, 0.67))
+    s.quad(a.plus(down), b.plus(down), b, a, 0.0, 0.0, coat(LIME, key, 0.54, 0.98))
+    s.quad(a.plus(down).plus(back), b.plus(down).plus(back), b.plus(down), a.plus(down), 0.0, 0.0, timber(key))
+    s.quad(a, b, b.along(p.up, 1.5), a.along(p.up, 1.5), 0.0, 0.0, coat(SLATS, key, 0.5, 0.91))
+}

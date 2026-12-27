@@ -1,0 +1,308 @@
+// Broken rock at the foot of the pale wall, of the bank before it and of the rock at the elbow on the Knife: heaps against the face, tongues that run out
+// toward the trail, a big block here and there, and tufts of grass on the ledges and between the stones. All of it is for the eye alone. The big pieces lie
+// where the ground is too steep to ride, and what lies nearer the trail is no higher than a thumb is long.
+namespace land_fallen
+
+const ROCK: u32 = 242
+const DARK: u32 = 243
+const TUFT: u32 = 244
+const MESH: u32 = 242
+const GRASS: u32 = 243
+const CORNERS: u32 = 2082
+const FACES: u32 = 2083
+const EACH: u32 = 2084
+const BLADES: u32 = 2085
+const LEAVES: u32 = 2086
+const TUFTS: u32 = 2087
+const WORDS: u32 = 7
+/// They are found by stretches of trail this long, in meters, and drawn from so far behind the eye to so far ahead.
+const PIECE: f32 = 8.0
+const BEHIND: f32 = 14.0
+const AHEAD: f32 = 128.0
+/// So many places are tried for each stretch: for stones, and on the ledges for tufts.
+const TRIES: i32 = 500
+const LEDGES: i32 = 110
+/// Big blocks that lie on the grass by themselves: meters past where the wall begins, meters out from the trail's edge, and how big.
+const BLOCKS: [[f32; 3]; 14] = [
+    [33.0, 1.05, 0.95], [57.0, 1.15, 1.15], [59.0, 0.75, 0.42], [76.0, 1.5, 1.0], [92.0, 1.0, 1.05], [105.0, 1.35, 1.25], [118.0, 1.1, 0.85], [131.0, 1.4, 1.1], [152.0, 1.3, 1.2]
+    [171.0, 1.2, 0.9], [-24.0, 1.45, 0.80], [-61.0, 1.5, 0.95], [-93.0, 1.45, 0.75], [-128.0, 1.5, 0.90]
+]
+/// How many blades a tuft has.
+const MANY: u32 = 13
+
+pub struct Fallen {
+    stones: Vec<u32>
+    tufts: Vec<u32>
+    count: u32
+}
+
+pub fn blank() -> Fallen { Fallen { stones: [], tufts: [], count: 0 } }
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    let corners = shade.piece("fallen_corners", [light.frame(), land_field.grains()], shade.Glsl"""
+        // A corner of a block one meter across, and which one it is.
+        layout(location = 0) in vec4 place;
+        // Where it lies and how big it is, how it is turned and tipped, and its color.
+        layout(location = 1) in vec4 stone;
+        layout(location = 2) in vec3 more;
+        out vec3 from, on;
+        out float tone, high;
+        out vec3 round_;
+        void main() {
+          vec3 at = stone.xyz - eye.xyz;
+          uint h = hash(ivec2(int(place.w), int(more.x * 4096.0)), 641u), s = hash(ivec2(int(more.x * 4096.0), int(more.y * 4096.0)), 642u);
+          // No two blocks are alike: each is longer one way, and its corners are knocked in.
+          vec3 p = place.xyz * (1.0 - 0.46 * vec3(unit(h, 0), unit(h, 1), unit(h, 2)));
+          p *= stone.w * vec3(0.75 + 0.60 * unit(s, 0), 0.45 + 0.45 * unit(s, 1), 0.60 + 0.45 * unit(s, 2)) * (1.0 - smoothstep(95.0, 125.0, length(at)));
+          float a = more.x, b = more.y; high = p.y / stone.w;
+          mat3 turned = mat3(cos(a), 0.0, sin(a), 0.0, 1.0, 0.0, -sin(a), 0.0, cos(a)) * mat3(1.0, 0.0, 0.0, 0.0, cos(b), sin(b), 0.0, -sin(b), cos(b));
+          p = turned * p; round_ = turned * place.xyz;
+          on = p + stone.xyz * 0.37; tone = more.z; from = at + p;
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+    parts.program(mut book, DARK, "fallen dark", corners, light.dark())
+    parts.program(mut book, ROCK, "fallen", corners, shade.piece("fallen_points", [sky.surface(), land_field.grains()], shade.Glsl"""
+        in vec3 from, on;
+        in float tone, high;
+        in vec3 round_;
+        out vec4 color;
+        void main() {
+          float far = length(from);
+          vec3 dx = dFdx(from), dy = dFdy(from), n = normalize(cross(dx, dy));
+          if (dot(n, from) > 0.0) n = -n;
+          foot = 0.5 * (length(dx) + length(dy));
+          float rough = 0.5 * seen(on.xy + on.z * 0.56, 0.21, 643u) + 0.4 * seen(on.zy + on.x * 0.65, 0.07, 644u) + 0.3 * seen(on.xz + on.y * 0.4, 0.028, 645u);
+          // Edges are worn round by weather, and paler for it.
+          vec3 ball = normalize(round_); float edge = smoothstep(0.10, 0.34, 1.0 - dot(n, ball));
+          n = normalize(mix(n, ball, 0.30 + 0.30 * edge));
+          vec3 bent = normalize(n + 0.70 * vec3(seen(on.xy + on.z, 0.12, 646u), seen(on.yz + on.x, 0.12, 647u), seen(on.zx + on.y, 0.12, 648u)));
+          vec3 c = mix(vec3(0.185, 0.178, 0.168), vec3(0.455, 0.398, 0.318), tone) * (1.0 + 0.80 * rough);
+          c = mix(c, vec3(0.40, 0.255, 0.145), 0.40 * smoothstep(0.15, 0.6, seen(on.xz + on.y, 0.35, 649u) + 0.3 * rough));
+          c *= 1.0 + 0.20 * edge * (0.6 + rough);
+          // Dust and a little earth lie on top and in the dents.
+          c = mix(c, vec3(0.215, 0.145, 0.088), 0.55 * smoothstep(0.05, 0.45, 0.55 * n.y - 0.35 + 0.7 * seen(on.xz + on.y, 0.19, 661u) - 0.4 * rough));
+          c = mix(c, vec3(0.085, 0.105, 0.045), 0.45 * smoothstep(0.30, 0.55, seen(on.zx + on.y * 0.7, 0.27, 662u) * n.y));
+          // Earth clings to the lower half, and little light comes in there.
+          float base = smoothstep(-0.20, 0.16, high);
+          c = mix(vec3(0.105, 0.066, 0.038), c, 0.35 + 0.65 * base);
+          color = vec4(air(lit(c, bent, sunlit(from + n * 0.03, n), 0.40 + 0.55 * base), from), far);
+        }
+        """))
+    parts.program(mut book, TUFT, "ledge grass", shade.piece("tuft_corners", [light.frame(), land_field.grains()], shade.Glsl"""
+        // Which blade, which side of it, and how far up.
+        layout(location = 0) in vec4 blade;
+        layout(location = 1) in vec4 thing;
+        layout(location = 2) in vec3 more;
+        centroid out vec3 from, tint;
+        void main() {
+          vec3 at = thing.xyz - eye.xyz;
+          uint h = hash(ivec2(int(blade.x), int(more.x * 4096.0)), 651u);
+          float far = length(at), size = thing.w * (1.0 - smoothstep(70.0, 110.0, far)), a = unit(h, 0) * 6.2832, high = size * (0.55 + 0.6 * unit(h, 1)), t = blade.z;
+          vec2 way = vec2(cos(a), sin(a)), across = normalize(vec2(-at.z, at.x));
+          vec2 bow = way * high * (0.35 + 0.75 * unit(h, 2)) + wind.xy * high * 0.18 * (0.5 + 0.5 * sin(wind.w * 5.0 + more.x * 9.0 + a));
+          float wide = max(0.0055 + 0.0045 * unit(h, 3), far * 0.0011) * (1.0 - t * 0.9);
+          from = at + vec3(way.x, 0.0, way.y) * size * 0.42 * unit(h, 2) + vec3(bow.x, 0.0, bow.y) * t * t + vec3(0.0, high * (t - 0.35 * t * t) - 0.02, 0.0) + vec3(across.x, 0.0, across.y) * blade.y * wide;
+          vec3 c = mix(vec3(0.052, 0.098, 0.026), vec3(0.132, 0.168, 0.050), 0.6 * unit(h, 1) + 0.4 * more.z);
+          c = mix(c, vec3(0.242, 0.184, 0.071), 0.7 * step(0.82, unit(h, 3)));
+          tint = c * mix(0.35, 1.55, t);
+          gl_Position = size <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : see * vec4(from, 1.0);
+        }
+        """), shade.piece("tuft_points", [sky.surface()], shade.Glsl"""
+        centroid in vec3 from, tint;
+        out vec4 color;
+        void main() {
+          vec3 n = normalize(vec3(sun.x, 1.2, sun.z)); float sunny = sunlit(from, vec3(0.0, 1.0, 0.0));
+          color = vec4(air(lit(tint, n, sunny, 0.85), from), length(from));
+        }
+        """))
+}
+
+priv fn put(mut words: Vec<u32>, l: land.Land, along: f32, out: f32, up: f32, size: f32, h: u32, tone: f32) {
+    let p = l.trail.at(along)
+    let side = -(p.wide * 0.5 + out)
+    let x = p.x - p.hz * side
+    let z = p.z + p.hx * side
+    let .Some(y) = land_wall.rests(l, along, side, size * 0.45) else { return }
+    for v in [x, y + up + size * (0.12 - 0.22 * grain.unit(h, 2)), z, size, grain.unit(h, 0) * 6.2832, (grain.unit(h, 1) - 0.5) * 2.2, tone] { words.push(v.to_bits()) }
+}
+
+/// One try along a face of rock, the pale wall or an outcrop on the bank. `h` and `g` are its luck.
+priv fn by_wall(mut words: Vec<u32>, l: land.Land, w: land_wall.Wall, along: f32, h: u32, g: u32) {
+    if land_wall.skinned(l, along).max(land_wall.banked(l, along)) < 0.5 { return }
+    let toe = w.out_at(along, 0.40)
+    let reach = surface.strewn(along) * if along < l.wall_from { 0.6 } else { 1.0 }
+    let u = grain.unit(h, 1)
+    // Some of it lies on the slope right under the face, and some rolled on.
+    let away = (reach + 0.95) * u.pow(1.1) - 0.95
+    let out = toe - away
+    // Heaps, with bare places between them.
+    let heap = grain.step(-0.35, 0.35, grain.at(along / 1.6, out / 0.8, 652) + 0.5 * (reach - 0.8))
+    if grain.unit(h, 2) > 0.36 + 0.64 * heap { return }
+    let v = grain.unit(h, 3)
+    let size = (0.05 + 0.13 * v * v + 0.50 * v * v * v * v * v * v) * (1.20 - 0.70 * u) * (0.70 + 0.30 * reach)
+    // Toward the trail only what gives way under a wheel.
+    size = size.min(0.05 + 0.75 * (out - 0.15).max(0.0))
+    if out < -0.45 { return }
+    let up = (0.22 * heap * (1.0 - away.abs() / 0.7).max(0.0) * grain.unit(g, 2)).min(size * 0.22)
+    put(mut words, l, along, out, up, size, g, 0.20 + 0.75 * grain.unit(g, 3))
+}
+
+/// One try along the bank before the wall, where slides have come down.
+priv fn by_bank(mut words: Vec<u32>, l: land.Land, along: f32, h: u32, g: u32) {
+    let out = 0.55 + 4.2 * grain.unit(h, 1)
+    let much = surface.rubble(along, l.wall_from - along, out)
+    let heap = grain.step(-0.20, 0.45, grain.at(along / 1.9, out / 1.1, 653))
+    if grain.unit(h, 2) > much * heap * 1.2 { return }
+    let v = grain.unit(h, 3)
+    let size = (0.07 + 0.20 * v + 0.50 * v * v * v * v * v).min(0.05 + 0.60 * (out - 0.7).max(0.0))
+    put(mut words, l, along, out, 0.0, size, g, 0.15 + 0.80 * grain.unit(g, 3))
+}
+
+/// One try around a rock at the rider's elbow.
+priv fn by_tooth(mut words: Vec<u32>, l: land.Land, t: towers.Block, h: u32, g: u32) {
+    let turn = grain.unit(h, 0) * 6.2832
+    let far = 0.90 + 0.35 * grain.unit(h, 1) * grain.unit(h, 1)
+    let u = turn.cos() * t.long * far
+    let v = turn.sin() * t.deep * far
+    let n = l.trail.find(t.x + u * t.ax - v * t.az, t.z + u * t.az + v * t.ax)
+    let out = n.side.abs() - l.trail.at(n.along).wide * 0.5
+    let size = ((0.06 + 0.45 * grain.unit(h, 2) * grain.unit(h, 3)) * (1.4 - 0.4 * far)).min(0.04 + 0.55 * (out - 0.35).max(0.0))
+    if out < 0.2 || n.side > 0.0 || t.height(t.x + u * t.ax - v * t.az, t.z + u * t.az + v * t.ax) > l.trail.at(n.along).y + 0.6 { return }
+    put(mut words, l, n.along, out, 0.0, size, g, 0.35 + 0.65 * grain.unit(g, 3))
+}
+
+/// Tufts on the ledges of the wall.
+priv fn on_ledges(mut words: Vec<u32>, l: land.Land, w: land_wall.Wall, along: f32, h: u32, g: u32) {
+    let k = 1 + (grain.unit(h, 1) * (beds.BEDS - 3).to_f32()).to_u64()
+    let .Some((y, out, wide)) = w.ledge(l, along, k) else { return }
+    if grain.at(along / 1.9, (k + 1).to_f32() * 1.7, 631) < -0.45 + 0.5 * grain.unit(h, 2) { return }
+    let p = l.trail.at(along)
+    let side = -(p.wide * 0.5 + out + 0.06 + (wide - 0.05).min(0.5) * grain.unit(h, 3))
+    for v in [p.x - p.hz * side, p.y + y, p.z + p.hx * side, 0.13 + 0.20 * grain.unit(g, 0), grain.unit(g, 1) * 6.2832, 0.0, grain.unit(g, 2)] { words.push(v.to_bits()) }
+}
+
+/// Tufts between the stones and right against the rock.
+priv fn at_foot(mut words: Vec<u32>, l: land.Land, w: land_wall.Wall, along: f32, h: u32, g: u32) {
+    if land_wall.skinned(l, along).max(land_wall.banked(l, along)) < 0.5 { return }
+    let out = w.out_at(along, 0.40) + 0.85 - 1.5 * grain.unit(h, 1)
+    if out < 0.35 || grain.at(along / 1.3, out / 0.7, 665) < -0.35 + 0.6 * grain.unit(h, 2) { return }
+    let p = l.trail.at(along)
+    let side = -(p.wide * 0.5 + out)
+    let .Some(y) = land_wall.lies(l, along, side) else { return }
+    for v in [p.x - p.hz * side, y, p.z + p.hx * side, 0.12 + 0.17 * grain.unit(g, 0), grain.unit(g, 1) * 6.2832, 0.0, grain.unit(g, 2)] { words.push(v.to_bits()) }
+}
+
+/// Every stone and every tuft, sorted along the trail, seven numbers each. The great wall must be measured.
+fn gather(mut d: Fallen, l: land.Land, w: land_wall.Wall) -> (Vec<u32>, Vec<u32>) {
+    let words: Vec<u32> = []
+    let tufts: Vec<u32> = []
+    d.stones.clear()
+    d.tufts.clear()
+    let (first, last) = l.trail.ends()
+    for k in 0..((last - first) / PIECE).to_u64() {
+        d.stones.push((words.len() / WORDS.to_u64()).to_u32())
+        d.tufts.push((tufts.len() / WORDS.to_u64()).to_u32())
+        let from = first + k.to_f32() * PIECE
+        for i in 0..BLOCKS.len() {
+            let b = BLOCKS[i]
+            let along = l.wall_from + b[0]
+            if along >= from && along < from + PIECE { put(mut words, l, along, b[1], 0.10, b[2], grain.hash(i.to_i32(), 5, 660), 0.62) }
+        }
+        for n in 0..TRIES {
+            let h = grain.hash(n, k.to_i32(), 654)
+            let g = grain.hash(n, k.to_i32(), 655)
+            let along = from + PIECE * (n.to_f32() + grain.unit(h, 0)) / TRIES.to_f32()
+            if along > l.wall_from - surface.BANK && along < l.wall_from + 4.0 && land_wall.banked(l, along) < 0.5 { by_bank(mut words, l, along, h, g) }
+            if along > l.wall_from - surface.BANK && along < l.wall_to { by_wall(mut words, l, w, along, h, g) }
+        }
+        for n in 0..LEDGES {
+            let h = grain.hash(n, k.to_i32(), 656)
+            let along = from + PIECE * (n.to_f32() + grain.unit(h, 0)) / LEDGES.to_f32()
+            on_ledges(mut tufts, l, w, along, h, grain.hash(n, k.to_i32(), 657))
+            at_foot(mut tufts, l, w, along, grain.hash(n, k.to_i32(), 663), grain.hash(n, k.to_i32(), 664))
+        }
+        for i in 0..std.num.min(l.trail.teeth.len(), 2) {
+            let t = l.trail.teeth[i]
+            let at = l.trail.find(t.x, t.z).along
+            if at >= from && at < from + PIECE { for n in 0..TRIES { by_tooth(mut words, l, t, grain.hash(n, i.to_i32(), 658), grain.hash(n, i.to_i32(), 659)) } }
+        }
+    }
+    d.stones.push((words.len() / WORDS.to_u64()).to_u32())
+    d.tufts.push((tufts.len() / WORDS.to_u64()).to_u32())
+    (words, tufts)
+}
+
+pub fn make(mut d: Fallen, l: land.Land, w: land_wall.Wall) needs { stage.Card } {
+    let (words, tufts) = gather(mut d, l, w)
+    block(mut d)
+    leaves()
+    stage.Card.words(EACH, stage.VERTICES, words)
+    stage.Card.words(TUFTS, stage.VERTICES, tufts)
+    for (mesh, corners, faces, each) in [(MESH, CORNERS, FACES, EACH), (GRASS, BLADES, LEAVES, TUFTS)] {
+        let y = stage.Layout.new()
+        y.corner(0, corners, 4, stage.F32, 16, 0)
+        y.each(1, each, 4, stage.F32, WORDS * 4, 0)
+        y.each(2, each, 3, stage.F32, WORDS * 4, 16)
+        y.make(mesh, faces)
+    }
+}
+
+/// A block with chipped edges: a cube of two by two squares on each side, drawn in a little toward a ball. Corners that lie in one place have one number.
+priv fn block(mut d: Fallen) needs { stage.Card } {
+    let c: Vec<f32> = []
+    let f: Vec<u32> = []
+    for side in 0..6u32 {
+        let at = (c.len() / 4).to_u32()
+        let sign: f32 = if side % 2 == 0 { 1.0 } else { -1.0 }
+        for j in 0..3 {
+            for i in 0..3 {
+                let (u, v) = (i.to_f32() - 1.0, j.to_f32() - 1.0)
+                let (x, y, z) = match side / 2 { 0 => (sign, u, v), 1 => (u, sign, v), _ => (u, v, sign) }
+                let r = 0.5 * (0.52 + 0.48 / (x * x + y * y + z * z).sqrt())
+                for n in [x * r, y * r, z * r, (x + 1.0) * 9.0 + (y + 1.0) * 3.0 + z + 1.0] { c.push(n) }
+            }
+        }
+        for j in 0..2u32 { for i in 0..2u32 { let a = at + j * 3 + i; for n in [a, a + 1, a + 3, a + 3, a + 1, a + 4] { f.push(n) } } }
+    }
+    d.count = f.len().to_u32()
+    stage.Card.floats(CORNERS, stage.VERTICES, c)
+    stage.Card.words(FACES, stage.FACES, f)
+}
+
+priv fn leaves() needs { stage.Card } {
+    let c: Vec<f32> = []
+    let f: Vec<u32> = []
+    for b in 0..MANY {
+        for (side, up) in [(-1.0f32, 0.0f32), (1.0f32, 0.0f32), (-1.0f32, 0.55f32), (1.0f32, 0.55f32), (0.0f32, 1.0f32)] { for v in [b.to_f32(), side, up, 0.0] { c.push(v) } }
+        for v in [0u32, 1u32, 2u32, 2u32, 1u32, 3u32, 2u32, 3u32, 4u32] { f.push(b * 5 + v) }
+    }
+    stage.Card.floats(BLADES, stage.VERTICES, c)
+    stage.Card.words(LEAVES, stage.FACES, f)
+}
+
+pub fn draw(d: Fallen, l: land.Land, mut list: stage.List, pass: u32, eye: space.V3) {
+    if pass != light.NEAR && pass != light.SUN_NEAR { return }
+    let .Some(n) = l.beside(eye.x, eye.z) else { return }
+    let (first, _) = l.trail.ends()
+    let last = d.stones.len() - 1
+    let near = pass == light.NEAR
+    let ahead = if near { AHEAD } else { light.NEAR_WIDE * 2.0 }
+    let a = std.num.min(((n.along - BEHIND - first) / PIECE).max(0.0).to_u64(), last)
+    let b = std.num.min(((n.along + ahead - first) / PIECE).max(0.0).to_u64() + 1, last)
+    list.how(if near { stage.TEST + stage.WRITE } else { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED })
+    if d.stones[b] > d.stones[a] { list.draw(if near { ROCK } else { DARK }, MESH, 0, d.count, d.stones[a], d.stones[b] - d.stones[a], []) }
+    if near && d.tufts[b] > d.tufts[a] { list.draw(TUFT, GRASS, 0, MANY * 9, d.tufts[a], d.tufts[b] - d.tufts[a], []) }
+}
+
+/// One stone and one tuft, for `scene.warm`.
+pub fn warm(mut l: stage.List, dark: bool) {
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    l.draw(if dark { DARK } else { ROCK }, MESH, 0, 3, 0, 1, [])
+    if !dark { l.draw(TUFT, GRASS, 0, 3, 0, 1, []) }
+}
+
+test "what lies toward the trail is small, and big blocks lie clear of it" {
+    for b in BLOCKS { assert b[1] - b[2] * 0.5 > 0.3 }
+    for i in 0..400 { assert surface.strewn(700.0 + i.to_f32()) >= 0.4 && surface.strewn(700.0 + i.to_f32()) <= 1.95 }
+}

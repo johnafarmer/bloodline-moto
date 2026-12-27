@@ -1,0 +1,96 @@
+// Small, stepped houses hang under the crossing, where only the light off the river reaches them.
+namespace pueblo
+
+/// The plaster wraps around the corners and rolls under the house to meet the planks.
+fn cell(mut s: city_build.Shape, p: city_build.Spot, w: f32, d: f32, h: f32, key: u32) {
+    let wall = coat(SHUTTERS, key, 0.26, 0.94)
+    let floor = coat(PLANKS, key, 0.61, 0.78)
+    if s.plain > 0 {
+        s.walls(p, w, d, 0.0, h, wall)
+        s.lid(p, w, d, h, floor)
+        return
+    }
+    let r = std.f32.min(h * 0.25, 0.76)
+    let roll = coat(EARTH, key, 0.89, 0.98)
+    let k = h - r * 0.64
+    let at = p
+    for i in 0u32..4u32 {
+        let (x, z) = if i % 2 == 0 { (w, d) } else { (d, w) }
+        let a = at.point(r - x, k, z)
+        let b = at.point(x - r, k, z)
+        let c = at.point(x, k, z - r)
+        let e = at.point(x - r, h, z - r)
+        s.quad(at.point(r - x, 0.0, z), at.point(x - r, 0.0, z), b, a, 0.0, 0.0, wall)
+        s.quad(at.point(x - r, 0.0, z), at.point(x, 0.0, z - r), c, b, 0.0, 0.0, coat(EARTH, key, 0.26, 0.94))
+        s.quad(a, b, e, at.point(r - x, h, z - r), 0.0, 0.0, roll)
+        s.three(b, c, e, 0.0, 0.0, roll)
+        if h > 2.8 && (key + i) % 3 != 0 {
+            let beam = at.moved(0.0, k - 0.39, z)
+            let reach = 0.46 + ((key + i) % 4).to_f32() * 0.27
+            for sign in [-1.0f32, 1.0] { s.box(beam.moved(sign * x * 0.62, 0.0, 0.0), 0.16, reach, -0.15, 0.16, timber(key)) }
+            if (key + i) % 4 == 3 { blind(mut s, beam, x * 0.63, reach, key) }
+        }
+        at = at.quarter()
+    }
+    s.lid(p, w - r, d - r, h, floor)
+}
+
+/// A woven mat fastened to a pair of projecting poles. Corn hangs in short bunches along the outer edge.
+fn blind(mut s: city_build.Shape, p: city_build.Spot, w: f32, out: f32, key: u32) {
+    let a = p.point(-w, 0.0, out)
+    let b = p.point(w, 0.0, out)
+    let c = p.point(w, -1.65, 0.19)
+    let d = p.point(-w, -1.65, 0.19)
+    let cloth = coat(city_build.CLOTH, key, 0.98, 0.68)
+    s.quad(a, b, c, d, 0.0, 0.0, cloth)
+    s.quad(b, a, d, c, 0.0, 0.0, cloth)
+    for i in 0..7 {
+        let x = w * 0.32 - i.to_f32() * 0.20
+        let drop = 0.37 + (i % 3).to_f32() * 0.18
+        s.box(p.moved(x, 0.0, out), 0.072, 0.083, -0.12, drop, coat(CORN, key, 0.76, 1.0))
+    }
+}
+
+/// Clumps with a long cell near the middle, followed by open stretches of timber.
+fn hanging(mut s: city_build.Shape, half: f32, kind: u32, mut luck: u32) {
+    let deep = kind - city_district.UNDERS
+    let cap: f32 = match deep { 1 => 15.0, 3 => 6.3, 5 | 6 | 0 => 51.0, _ => 26.0 }
+    s.lid(LEVEL, half, half, 0.0, coat(PLANKS, luck, 0.21, 0.29))
+    let n: u32 = if half > 32.0 { 6 } else { 3 }
+    let w = 2.0 * half / n.to_f32()
+    for i in 0..n {
+        if s.plain < 2 {
+            let beam = LEVEL.moved((i.to_f32() + 0.5) * w - half, 0.0, 0.0)
+            s.box(beam, 0.58, half, 0.0, 1.45, timber(luck))
+        }
+        for j in 0..n {
+            let x = (i.to_f32() + draw(mut luck, 0.39, 0.61)) * w - half
+            let z = (j.to_f32() + draw(mut luck, 0.35, 0.65)) * w - half
+            let scale = draw(mut luck, 0.54, 1.0)
+            let key = luck >> 8
+            let center = i == n / 2 && j == n / 2
+            if !center && (key % 6 == 2 || deep == 3 && key % 3 != 1) { continue }
+            let h = cap * if center { 0.49 } else { 0.12 + 0.26 * scale }
+            let at = LEVEL.moved(x, 0.0, z)
+            let d = w * 0.45 * scale
+            cell(mut s, at, w * 0.414, d, h, key)
+            if center || key % 4 != 1 {
+                let a = at.moved(w * 0.052, h, -d * 0.17)
+                cell(mut s, a, w * 0.26, d * 0.71, h * 0.61, key >> 3)
+                if center && cap > 14.0 { cell(mut s, a.moved(0.0, h * 0.61, 0.0), w * 0.158, d * 0.42, h * 0.33, key >> 6) }
+            }
+        }
+    }
+}
+
+/// The projecting outer ends of the street. These hang even where the rest of the ceiling is nearly bare.
+fn fringe(mut s: city_build.Shape, mut luck: u32) {
+    for i in 0..5 {
+        let h = draw(mut luck, 2.2, 8.7)
+        let at = LEVEL.moved(3.0, 0.0, i.to_f32() * 12.8 - 25.6)
+        let key = luck >> 7
+        if key % 5 == 2 { continue }
+        cell(mut s, at, 5.4, 5.9, h, key)
+        if key % 3 == 2 { cell(mut s, at.moved(0.0, h, 0.9), 3.6, 3.4, h * 0.5, key >> 2) }
+    }
+}

@@ -1,0 +1,22 @@
+namespace chase
+
+test "a view change takes a third of a second and another press starts from here" {
+    let c = Camera { ready: true }
+    for _ in 0..20 { c.change(.Chase) }
+    assert (c.now.out - 0.5).abs() < 0.001
+    c.change(.Far)
+    assert c.now.out > 0.5 && c.now.out < 0.51
+    for _ in 0..39 { c.change(.Far) }
+    assert c.now.out == 1.0 && c.now.far == 1.0
+    for _ in 0..40 { c.change(.Saddle) }
+    assert c.now.out == 0.0
+}
+
+test "the eye yields to stone that leans over, and to a trunk between it and the rider" {
+    let post = ride.Solid.post(0.55, 3.0, 0.28, 1.4, 4.0, 0.0)
+    let w = body.walls([post])
+    let at = space.v3(0.0, 3.0, 5.0)
+    assert w.clear_for_eye(at, space.ZERO).x < -0.75
+    assert outside(at, space.ZERO, post).x < -0.75
+    assert w.clear_for_eye(space.v3(0.0, 0.2, 5.0), space.ZERO).x == 0.0
+}

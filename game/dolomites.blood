@@ -1,0 +1,4 @@
+// The Dolomites. What they are made of lies in the files beside this one, `dolomites_*.blood`.
+namespace dolomites
+
+pub fn all() -> place.Place { place.Place { course: line(), strokes: strokes() } }

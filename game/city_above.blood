@@ -1,0 +1,20 @@
+// What hangs over a place: the beams of the city, for whoever wants to know how the air sounds under them.
+namespace city_plan
+
+/// The beams that are close to the trail, of all the solids there are.
+pub fn roofs(solids: [Solid]) -> Vec<Solid> { [s for s in solids if s.close && !s.stands] }
+
+/// How many meters it is up to the nearest underside, 0 for open sky, and how far under it the place is, from 0 at its edge to 1.
+pub fn above(roofs: [Solid], p: space.V3) -> (f32, f32) {
+    let up: f32 = 0.0
+    let under: f32 = 0.0
+    for s in roofs {
+        let d = p.minus(s.at)
+        let high = s.under(p) - p.y
+        let edge = std.f32.min(s.half.x - std.f32.abs(d.dot(s.along)), s.half.z - std.f32.abs(d.dot(wide_way(s))))
+        if high <= 0.0 || edge <= -20.0 || up > 0.0 && high > up { continue }
+        up = high
+        under = std.f32.clamp((edge + 20.0) / 60.0, 0.0, 1.0)
+    }
+    (up, under)
+}

@@ -1,0 +1,100 @@
+// The mountain in broad strokes, before water has touched it: the ridge the trail follows, the shoulder the towers stand on, the valley, and the ranges
+// far off. A function of the map alone.
+namespace form
+
+/// One place along the ridge line: where it is, how high, and how the ground leaves it on each side. First a gentle shoulder `w` wide that falls `g`
+/// for every meter (or rises, when negative), then the flank, which starts at `k` and eases off toward the valley.
+@derive(Copy)
+pub struct Rib {
+    pub x: f32
+    pub z: f32
+    pub y: f32
+    pub lw: f32
+    pub lg: f32
+    pub lk: f32
+    pub rw: f32
+    pub rg: f32
+    pub rk: f32
+}
+
+/// Everything that makes one mountain and not another. Every place brings one of these.
+pub struct Strokes {
+    /// Whose they are, for what is a formula and not a number: `place.skirt` and `place.scree`.
+    pub name: place.Name
+    /// The ridge line, from the south end to the north end. It runs nearly along -z, and `z` falls from each rib to the next.
+    pub ribs: Vec<Rib>
+    /// How high the valley floor is.
+    pub floor: f32
+    /// Rock that stands up: the great ones first, `great` of them, and then the crags.
+    pub rocks: Vec<towers.Block>
+    pub great: u64
+    pub grows: life.Grows
+}
+
+pub struct Form {
+    pub of: Strokes
+    priv line: path.Path
+    /// How far along the ridge line each rib is.
+    priv at: Vec<f32>
+}
+
+pub fn make(move s: Strokes) -> Form {
+    let points: Vec<path.Point> = [path.Point { x: b.x, y: b.y, z: b.z } for b in s.ribs]
+    let line = path.Path.through(points, 8.0)
+    let at: Vec<f32> = [line.nearest(b.x, b.z).along for b in s.ribs]
+    Form { of: s, line, at }
+}
+
+/// The valley, `floor` high, and what lies beyond: fields and low hills, then range behind range.
+priv fn valley(floor: f32, x: f32, z: f32) -> f32 {
+    let away = x.hypot(z + 1700.0)
+    let hills = 34.0 * grain.cloud(x / 1700.0, z / 1700.0, 3, 41) + 9.0 * grain.at(x / 420.0, z / 420.0, 47)
+    let near = grain.step(6500.0, 13000.0, away)
+    let far = grain.step(13000.0, 34000.0, away)
+    let crests = grain.crest(x / 7600.0, z / 7600.0, 5, 53)
+    floor + hills + near * 520.0 * crests * crests + far * 2300.0 * crests * (0.35 + 0.65 * crests)
+}
+
+/// How far the flank has come down, `d` meters from the edge line, out of the `all` there is.
+priv fn flank(d: f32, w: f32, g: f32, k: f32, all: f32) -> f32 {
+    // The edge itself is round: a long shoulder rolls over slowly, a knife edge at once.
+    let round = 3.0 + w * 0.55
+    let e = 0.5 * (d - w + ((d - w) * (d - w) + round * round).sqrt()) - 0.5 * ((w * w + round * round).sqrt() - w)
+    let inner = d.min(w) * g
+    inner + all * (1.0 - (-k * e.max(0.0) / all).exp())
+}
+
+/// The height of the smooth mountain.
+pub fn Form.height(f: Form, x: f32, z: f32) -> f32 {
+    // The ridge runs nearly along -z, so z itself is a good first guess.
+    let ribs = f.of.ribs.view_of()
+    let k: u64 = 0
+    while k + 2 < ribs.len() && z < ribs[k + 1].z { k += 1 }
+    let guess = f.at[k] + (f.at[k + 1] - f.at[k]) * ((ribs[k].z - z) / (ribs[k].z - ribs[k + 1].z)).clamp(0.0, 1.0)
+    let q = f.line.at(guess)
+    let across = x - q.x
+    // Straight across instead of square to the ridge: far out, square lines cross each other and tear the land.
+    let d = across.abs() / (1.0 + (q.hx / q.hz) * (q.hx / q.hz)).sqrt()
+    let a = ribs[k]
+    let b = ribs[k + 1]
+    let t = grain.ease(((guess - f.at[k]) / (f.at[k + 1] - f.at[k])).clamp(0.0, 1.0))
+    let floor = valley(f.of.floor, x, z)
+    // Past its ends the ridge goes down into the valley.
+    let (south, north) = (ribs[0], ribs[ribs.len() - 1])
+    let y = if z < north.z { north.y + (z - north.z) * 0.3 } else if z > south.z { south.y - (z - south.z) * 0.6 } else { q.y }
+    let all = (y - floor + 60.0).max(40.0)
+    let down = if across < 0.0 {
+        flank(d, grain.mix(a.lw, b.lw, t), grain.mix(a.lg, b.lg, t), grain.mix(a.lk, b.lk, t), all)
+    } else { flank(d, grain.mix(a.rw, b.rw, t), grain.mix(a.rg, b.rg, t), grain.mix(a.rk, b.rk, t), all) }
+    let ridge = grain.top(y - down, place.skirt(f.of.name, x, z), 90.0)
+    grain.top(ridge, floor, 120.0)
+}
+
+/// How far a place is from the ridge line, near enough.
+pub fn Form.off(f: Form, x: f32, z: f32) -> f32 {
+    let ribs = f.of.ribs.view_of()
+    let k: u64 = 0
+    while k + 2 < ribs.len() && z < ribs[k + 1].z { k += 1 }
+    let t = ((ribs[k].z - z) / (ribs[k].z - ribs[k + 1].z)).clamp(0.0, 1.0)
+    (x - ribs[k].x - (ribs[k + 1].x - ribs[k].x) * t).abs()
+}

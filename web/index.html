@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Bloodline</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { position: fixed; inset: 0; margin: 0; overflow: hidden; overscroll-behavior: none; background: #0c1524; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* As thick as what a notch, round corners and a phone's own bar take. */
+  #edge { position: fixed; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #bar { position: fixed; width: 1px; height: 1px; clip-path: inset(50%); }
+  /* Why the game cannot run. It shows by itself after a while, unless the game says that it has begun: then nothing needs to work for it. */
+  #sorry { position: fixed; inset: 0; box-sizing: border-box; padding: max(5.8vh, 24px) max(5.8vh, 24px) max(9vh, 40px); display: flex; flex-direction: column; justify-content: flex-end; background: #0c1524;
+    color: #f9f5ec; font: 700 clamp(18px, 3.2vh, 32px)/1.35 "Bodoni 72", Didot, "Bodoni MT", "Playfair Display", Georgia, serif; animation: told 0s 4s both; }
+  #sorry[hidden] { display: none; }
+  #sorry svg { height: auto; width: min(21em, 100%); margin-bottom: .9em; fill: currentColor; }
+  #sorry h1, #sorry p { margin: 0; max-width: 34em; font-size: 1em; text-wrap: balance; }
+  #sorry p + p { margin-top: .45em; font-weight: 400; opacity: .82; }
+  @keyframes told { from { visibility: hidden; } }
+</style>
+<canvas aria-label="Bloodline, a motorcycle race down a mountain"></canvas>
+<progress id="bar" aria-label="Opening Bloodline" value="0"></progress>
+<div id="edge"></div>
+<script type="module" src="main.js"></script>
+<!-- Last in the page: it begins to wait when all of the page has arrived, however slow the line. -->
+<main id="sorry" role="alert">
+  <h1><svg viewBox="19 -760 4525 770" role="img" aria-label="Bloodline"><path d="M19 0Q19 -4 19 -8Q63 -8 108 -8Q108 -375 108 -742Q63 -742 19 -742Q19 -746 19 -750Q189 -750 359 -750Q483 -750 556 -706Q629 -663 629 -565Q629 -471 560 -427Q507 -394 416 -385Q472 -383 520 -369Q583 -352 621 -311Q658 -270 658 -200Q658 -92 585 -46Q511 0 379 0Q199 0 19 0ZM264 -8Q306 -8 348 -8Q389 -8 421 -33Q452 -59 470 -105Q489 -150 489 -210Q489 -270 470 -307Q452 -345 421 -363Q389 -381 348 -381Q306 -381 264 -381Q264 -194 264 -8ZM264 -389Q301 -389 338 -389Q374 -389 404 -406Q434 -423 451 -459Q469 -496 469 -555Q469 -615 451 -656Q434 -698 404 -720Q374 -742 338 -742Q301 -742 264 -742Q264 -566 264 -389ZM941 -750Q941 -379 941 -8Q984 -8 1027 -8Q1027 -4 1027 0Q871 0 715 0Q715 -4 715 -8Q758 -8 801 -8Q801 -375 801 -742Q758 -742 715 -742Q715 -746 715 -750Q828 -750 941 -750ZM1322 10Q1246 10 1192 -23Q1137 -56 1107 -111Q1078 -165 1078 -230Q1078 -295 1107 -350Q1137 -404 1192 -437Q1246 -470 1322 -470Q1397 -470 1452 -437Q1507 -404 1536 -350Q1566 -295 1566 -230Q1566 -165 1536 -111Q1507 -56 1452 -23Q1397 10 1322 10ZM1322 2Q1349 2 1368 -17Q1386 -36 1397 -69Q1407 -102 1412 -144Q1416 -186 1416 -230Q1416 -275 1412 -316Q1407 -358 1397 -391Q1386 -424 1368 -443Q1349 -462 1322 -462Q1294 -462 1276 -443Q1257 -424 1247 -391Q1236 -358 1232 -316Q1227 -275 1227 -230Q1227 -186 1232 -144Q1236 -102 1247 -69Q1257 -36 1276 -17Q1294 2 1322 2ZM1876 10Q1800 10 1746 -23Q1691 -56 1661 -111Q1632 -165 1632 -230Q1632 -295 1661 -350Q1691 -404 1746 -437Q1800 -470 1876 -470Q1951 -470 2006 -437Q2061 -404 2090 -350Q2120 -295 2120 -230Q2120 -165 2090 -111Q2061 -56 2006 -23Q1951 10 1876 10ZM1876 2Q1903 2 1922 -17Q1940 -36 1951 -69Q1961 -102 1966 -144Q1970 -186 1970 -230Q1970 -275 1966 -316Q1961 -358 1951 -391Q1940 -424 1922 -443Q1903 -462 1876 -462Q1848 -462 1830 -443Q1811 -424 1801 -391Q1790 -358 1786 -316Q1781 -275 1781 -230Q1781 -186 1786 -144Q1790 -102 1801 -69Q1811 -36 1830 -17Q1848 2 1876 2ZM2397 10Q2343 10 2294 -19Q2246 -48 2216 -101Q2186 -155 2186 -229Q2186 -304 2216 -358Q2246 -412 2294 -441Q2343 -469 2397 -469Q2462 -469 2502 -423Q2543 -376 2553 -291Q2553 -517 2553 -742Q2520 -742 2487 -742Q2487 -746 2487 -750Q2590 -750 2693 -750Q2693 -379 2693 -8Q2726 -8 2759 -8Q2759 -4 2759 0Q2656 0 2553 0Q2553 -84 2553 -168Q2543 -83 2503 -37Q2463 10 2397 10ZM2428 -9Q2459 -9 2488 -33Q2517 -57 2535 -106Q2553 -156 2553 -229Q2553 -304 2535 -353Q2517 -402 2488 -427Q2459 -452 2428 -452Q2399 -452 2381 -426Q2363 -400 2354 -351Q2345 -301 2345 -229Q2345 -158 2354 -108Q2363 -59 2381 -34Q2399 -9 2428 -9ZM3024 -750Q3024 -379 3024 -8Q3067 -8 3110 -8Q3110 -4 3110 0Q2954 0 2798 0Q2798 -4 2798 -8Q2841 -8 2884 -8Q2884 -375 2884 -742Q2841 -742 2798 -742Q2798 -746 2798 -750Q2911 -750 3024 -750ZM3286 -590Q3251 -590 3226 -614Q3202 -639 3202 -675Q3202 -711 3226 -735Q3251 -760 3286 -760Q3323 -760 3347 -735Q3371 -711 3371 -675Q3371 -639 3347 -614Q3323 -590 3286 -590ZM3356 -460Q3356 -234 3356 -8Q3389 -8 3422 -8Q3422 -4 3422 0Q3286 0 3150 0Q3150 -4 3150 -8Q3183 -8 3216 -8Q3216 -230 3216 -452Q3183 -452 3150 -452Q3150 -456 3150 -460Q3253 -460 3356 -460ZM3661 -460Q3661 -381 3661 -301Q3667 -344 3684 -382Q3702 -420 3735 -445Q3769 -470 3825 -470Q3881 -470 3911 -450Q3942 -431 3954 -397Q3966 -363 3966 -319Q3966 -163 3966 -8Q3999 -8 4032 -8Q4032 -4 4032 0Q3904 0 3776 0Q3776 -4 3776 -8Q3801 -8 3827 -8Q3827 -161 3827 -314Q3827 -356 3823 -384Q3819 -412 3809 -425Q3799 -438 3778 -438Q3744 -438 3721 -417Q3698 -397 3685 -365Q3672 -332 3666 -294Q3661 -257 3661 -223Q3661 -115 3661 -8Q3686 -8 3712 -8Q3712 -4 3712 0Q3584 0 3455 0Q3455 -4 3455 -8Q3488 -8 3521 -8Q3521 -230 3521 -452Q3488 -452 3455 -452Q3455 -456 3455 -460Q3558 -460 3661 -460ZM4328 10Q4257 10 4202 -18Q4147 -45 4115 -99Q4083 -153 4083 -230Q4083 -308 4114 -361Q4145 -415 4199 -442Q4254 -470 4324 -470Q4398 -470 4446 -440Q4495 -410 4518 -363Q4542 -314 4542 -260Q4390 -260 4238 -260Q4238 -250 4238 -240Q4238 -191 4242 -148Q4247 -105 4260 -73Q4272 -40 4294 -21Q4317 -2 4352 -2Q4421 -2 4469 -42Q4518 -81 4536 -141Q4540 -141 4544 -141Q4525 -76 4471 -33Q4418 10 4328 10ZM4238 -268Q4316 -268 4394 -268Q4394 -300 4391 -333Q4389 -367 4382 -397Q4376 -427 4362 -445Q4348 -462 4324 -462Q4299 -462 4282 -444Q4265 -426 4255 -394Q4246 -363 4242 -323Q4239 -296 4238 -268Z"/></svg></h1>
+  <p>This browser is too old for the game, or set to block it.</p>
+  <p>Update it, or open this page in a current Chrome, Edge, Firefox or Safari.</p>
+</main>
+</html>

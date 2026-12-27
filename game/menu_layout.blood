@@ -1,0 +1,55 @@
+// The same measurements for the face of each plate and for the hand that reaches for it.
+namespace menu
+
+/// The ends of the volume gauge, as a share of the plate width.
+const GLASS_LEFT: f32 = 0.513
+const GLASS_RIGHT: f32 = 0.847
+
+@derive(Copy)
+struct Layout {
+    page: Page
+    title: title.Page
+    head: f32
+    left: f32
+    top: f32
+    wide: f32
+    pitch: f32
+    high: f32
+    split: bool
+}
+
+fn layout(across: f32, f: stage.Fingers, holds: title.Holds, page: Page) -> Layout {
+    let g = title.page(across, title.NAME, grips.kept(f))
+    let (room, high) = (g.right - g.edge, g.top - g.low)
+    let thumbs = holds == .Glass && page == .Pause
+    let split = thumbs && room >= 1.46
+    let head = 0.150 * g.size
+    let (left, top) = (g.edge, g.top - head - 0.047)
+    if split {
+        left += room * 0.57
+        top = g.top - 0.045
+    } else if thumbs { top = g.top - head - grips.small(across) * 7.5 }
+    let settings = page == .Settings
+    let wide = std.f32.min((g.right - left) * 0.905, if settings || page == .Help { 0.815 } else { 0.52 })
+    let step = if settings { std.f32.min(0.181, wide * 0.293) } else if split { 0.155 } else { std.f32.min(0.128, wide * 0.312) }
+    let pitch = std.f32.min(step, (top - g.low) / (page.last() + 1).to_f32())
+    let h = if page == .Help { high * 0.13 } else { pitch * 0.86 }
+    Layout { page, title: g, head, left, top, wide, pitch, high: h, split }
+}
+
+fn Layout.plate(g: Layout, i: u32) -> words.Room {
+    let back = g.page.row(i) == .Back
+    let wide = if back { std.f32.min(0.32, g.wide * 0.64) } else { g.wide }
+    let high = if back { std.f32.min(wide * 0.318, g.high) } else { g.high }
+    let top = if g.page == .Help { g.title.low + high + 0.012 } else { g.top - g.pitch * i.to_f32() }
+    words.Room { x: g.left, y: top - high, wide, high }
+}
+
+fn Layout.hit(g: Layout, p: Point) -> Option<(u32, f32)> {
+    for i in 0..=g.page.last() {
+        let r = g.plate(i)
+        let x = (p.x - r.x) / r.wide
+        if x >= 0.0 && x <= 1.07 && std.f32.abs(p.y - r.y - r.high * 0.5) <= r.high * 0.58 { return .Some((i, x)) }
+    }
+    .None
+}

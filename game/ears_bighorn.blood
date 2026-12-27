@@ -1,0 +1,75 @@
+// The first rattle comes from high on the right. A hoof has two hard edges, a few instants apart.
+// The lamb calls once, with a much fainter answer from the opposite wall.
+namespace ears
+
+struct Canyon {
+    luck: tone.Luck
+    tick: f32
+    hoof: tone.Ring
+    toe: tone.Ring
+    rock: tone.Ring
+    chip: tone.Ring
+    echo: tone.Line
+    delay: f32
+    age: f32 = 9.0
+    loud: f32 = 0.0
+    fall: f32 = 0.0
+    call: f32 = 0.0
+    throat: f32 = 0.0
+    step: f32 = 9.0
+    grit: f32 = 9.0
+}
+
+fn canyon(rate: f32, seed: u32) -> Canyon {
+    Canyon {
+        luck: tone.luck(seed + 500), tick: 1.0 / rate, hoof: tone.ring(677.0, 0.067, rate), toe: tone.ring(2170.0, 0.042, rate),
+        rock: tone.ring(375.0, 0.093, rate), chip: tone.ring(1624.0, 0.105, rate),
+        echo: tone.line((rate * 0.36).to_u32()), delay: rate * 0.32
+    }
+}
+
+fn Canyon.hear(mut c: Canyon, told: [f32]) {
+    if told[HOOVES] > 0.0 {
+        c.loud = told[HOOVES].min(1.0)
+        c.step = 0.0
+    }
+    if told[STONES] > 0.0 {
+        c.fall = told[STONES].min(1.0)
+        c.grit = 0.0
+    }
+    if told[BLEAT] > 0.0 {
+        c.call = told[BLEAT].min(1.0)
+        c.age = 0.0
+        c.throat = 0.0
+    }
+}
+
+fn Canyon.voice(mut c: Canyon) -> f32 {
+    let t = c.age
+    if t >= 0.53 { return 0.0 }
+    let tremble = tone.sine(t * 11.8 + 1.2 * t * t)
+    let pitch = 402.0 + 103.0 * (t * 13.0).min(1.0) - 445.0 * t * t + tremble * 15.0
+    c.throat += c.tick * pitch
+    if c.throat >= 1.0 { c.throat -= 1.0 }
+    let p = c.throat
+    let mouth = (t * 40.0).min(1.0) * ((0.53 - t) * 5.3).min(1.0)
+    let nasal = tone.sine(p) + 0.81 * tone.sine(2.0 * p) + 0.66 * tone.sine(3.0 * p) + 0.29 * tone.sine(5.0 * p)
+    (nasal + (c.luck.some() - 0.5) * 0.15) * (0.77 + 0.23 * tremble) * mouth * c.call * 0.094
+}
+
+fn Canyon.sample(mut c: Canyon) -> Both {
+    if c.step > 0.67 && c.grit > 0.84 && c.age > 1.2 { return Both { left: 0.0, right: 0.0, send: 0.0 } }
+    let strike = if c.step == 0.0 { 1.0f32 } else if c.step >= 0.041 && c.step < 0.041 + c.tick { 0.76 } else { 0.0 }
+    let click = strike * c.loud
+    let hoof = c.hoof.strike(click) * 0.34 + c.toe.strike(click) * 0.25
+    let power = c.fall * (1.0 - 2.9 * c.grit).max(0.0)
+    let hit = if c.grit == 0.0 || c.luck.some() < c.tick * 32.0 { power * (0.27 + c.luck.some()) } else { 0.0 }
+    let rock = c.rock.strike(hit) * 0.21 + c.chip.strike(hit) * 0.17 + (c.luck.some() - 0.5) * power * 0.087
+    let animal = hoof + c.voice()
+    c.echo.put(rock + animal)
+    let back = c.echo.get(c.delay)
+    c.age += c.tick
+    c.step += c.tick
+    c.grit += c.tick
+    Both { left: animal * 0.8 + rock * 0.32 + back * 0.45, right: animal + rock + back * 0.22, send: rock + animal }
+}

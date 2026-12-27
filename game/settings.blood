@@ -1,0 +1,55 @@
+// What a player has chosen for himself, in every place and on every visit. The menu changes it, and whoever draws, steers or sounds asks here.
+namespace settings
+
+/// The good line on the ground: all of it, only where to brake, or none.
+@derive(Copy, Eq)
+pub enum Line {
+    Full
+    Braking
+    Off
+}
+
+/// Where the eye is: in the saddle, behind the bike, or behind it and farther out.
+@derive(Copy, Eq)
+pub enum View {
+    Saddle
+    Chase
+    Far
+}
+
+/// As loud as it goes.
+pub const LOUDEST: u32 = 10
+
+@derive(Copy, Eq)
+pub struct Settings {
+    pub line: Line = .Full
+    /// Somebody eases the gas and brakes along with the player. Without it both are his alone.
+    pub helps: bool = false
+    pub view: View = .Saddle
+    /// Bike and surroundings, and the song, each 0 to `LOUDEST`.
+    pub sound: u32 = LOUDEST
+    pub music: u32 = 6
+}
+
+pub fn Line.next(l: Line) -> Line { match l { .Full => .Braking, .Braking => .Off, .Off => .Full } }
+pub fn View.next(v: View) -> View { match v { .Saddle => .Chase, .Chase => .Far, .Far => .Saddle } }
+
+// Kept as "BS", a number for the way it is written, and one byte for each thing.
+const FORM: u8 = 2
+pub const LONG: u64 = 8
+
+pub fn Settings.pack(s: Settings) -> [u8; 8] {
+    let line: u8 = match s.line { .Full => 0, .Braking => 1, .Off => 2 }
+    let view: u8 = match s.view { .Saddle => 0, .Chase => 1, .Far => 2 }
+    [66, 83, FORM, line, if s.helps { 1 } else { 0 }, view, std.num.min(s.sound, LOUDEST).to_u8(), std.num.min(s.music, LOUDEST).to_u8()]
+}
+
+/// What was kept, or nothing when it is not what `pack` writes.
+pub fn unpack(b: [u8]) -> Option<Settings> {
+    let old = b.len() == 7 && b[2] == 1
+    if !old && (b.len() != LONG || b[2] != FORM || b[7].to_u32() > LOUDEST) { return .None }
+    if b[0] != 66 || b[1] != 83 || b[4] > 1 || b[6].to_u32() > LOUDEST { return .None }
+    let line = match b[3] { 0 => Line.Full, 1 => Line.Braking, 2 => Line.Off, _ => return .None }
+    let view = match b[5] { 0 => View.Saddle, 1 => View.Chase, 2 => View.Far, _ => return .None }
+    .Some(Settings { line, helps: b[4] == 1, view, sound: b[6].to_u32(), music: if old { Settings {}.music } else { b[7].to_u32() } })
+}

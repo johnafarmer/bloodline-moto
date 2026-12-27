@@ -1,0 +1,111 @@
+// The blood speaks through the ground's own paint. One set of numbers for
+// the stretch in view, whether the ground is grass, rock or sand.
+namespace blood_line
+
+/// The numbers of the line. Every picture ties them to block 2, because another place on the same card has its own.
+pub const BUFFER: u32 = 299
+const COUNT: u64 = 40
+const BACK: f32 = 6.0
+
+/// A little room between asking for the brakes and letting go.
+/// Either sign stays up for at least two fifths of a second.
+@derive(Copy)
+pub struct Warning {
+    pub pooled: bool = false
+    held: u32 = 0
+}
+
+pub fn Warning.step(mut a: Warning, over: f32) {
+    if a.held > 0 { a.held -= 1; return }
+    if (a.pooled && over < -1.6) || (!a.pooled && over > 0.0) {
+        a.pooled = !a.pooled
+        a.held = 48
+    }
+}
+
+/// A slow double beat. The harder the warning, the faster the next one comes.
+@derive(Copy)
+pub struct Well {
+    pulse: heart.Heart = heart.Heart {}
+    pub warning: Warning = Warning {}
+    pub pressure: f32 = 0.0
+    speed: f32 = 0.0
+    target: f32 = 0.0
+    before: f32 = 0.0
+    beat: f32 = 0.0
+    shown: bool = false
+}
+
+/// Trail meters run along the map. A climb, a fall or a slide across
+/// the trail buys no ground toward the bend.
+pub fn forward(p: trail.Stretch, going: space.V3) -> f32 { (going.x * p.hx + going.z * p.hz).max(0.0) }
+
+/// Carry the last call through flight and the first tenth of a second
+/// while the tires settle.
+pub fn Well.read(mut w: Well, line: good_line.Line, t: trail.Trail, along: f32, pose: ride.Pose, boost_gain: f32 = 0.0, throttle: f32 = 1.0) {
+    if pose.air_time > 0.0 || pose.landed < 0.10 {
+        w.step(0.0)
+        return
+    }
+    // During the return the race still remembers where he fell.
+    let s = if pose.phase is .Returning { t.near(pose.at.x, pose.at.z, along).along } else { along }
+    let speed = forward(t.at(s), pose.going)
+    if pose.said & ride.SAID_BACK != 0 {
+        w.warning = Warning {}
+        w.pressure = 0.0
+        w.speed = speed
+    }
+    w.speed = ride.ease(w.speed, speed, 14.0)
+    let soon = w.speed + boost_gain
+    let goal = line.ahead(s, soon)
+    // The margin for picking up speed in a tight turn assumes the gas
+    // stays open. Give it back to a rider who has already rolled off.
+    if !w.warning.pooled && goal.speed < 14.0 {
+        goal.speed += good_line.PICKUP * (1.0 - throttle)
+    }
+    w.target = goal.target
+    w.step(goal.over(soon))
+}
+
+pub fn Well.step(mut w: Well, over: f32) {
+    w.before = w.pressure
+    w.beat = w.pulse.squeeze
+    w.warning.step(over)
+    // Spread over a tenth of a second and drain over the next eighth.
+    w.pressure = if w.warning.pooled { (w.pressure + 10.0 * ride.STEP).min(1.0) } else { (w.pressure - 8.0 * ride.STEP).max(0.0) }
+    w.pulse.step(1.0 + 0.65 * w.pressure, ride.STEP)
+}
+
+pub fn make() needs { stage.Card } { stage.Card.room(BUFFER, stage.BLOCK, (COUNT.to_u32() + 2) * 16) }
+
+/// Start at a whole rung so the line never shifts as the eye moves.
+/// The two ways around the fin share their approach and their landing.
+pub fn send(mut list: stage.List, mut w: Well, line: good_line.Line, t: trail.Trail, mode: settings.Line, r: race.Race, along: f32, between: f32) {
+    if mode is .Off || !(r.phase is .Riding) {
+        if w.shown { list.fill(BUFFER, 0, [0.0f32, 0.0, 0.0, 0.0]) }
+        w.shown = false
+        return
+    }
+    w.shown = true
+    let start = ((along / lines.GAP).floor() - BACK) * lines.GAP
+    let data: [f32; 168] = [0.0; 168]
+    data[0] = if mode is .Full { 1.0 } else { 2.0 }
+    data[1] = start
+    data[2] = along
+    data[3] = t.length()
+    data[4] = grain.mix(w.before, w.pressure, between)
+    data[5] = grain.mix(w.beat, w.pulse.squeeze, between)
+    data[6] = r.time.to_f32() * ride.STEP
+    data[7] = w.target.max(along + 9.0)
+    for i in 0..COUNT {
+        let s = start + i.to_f32() * lines.GAP
+        let a = line.at(s)
+        let d = s - t.fork
+        let fork = grain.step(-54.0, -40.0, d) * (1.0 - grain.step(68.0, 84.0, d))
+        let k = 8 + i * 4
+        data[k] = a.side
+        data[k + 1] = grain.mix(a.side, t.outside(s).min(a.half - 0.6), fork)
+        data[k + 2] = a.half
+    }
+    list.fill(BUFFER, 0, data)
+}

@@ -1,0 +1,92 @@
+// One side is silver where the wind has stripped the bark. The living side twists around it.
+namespace utah
+
+fn limb(mut m: body.Bodies, joints: [space.V3], radii: [f32], size: f32, seed: u32) {
+    let n: u32 = 13
+    let a = m.next()
+    let x = space.AHEAD
+    let count = joints.len() * 2
+    for i in 0..count {
+        let j = i / 2
+        let back = if j == 0 { 0 } else { j - 1 }
+        let next = if j + 1 == joints.len() { j } else { j + 1 }
+        let toward = if i % 2 == 0 { back } else { next }
+        let middle = joints[j].toward(joints[toward], 0.21)
+        let radius = grain.mix(radii[j], radii[toward], 0.21)
+        let along = joints[next].minus(joints[back]).unit().toward(joints[toward].minus(joints[j]).unit().times(if i % 2 == 0 { -1.0 } else { 1.0 }), 0.57).unit()
+        let z = along.cross(x).unit()
+        x = z.cross(along)
+        for j in 0..n {
+            let angle = j.to_f32() * (std.f32.TAU / n.to_f32()) + i.to_f32() * 0.28
+            let (sn, cs) = angle.sin_cos()
+            let k = grain.hash(j.to_i32(), 0, seed)
+            let r = size * radius * (0.68 + 0.68 * grain.unit(k, 0))
+            let silver = if j <= 3 { 0.62 + 0.35 * grain.unit(k, 2) } else { 0.46 * grain.unit(k, 1) }
+            m.put(middle.along(x, cs * r).along(z, sn * r), BARK, silver)
+        }
+        if i > 0 { m.join(m.next() - 2 * n, n, true) }
+    }
+    m.smooth(a, n, true)
+    m.cap(m.next() - n, n)
+}
+
+/// Each live branch ends in little fans. A few sprays catch the sun above the rest.
+fn spray(mut m: body.Bodies, root: space.V3, tip: space.V3, size: f32, seed: u32) {
+    stem(mut m, root, tip, 0.038 * size, 0.012 * size)
+    for i in 0..7i32 {
+        let k = grain.hash(i, 2, seed)
+        let (sn, cs) = (2.4 * i.to_f32() + 0.62 * grain.unit(k, 0)).sin_cos()
+        let rise = grain.unit(k, 1)
+        let wide = size * (0.33 - 0.22 * rise)
+        let to = tip.plus(space.v3(cs * wide, size * (rise * 0.32 - 0.04), sn * wide))
+        let r = size * (0.113 + 0.123 * grain.unit(k, 3))
+        stem(mut m, tip, to, 0.014 * size, 0.005 * size)
+        for j in 0..10i32 {
+            let h = grain.hash(i, j, seed)
+            let (a, b) = (2.4 * j.to_f32() + 0.45 * grain.unit(k, 3)).sin_cos()
+            let leaf = space.v3(a, 1.38 * grain.unit(h, 1) - 0.15, b)
+            let edge = space.v3(-b, 1.22 * grain.unit(h, 0) - 0.61, a).times(r * 0.43)
+            let shoulder = to.along(leaf, r * 0.65)
+            let u = m.next()
+            m.put(to.along(leaf, -0.15 * r), NEEDLES, 0.05)
+            m.put(shoulder.plus(edge), NEEDLES, 0.68)
+            m.put(to.along(leaf, r * (0.76 + 0.61 * grain.unit(h, 3))), NEEDLES, 1.0)
+            m.put(shoulder.minus(edge), NEEDLES, 0.78)
+            m.quad(u, u + 1, u + 2, u + 3)
+        }
+    }
+}
+
+fn tree(mut m: body.Bodies, p: space.V3, size: f32, seed: u32, draw: bool) {
+    let wind = space.v3(-0.74 - 0.41 * grain.unit(seed, 0), 0.0, grain.unit(seed, 1) - 0.5)
+    let knee = p.along(wind, 0.28 * size).along(space.UP, size * 0.36)
+    let fork = knee.along(wind, -0.15 * size).along(space.UP, 0.45 * size)
+    if !draw {
+        m.bar(p, knee, size * 0.26, p.y - 0.48, knee.y)
+        m.bar(knee, fork, size * 0.20, knee.y, fork.y)
+        return
+    }
+    limb(mut m, [p.along(space.UP, -0.48), p, knee, fork], [0.26f32, 0.23, 0.18, 0.15], size, seed)
+    for i in 0..8i32 {
+        let h = grain.hash(i, 3, seed)
+        let (sn, cs) = (i.to_f32() * 2.40 + grain.unit(h, 0) * 0.7).sin_cos()
+        let rise = i.to_f32() / 7.0
+        let out = space.v3(cs, 0.0, sn * 0.81)
+        let a = if i < 2 { knee } else { fork }
+        let b = a.along(out, size * (0.55 - 0.42 * rise)).along(space.UP, size * (0.25 + 0.54 * rise))
+        let c = b.along(out, size * 0.23).along(wind, 0.31 * size).along(space.UP, size * (0.04 + 0.46 * grain.unit(h, 1)))
+        let d = c.along(wind, 0.26 * size).along(out, size * (0.46 - 0.54 * rise)).along(space.UP, size * (0.51 + 0.29 * rise))
+        let end = d.along(out, 0.24 * size).along(wind, 0.2 * size).along(space.UP, 0.07 * size)
+        limb(mut m, [a, b, c, d, end], [0.103f32, 0.085, 0.071, 0.043, 0.019], size, h)
+        let snag = b.along(out, size * 0.19).along(space.UP, size * 0.23)
+        stem(mut m, b, snag, 0.047 * size, 0.021 * size)
+        stem(mut m, snag, snag.along(wind, size * 0.23).along(space.UP, 0.24 * size), 0.022 * size, 0.005 * size)
+        if i == 0 || i == 5 { continue }
+        for j in 0..4i32 {
+            let k = grain.hash(i, j, seed)
+            let twig = space.v3(grain.unit(k, 0) - 0.56, grain.unit(k, 1) * 0.54, grain.unit(k, 2) - 0.5)
+            let root = if j == 0 { c } else { end }
+            spray(mut m, root, root.along(twig, size), size, k)
+        }
+    }
+}

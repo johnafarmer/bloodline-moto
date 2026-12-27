@@ -1,0 +1,103 @@
+// Ground made of numbers, to ride on in tests: every shape the bike has to get right, one at a time.
+namespace ride
+
+@derive(Copy, Eq)
+pub enum Shape {
+    Even
+    /// Little waves across the way, 8 cm high and 0.9 m long.
+    Washboard
+    /// A turn's outer wall: the ground rises away from the middle on both sides.
+    Bank
+    /// A ramp up to a flat top and down again.
+    Table
+    /// A lip, and then ground 2 m lower.
+    Lip
+    /// Loose stones from 40 to 60 m.
+    Gravel
+    /// A slab of rock 12 cm high.
+    Slab
+    /// A cliff to ride into at 60 m.
+    Wall
+    /// Rolling, uneven ground.
+    Rough
+}
+
+/// A slope toward -z with one shape on it.
+@derive(Copy)
+pub struct Lab {
+    pub drop: f32 = 0.0
+    pub shape: Shape = .Even
+    pub kind: u32 = 0
+}
+
+fn Lab.high(g: Lab, x: f32, z: f32) -> f32 {
+    let d = -z
+    let base = -d * g.drop
+    base + match g.shape {
+        .Even | .Gravel => 0.0,
+        .Washboard => if d > 20.0 && d < 70.0 { 0.04 * std.f32.sin(d * 7.0) } else { 0.0 },
+        .Bank => 0.028 * x * x,
+        .Table => 1.6 * std.f32.smoothstep(40.0, 49.0, d) * (1.0 - std.f32.smoothstep(59.0, 69.0, d)),
+        .Lip => if d > 40.0 && d < 60.0 { (d - 40.0) * (d - 40.0) * 0.0056 } else if d >= 60.0 { 0.24 } else { 0.0 },
+        .Slab => if d > 40.0 && d < 48.0 { 0.12 } else { 0.0 },
+        .Wall => if d > 60.0 { (d - 60.0) * 8.0 } else { 0.0 },
+        .Rough => 0.15 * std.f32.sin(d * 0.61) * std.f32.sin(x * 0.4 + 1.0) + 0.035 * std.f32.sin(d * 1.9 + x) + 0.02 * std.f32.sin(d * 4.3 - x * 2.0),
+    }
+}
+
+impl ground.Ground for Lab {
+    fn spot(g: Lab, x: f32, z: f32) -> ground.Spot {
+        let e: f32 = 0.05
+        let height = g.high(x, z)
+        let n = space.v3(g.high(x - e, z) - g.high(x + e, z), 2.0 * e, g.high(x, z - e) - g.high(x, z + e)).unit()
+        let d = -z
+        let kind = match g.shape {
+            .Gravel if d > 40.0 && d < 60.0 => ground.GRAVEL,
+            .Slab if d > 40.0 && d < 48.0 => ground.ROCK,
+            _ => g.kind,
+        }
+        ground.Spot { height, nx: n.x, ny: n.y, nz: n.z, kind }
+    }
+}
+
+/// A winding way down: its heading swings from side to side, tighter and wider by turns, in places made by adding up small steps.
+pub struct Winding {
+    marks: Vec<Mark>
+}
+
+const APART: f32 = 1.0
+
+pub fn Winding.new(long: u64, wild: f32) -> Winding {
+    let marks: Vec<Mark> = Vec.with_capacity<Mark>(long)
+    let x: f32 = 0.0
+    let z: f32 = 0.0
+    for i in 0..long {
+        let s = i.to_f32() * APART
+        let heading = Winding.swing(s, wild)
+        let bend = Winding.swing(s + 0.5, wild) - Winding.swing(s - 0.5, wild)
+        marks.push(Mark { x, z, heading, bend, half: 2.0 })
+        let way = way_of(heading)
+        x += way.x * APART
+        z += way.z * APART
+    }
+    Winding { marks }
+}
+
+fn Winding.swing(s: f32, wild: f32) -> f32 {
+    let grow = std.f32.smoothstep(20.0, 80.0, s)
+    wild * grow * (0.75 * std.f32.sin(s * 0.029) + 0.40 * std.f32.sin(s * 0.071 + 1.3) - 0.38)
+}
+
+impl Course for Winding {
+    fn mark(c: Winding, along: f32) -> Mark {
+        let at = std.f32.clamp(along / APART, 0.0, (c.marks.len() - 2).to_f32())
+        let i = at.to_u64()
+        let t = at - i.to_f32()
+        let a = c.marks[i]
+        let b = c.marks[i + 1]
+        Mark {
+            x: std.f32.lerp(a.x, b.x, t), z: std.f32.lerp(a.z, b.z, t), heading: std.f32.lerp(a.heading, b.heading, t),
+            bend: std.f32.lerp(a.bend, b.bend, t), half: a.half,
+        }
+    }
+}

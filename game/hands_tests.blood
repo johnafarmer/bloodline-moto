@@ -1,0 +1,109 @@
+namespace hands
+
+fn after(mut h: Hands, mut raw: stage.Raw, seconds: f32) -> Meaning {
+    let m = Meaning {}
+    for _ in 0..(seconds * 120.0).to_u64() { m = h.step(mut raw) }
+    m
+}
+
+test "a key is all there in two steps and gone in two" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    raw.key("KeyD", true)
+    assert h.step(mut raw).lean == 0.5
+    assert h.step(mut raw).lean == 1.0
+    raw.key("KeyD", false)
+    assert h.step(mut raw).lean == 0.5
+    assert h.step(mut raw).lean == 0.0
+}
+
+test "a tap answers at once" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    raw.key("KeyA", true)
+    assert after(mut h, mut raw, 0.05).lean < -0.1
+}
+
+test "WASD ride, and one brake key works both wheels" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    raw.key("KeyW", true)
+    assert after(mut h, mut raw, 0.3).throttle == 1.0
+    raw.key("KeyW", false)
+    raw.key("KeyS", true)
+    let m = after(mut h, mut raw, 0.4)
+    assert m.throttle == 0.0
+    assert m.front == 1.0
+    assert m.rear == 1.0
+}
+
+test "being put back is said once, however long the key is held" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    raw.key("KeyR", true)
+    assert h.step(mut raw).back
+    assert !h.step(mut raw).back
+}
+
+test "a controller: triggers, stick, and a rest in the middle" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    raw.pad[stage.STICK_X] = 0.05
+    assert h.step(mut raw).lean == 0.0
+    raw.pad[stage.STICK_X] = 1.0
+    raw.pad[stage.STICK_Y] = 1.0
+    assert h.step(mut raw).body == 0.0
+    raw.pad[stage.LOOK_Y] = 1.0
+    raw.pad[stage.LOOK_X] = -1.0
+    raw.pad[stage.RIGHT_TRIGGER] = 0.6
+    raw.pad[stage.PAD_A] = 1.0
+    let m = h.step(mut raw)
+    assert m.lean == 1.0
+    assert m.body == -1.0
+    assert m.hang == -1.0
+    assert m.throttle == 0.6
+    assert m.slide == 1.0
+}
+
+test "nonsense is brought into bounds" {
+    let m = Meaning { throttle: -4.0, front: 9.0, lean: std.f32.NAN, body: -3.0, hang: 4.0 }.within()
+    assert m.throttle == 0.0
+    assert m.front == 1.0
+    assert m.hang == 1.0
+    assert m.lean == 0.0
+    assert m.body == -1.0
+}
+
+test "arrows move the rider alone and let go at once" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    for (key, ahead, side) in [("ArrowDown", -1.0f32, 0.0f32), ("ArrowUp", 1.0, 0.0), ("ArrowLeft", 0.0, -1.0), ("ArrowRight", 0.0, 1.0), ("KeyQ", 0.0, 0.0), ("KeyE", 0.0, 0.0)] {
+        raw.key(key, true)
+        let m = h.step(mut raw)
+        assert m.body == ahead && m.hang == side
+        assert m.lean == 0.0 && m.throttle == 0.0 && m.front == 0.0 && m.rear == 0.0
+        raw.key(key, false)
+        let free = h.step(mut raw)
+        assert free.body == 0.0 && free.hang == 0.0
+    }
+}
+
+test "either Shift key, X or the left bumper holds boost independently of the gas" {
+    let h = OPEN
+    let raw = stage.Raw.none()
+    for key in ["ShiftLeft", "ShiftRight"] {
+        raw.key(key, true)
+        let m = h.step(mut raw)
+        assert m.boost && m.throttle == 0.0
+        raw.release()
+        assert !h.step(mut raw).boost
+    }
+    for button in [stage.LEFT_BUMPER, stage.PAD_X] {
+        raw.pad[button] = 1.0
+        raw.pad[stage.RIGHT_TRIGGER] = 1.0
+        let m = h.step(mut raw)
+        assert m.boost && m.throttle == 1.0 && m.slide == 0.0
+        raw.controller([])
+        assert !h.step(mut raw).boost
+    }
+}

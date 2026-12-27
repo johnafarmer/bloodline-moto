@@ -1,0 +1,62 @@
+// Liquid in a small tank that is shaken: its surface leans with what the tank feels, swings past it, and comes to rest. Enough to look at, far cheaper than a real one.
+namespace liquid
+
+/// How the tank is and what is in it.
+@derive(Copy)
+pub struct Tank {
+    /// From wall to wall, in meters, sideways and lengthways.
+    pub wide: f32
+    pub long: f32
+    /// How deep the liquid stands.
+    pub deep: f32
+    /// How soon a swing dies away: 0.05 for water, 0.15 for something thicker.
+    pub thick: f32
+    /// How steep its surface can get, as a slope, before the lid and the floor hold it. A flat closed tank holds it early.
+    pub most: f32 = 1.6
+}
+
+@derive(Copy)
+pub struct Liquid {
+    /// How far its surface leans, sideways and lengthways, as a slope, and how fast that changes.
+    pub side: f32
+    pub ahead: f32
+    side_speed: f32
+    ahead_speed: f32
+    /// Small waves on it: how high, and how far they have gone.
+    pub waves: f32
+    pub phase: f32
+}
+
+pub fn still() -> Liquid { Liquid { side: 0.0, ahead: 0.0, side_speed: 0.0, ahead_speed: 0.0, waves: 0.0, phase: 0.0 } }
+
+/// How fast the first swing between two walls goes, in turns of radians a second, squared.
+fn swing(across: f32, deep: f32, pull: f32) -> f32 {
+    let k = std.f32.PI / across
+    pull * k * std.f32.tanh(k * deep)
+}
+
+/// As it is while small, and slower and slower toward 1.
+fn held(x: f32) -> f32 { x / std.f32.sqrt(std.f32.sqrt(1.0 + x * x * x * x)) }
+
+/// `pull` is what the tank feels, in its own frame, in meters a second squared: gravity less its own acceleration. At rest and level it is (0, -9.81, 0).
+pub fn step(mut l: Liquid, t: Tank, pull: space.V3, dt: f32) {
+    let down = std.f32.max(-pull.y, 1.5)
+    // Where the surface would come to rest.
+    let side = t.most * held(pull.x / down / t.most)
+    let ahead = t.most * held(pull.z / down / t.most)
+    let a = swing(t.wide, t.deep, down)
+    let b = swing(t.long, t.deep, down)
+    let push = std.f32.hypot(side - l.side, ahead - l.ahead)
+    l.side_speed += ((side - l.side) * a - l.side_speed * 2.0 * t.thick * std.f32.sqrt(a)) * dt
+    l.ahead_speed += ((ahead - l.ahead) * b - l.ahead_speed * 2.0 * t.thick * std.f32.sqrt(b)) * dt
+    let end = t.most * 1.12
+    l.side = std.f32.clamp(l.side + l.side_speed * dt, -end, end)
+    l.ahead = std.f32.clamp(l.ahead + l.ahead_speed * dt, -end, end)
+    // A hard shake makes it choppy, and that fades sooner than the swing.
+    let chop = std.f32.min(push * 0.35 + std.f32.hypot(l.side_speed, l.ahead_speed) * 0.02, 1.0)
+    l.waves += (std.f32.max(chop, l.waves) - l.waves) * std.f32.min(dt * 20.0, 1.0) - l.waves * dt * 2.2
+    l.phase = std.f32.rem_euclid(l.phase + dt * (6.0 + 5.0 * l.waves), std.f32.TAU * 64.0)
+}
+
+/// The way straight out of the liquid's surface.
+pub fn Liquid.up(l: Liquid) -> space.V3 { space.v3(-l.side, 1.0, -l.ahead).unit() }

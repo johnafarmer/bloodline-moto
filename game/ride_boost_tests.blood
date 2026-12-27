@@ -1,0 +1,79 @@
+namespace ride
+
+test "a full tank gives five seconds and takes twelve to return" {
+    let b = Boost {}
+    assert b.reserve() == 1.0
+    for _ in 0..600 {
+        b.step(true)
+        assert b.on
+    }
+    assert b.reserve() == 0.0
+    for _ in 0..1439 {
+        b.step(false)
+        assert !b.on && b.reserve() < 1.0
+    }
+    b.step(false)
+    assert b.reserve() == 1.0
+}
+
+test "holding or tapping cannot draw from a dry line until twelve percent comes back" {
+    let b = Boost {}
+    for _ in 0..600 { b.step(true) }
+    for i in 0..173 {
+        b.step(i != 171)
+        assert !b.on
+    }
+    assert b.reserve() >= 0.12 && b.reserve() < 0.121
+    b.step(true)
+    assert b.on
+    b.step(false)
+    b.step(true)
+    assert b.on
+}
+
+test "boost pulls at once with or without gas and keeps the front down" {
+    for throttle in [0.0f32, 1.0f32] {
+        let r = put(FLAT, 0.0)
+        r.nimble = true
+        let want = hands.Meaning { throttle, boost: true }
+        r.step(FLAT, want)
+        assert r.speed() > 0.035
+        let s = hold_still(mut r, FLAT, want, 4.9)
+        assert s.pitch < 0.20 && r.falls == 0 && s.air == 0.0
+    }
+}
+
+@tag("native")
+test "five seconds of boost give another five to eight meters a second at the top" {
+    for drop in [0.0f32, 0.2f32] {
+        let hill = Lab { drop }
+        let r = put(hill, 30.0)
+        r.nimble = true
+        let _ = hold_still(mut r, hill, GAS, 8.0)
+        let other = r
+        let base = hold_still(mut other, hill, GAS, 5.0)
+        let pushed = hold_still(mut r, hill, hands.Meaning { boost: true, ..GAS }, 5.0)
+        let gain = pushed.fastest - base.fastest
+        assert gain >= 5.0 && gain <= 8.0
+    }
+}
+
+test "no push in the air or for another rider and no refilling during a fall" {
+    let r = put(FLAT, 10.0)
+    let want = hands.Meaning { boost: true }
+    r.step(FLAT, want)
+    assert !r.boost.on
+    r.nimble = true
+    r.at.y += 8.0
+    let free = r
+    for _ in 0..40 {
+        r.step(FLAT, want)
+        free.step(FLAT, hands.Meaning {})
+        assert r.going.x == free.going.x && r.going.y == free.going.y && r.going.z == free.going.z
+    }
+    let before = r.boost.reserve()
+    r.safe = 0.0
+    r.fall()
+    for _ in 0..30 { r.step(FLAT, hands.Meaning {}) }
+    assert r.phase is .Falling && !r.boost.on && r.boost.reserve() == before
+}

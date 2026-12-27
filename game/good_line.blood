@@ -1,0 +1,132 @@
+// A way down for somebody who sees a bend late. Made once, when the trail is ready.
+// The line only speaks to the rider. Nothing here can touch a wheel or the bars.
+namespace good_line
+
+@derive(Copy)
+pub struct Mark {
+    /// Meters to the right of the middle of the trail.
+    pub side: f32
+    /// Meters a second at most, with room to brake for whatever comes next.
+    pub speed: f32
+    pub half: f32
+    pub fall: f32
+    /// Where the rider must be down to speed.
+    pub target: f32
+}
+
+pub struct Line {
+    pub marks: Vec<Mark> = []
+}
+
+/// Leave room to miss the line. In the rocks follow the smooth lane on the left.
+/// Take a double on the filled side and a ledge down the middle.
+fn across(t: trail.Trail, s: f32) -> lines.Rung {
+    let p = t.at(s)
+    let room = (p.wide * 0.5 - 0.85).clamp(0.06, 1.4)
+    let mid = p.lane.clamp(-room, room)
+    let width = p.bare + 0.18 + 0.50 * grain.step(0.006, 0.022, p.bend.abs())
+    let left = (mid - width).max(-room)
+    let right = (mid + width).min(room)
+    if t.course.parts[p.part].wall { right = -room * 0.55 }
+    if (s - t.fork).abs() < 30.0 {
+        left = -0.5
+        right = 0.0
+    }
+    for k in 0..t.hops() {
+        let h = t.hop(k)
+        if !h.throws() || s < h.lip() - 12.0 || s > h.lip() + h.flat + 7.0 { continue }
+        let take = if h.kind == course.DOUBLE { -room.min(0.65) } else { 0.0 }
+        left = take
+        right = take
+    }
+    lines.Rung { x: p.x, z: p.z, rx: -p.hz, rz: p.hx, left, right }
+}
+
+/// An open stretch, above the speed even a boost normally gives.
+const FASTEST: f32 = 50.0
+/// How much speed a slow bike can pick up while the rider reacts.
+pub const PICKUP: f32 = 2.0
+
+/// The limits in Ride.reach, with some of the turn left for corrections.
+/// Loose earth and a steep descent take more of the grip. Speed alone is
+/// no fault: a warning where nothing would happen is one nobody heeds.
+fn limit(p: trail.Stretch, bend: f32) -> f32 {
+    let grip = ride.CARVE * ride.GRAVITY * (0.76 - 0.18 * p.rough - 0.22 * p.fall)
+    let curve = bend.abs().max(0.0001)
+    let turn = (grip / curve).sqrt().min(0.92 * ride.CARVE_ROUND / curve)
+    // Slow bikes gain speed the quickest. Leave room for what comes on while the rider reacts.
+    (turn - PICKUP * (1.0 - grain.step(12.0, 19.0, turn))).min(FASTEST)
+}
+
+/// Meters a second lost each second. Allow for loose ground and the
+/// pull of the slope while the rider is turning as well as braking.
+fn brakes(p: trail.Stretch) -> f32 { (6.5 - 7.5 * p.fall - 1.5 * p.rough).max(3.0) }
+
+pub fn make(t: trail.Trail) -> Line {
+    let n = t.length().to_u64() + 2
+    let rungs = [across(t, i.to_f32() * lines.GAP) for i in 0..n / lines.GAP.to_u64() + 3]
+    let sides = lines.pull(rungs, false, 300)
+    let line = Line { marks: Vec.with_capacity(n) }
+    let stopping: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let p = t.at(i.to_f32())
+        let u = i.to_f32() / lines.GAP
+        let k = u.to_u64()
+        let side = grain.mix(sides[k], sides[k + 1], u.fract())
+        let bend = grain.mix(lines.bend(rungs, sides, k), lines.bend(rungs, sides, k + 1), u.fract())
+        // The suggested path can swing back to the middle after a jump.
+        // On a straight there is no need to follow that swing.
+        let road = p.bend.abs()
+        let speed = limit(p, bend.abs().clamp(road, 3.0 * road))
+        speed = speed.min(24.5 + 25.5 * grain.step(1.6, 3.4, p.wide))
+        line.marks.push(Mark { side, speed, half: p.wide * 0.5, fall: p.fall, target: i.to_f32() })
+        stopping.push(brakes(p))
+    }
+    for k in 0..t.hops() {
+        let h = t.hop(k)
+        if !h.throws() { continue }
+        let lip = h.lip().to_u64()
+        // In the air the brakes buy no room at all.
+        for i in lip..std.num.min(n, lip + (h.flat * 2.0 + 14.0).to_u64()) { stopping[i] = 0.0 }
+    }
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        let next = line.marks[i + 1].speed
+        let speed = (next * next + 2.0 * stopping[i]).sqrt()
+        if speed < line.marks[i].speed {
+            line.marks[i].speed = speed
+            line.marks[i].target = line.marks[i + 1].target
+        }
+    }
+    line
+}
+
+pub fn Line.at(l: Line, s: f32) -> Mark {
+    let u = s.clamp(0.0, (l.marks.len() - 1).to_f32())
+    let i = std.num.min(u.to_u64(), l.marks.len() - 2)
+    let a = l.marks[i]
+    let b = l.marks[i + 1]
+    Mark { target: a.target, fall: a.fall, half: grain.mix(a.half, b.half, u - i.to_f32()), side: grain.mix(a.side, b.side, u - i.to_f32()), speed: grain.mix(a.speed, b.speed, u - i.to_f32()) }
+}
+
+/// Allow half a second to react once the pool is full, plus the time
+/// to fill, squeeze the brake and catch up with the speed gained downhill.
+/// Check every meter so a short lip cannot slip between the two ends.
+pub fn Line.ahead(l: Line, along: f32, speed: f32) -> Mark {
+    let here = l.at(along)
+    // At speed on a steep descent the bike gains ground even as the brake bites.
+    let rush = grain.step(0.22, 0.34, here.fall)
+    let end = along + (speed * (1.5 + 0.90 * rush)).max(22.0)
+    let goal = l.at(end)
+    if here.speed < goal.speed { goal = here }
+    for i in along.max(0.0).to_u64() + 1..std.num.min(end.max(0.0).to_u64() + 1, l.marks.len()) {
+        if l.marks[i].speed < goal.speed { goal = l.marks[i] }
+    }
+    goal
+}
+
+/// An open stretch has no speed to aim for, even on a steep descent.
+pub fn Mark.over(m: Mark, speed: f32) -> f32 {
+    if m.speed >= FASTEST { -FASTEST } else { speed - m.speed }
+}

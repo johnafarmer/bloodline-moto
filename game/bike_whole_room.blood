@@ -1,0 +1,49 @@
+// How near two bikes and their riders really are: the machine and every limb as rounded bars, where the picture has them.
+namespace bike_whole_room
+
+const PARTS: u64 = 19
+
+/// Everything of a bike and its rider that takes room, in the world.
+pub fn outline(s: bike_whole_move.Stance) -> [space.Bar; 19] {
+    let j = rider.joints(s)
+    let steer = bike_whole_move.steering(s)
+    let front = steer.apply(bike_whole_front.AXLE.along(bike_whole_front.UPWARD, s.fork - bike_whole_move.RESTS))
+    let rear = bike_whole_wheels.REAR.along(space.UP, s.shock - bike_whole_move.RESTS)
+    let (deep, wide) = (space.v3(0.0, 0.0, 0.25), space.v3(0.40, 0.0, 0.0))
+    let bars = steer.apply(space.v3(0.0, bike_whole_bars.HAND.y, bike_whole_bars.HAND.z))
+    let grip = steer.way(wide)
+    let skull = j.neck.plus(j.head.apply(space.v3(0.0, 0.150, -0.045)))
+    let all: [space.Bar; 19] = [
+        bar(front.minus(deep), front.plus(deep), 0.10), bar(front.along(space.UP, -0.25), front.along(space.UP, 0.25), 0.10),
+        bar(rear.minus(deep), rear.plus(deep), 0.10), bar(rear.along(space.UP, -0.25), rear.along(space.UP, 0.25), 0.10),
+        bar(space.v3(0.0, 0.45, -0.25), space.v3(0.0, 0.45, 0.25), 0.16), bar(space.v3(0.0, 0.92, -0.25), space.v3(0.0, 0.92, 0.80), 0.12),
+        bar(bars.minus(grip), bars.plus(grip), 0.06), bar(j.hips, j.neck, 0.17), bar(skull, skull, 0.15),
+        bar(j.shoulder[0], j.elbow[0], 0.055), bar(j.elbow[0], j.wrist[0], 0.050), bar(j.shoulder[1], j.elbow[1], 0.055), bar(j.elbow[1], j.wrist[1], 0.050),
+        bar(j.hip[0], j.knee[0], 0.080), bar(j.knee[0], j.ankle[0], 0.070), bar(j.hip[1], j.knee[1], 0.080), bar(j.knee[1], j.ankle[1], 0.070),
+        bar(j.ankle[0], j.ankle[0].along(j.foot[0].apply(space.AHEAD), 0.18), 0.060), bar(j.ankle[1], j.ankle[1].along(j.foot[1].apply(space.AHEAD), 0.18), 0.060),
+    ]
+    for i in 0..PARTS { all[i] = space.Bar { a: s.at.plus(s.turn.apply(all[i].a)), b: s.at.plus(s.turn.apply(all[i].b)), round: all[i].round } }
+    all
+}
+
+fn bar(a: space.V3, b: space.V3, round: f32) -> space.Bar { space.Bar { a, b, round } }
+
+/// Meters between one bike with its rider and another, less than 0 when a part of one is in a part of the other. Farther than 4 m it only says 4.
+pub fn between(a: bike_whole_move.Stance, b: bike_whole_move.Stance) -> f32 {
+    if a.at.minus(b.at).long() > 6.5 { return 4.0 }
+    let (all, others) = (outline(a), outline(b))
+    let least: f32 = 4.0
+    for x in all { for y in others { least = std.f32.min(least, x.gap(y)) } }
+    least
+}
+
+/// What one sees of a rider first: his trunk, his helmet and the pack on his back, in the world.
+pub fn upper(s: bike_whole_move.Stance) -> [space.Bar; 3] {
+    let j = rider.joints(s)
+    let skull = j.neck.plus(j.head.apply(space.v3(0.0, 0.150, -0.045)))
+    let all: [space.Bar; 3] = [
+        bar(j.hips, j.neck, 0.17), bar(skull, skull, 0.15), bar(j.neck.plus(j.chest.apply(space.v3(0.0, -0.06, 0.20))), j.neck.plus(j.chest.apply(space.v3(0.0, -0.36, 0.20))), 0.12),
+    ]
+    for b in mut all { b = space.Bar { a: s.at.plus(s.turn.apply(b.a)), b: s.at.plus(s.turn.apply(b.b)), round: b.round } }
+    all
+}

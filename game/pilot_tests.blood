@@ -1,0 +1,122 @@
+namespace pilot
+
+/// How a race down the real trail went, alone and from standing.
+@derive(Copy)
+struct Run {
+    falls: u32
+    seconds: f32
+    /// The longest anybody waited from a fall to riding again.
+    waited: f32
+    /// The furthest the blood in the tank leaned, as a slope.
+    leaned: f32
+    /// How much of the time he was farther than 8 m from the middle.
+    lost: f32
+}
+
+/// One race with one rider.
+fn race(flags: u32, seed: u32, where_: place.Name = .Dolomites) -> Run {
+    let w = world.new(1, world.BLIND | world.AUTO | flags, where_)
+    while world.rise(mut w) < 1.0 {}
+    w.seed = seed
+    world.count(mut w)
+    w.pack.all.clear()
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    let r = Run { falls: 0, seconds: 0.0, waited: 0.0, leaned: 0.0, lost: 0.0 }
+    let since: f32 = 0.0
+    while w.near.along < 4100.0 && r.seconds < 400.0 {
+        world.step(mut w)
+        r.seconds += world.STEP
+        if w.ride.said & ride.SAID_FALL != 0 { r.falls += 1 }
+        if std.f32.abs(w.near.side) > 8.0 { r.lost += world.STEP }
+        since = if w.ride.phase is .Riding { 0.0 } else { since + world.STEP }
+        r.waited = std.f32.max(r.waited, since)
+        r.leaned = std.f32.max(r.leaned, std.f32.max(std.f32.abs(w.blood.side), std.f32.abs(w.blood.ahead)))
+    }
+    r
+}
+
+// Every rider takes three races, each in a test of its own, so that a busy machine has time for one. The falls allowed are shared out among the three.
+
+fn good(seed: u32, falls: u32) {
+    let r = race(0, seed)
+    assert r.falls <= falls
+    assert r.seconds < 222.0
+    assert r.waited < 1.6
+    assert r.leaned < 0.75
+}
+
+fn keys(seed: u32, falls: u32) {
+    let r = race(world.KEYS, seed)
+    assert r.falls <= falls
+    assert r.seconds < 240.0
+    assert r.waited < 1.6
+}
+
+/// Good riders can steer anything. This one cannot, and gets home all the same.
+fn crude(seed: u32, where_: place.Name) {
+    let r = race(world.CRUDE | world.HELPED, seed, where_)
+    assert r.seconds < 270.0
+    assert r.falls <= 9
+    assert r.lost < 0.15 * r.seconds
+}
+
+fn clumsy(seed: u32, falls: u32) {
+    let r = race(world.CLUMSY, seed)
+    assert r.falls <= falls
+    assert r.seconds < 235.0
+}
+
+@tag("native")
+test "a good rider takes the whole trail near its own time and hardly ever falls, seed 3" { good(3, 1) }
+
+@tag("native")
+test "a good rider takes the whole trail near its own time and hardly ever falls, seed 10" { good(10, 1) }
+
+@tag("native")
+test "a good rider takes the whole trail near its own time and hardly ever falls, seed 17" { good(17, 0) }
+
+@tag("native")
+test "somebody with only keys gets down at a good pace, seed 3" { keys(3, 2) }
+
+@tag("native")
+test "somebody with only keys gets down at a good pace, seed 10" { keys(10, 2) }
+
+@tag("native")
+test "somebody with only keys gets down at a good pace, seed 17" { keys(17, 2) }
+
+@tag("native")
+test "a clumsy rider gets down too, seed 3" { clumsy(3, 2) }
+
+@tag("native")
+test "a clumsy rider gets down too, seed 10" { clumsy(10, 2) }
+
+@tag("native")
+test "a clumsy rider gets down too, seed 17" { clumsy(17, 2) }
+
+@tag("native")
+test "somebody who has never ridden gets home in the Dolomites, seed 3" { crude(3, .Dolomites) }
+
+@tag("native")
+test "somebody who has never ridden gets home in the Dolomites, seed 10" { crude(10, .Dolomites) }
+
+@tag("native")
+test "somebody who has never ridden gets home in Utah, seed 3" { crude(3, .Utah) }
+
+@tag("native")
+test "somebody who has never ridden gets home in Utah, seed 10" { crude(10, .Utah) }
+
+test "the first-time rider asks to be put back when stuck against a rock" {
+    let c = ride.Crude {}
+    let raw = stage.Raw.none()
+    for _ in 0..240 {
+        c.press(mut raw, 4.7, 4.0)
+        assert !raw.held(stage.key('R'))
+    }
+    let asked: u32 = 0
+    for _ in 0..240 {
+        c.press(mut raw, 4.7, 0.1)
+        if raw.held(stage.key('R')) { asked += 1 }
+        assert raw.held(stage.key('W')) && !raw.held(stage.key('S'))
+    }
+    assert asked == 1
+}

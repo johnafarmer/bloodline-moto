@@ -1,0 +1,102 @@
+// Fingers on glass, as they come: where each one is, where it landed and for how long. The page passes on places and nothing else. What they mean is for others to say.
+namespace stage
+
+/// At most so many at once. A seventh is not seen.
+pub const FINGERS: u64 = 6
+/// Numbers about the glass, and then for each finger.
+pub const GLASS: u64 = 7
+pub const EACH_FINGER: u64 = 4
+
+@derive(Copy)
+pub struct Finger {
+    /// What the page calls it, the same from landing to lifting. -1 for a place that is free.
+    pub id: f32
+    /// Where it is and where it landed, in points of the page from the upper left corner.
+    pub x: f32
+    pub y: f32
+    pub from_x: f32
+    pub from_y: f32
+    /// Steps since it landed. 0 for the first step that sees it.
+    pub age: u32
+    /// Whether it is still there. One that has lifted is seen for one more step, so that no tap is ever too short.
+    pub down: bool
+    /// How wide it presses, in points, 0 when the glass cannot tell. A thumb is about 20 to 50 wide, a palm more.
+    pub breadth: f32
+}
+
+pub const NO_FINGER: Finger = Finger { id: -1.0, x: 0.0, y: 0.0, from_x: 0.0, from_y: 0.0, age: 0, down: false, breadth: 0.0 }
+
+@derive(Copy)
+pub struct Fingers {
+    pub all: [Finger; 6]
+    /// The page in its own points, and what a notch, round corners and the bar of the phone take of it: top, right, bottom, left.
+    pub wide: f32
+    pub high: f32
+    pub kept: [f32; 4]
+    /// The machine is held in hands: its first pointer is a finger.
+    pub held: bool
+    /// The page has changed its shape since the last step. Everybody still there counts as landed anew.
+    pub turned: bool
+}
+
+pub fn Fingers.none() -> Fingers { Fingers { all: [NO_FINGER; 6], wide: 1.0, high: 1.0, kept: [0.0, 0.0, 0.0, 0.0], held: false, turned: false } }
+
+/// Takes in all that are there now: the page's width and height, the four edges to keep clear, 1 for a machine that is held, and for each finger its number, its place, and how wide it presses.
+/// Answers whether one has landed.
+pub fn Fingers.put(mut f: Fingers, n: [f32]) -> bool {
+    if n.len() < GLASS || !(n[0] >= 1.0) || !(n[1] >= 1.0) { return false }
+    if n[0] != f.wide || n[1] != f.high { f.turned = true }
+    f.wide = n[0]
+    f.high = n[1]
+    for i in 0..4 { f.kept[i] = n[2 + i] }
+    f.held = n[6] > 0.5
+    for i in 0..FINGERS { if f.all[i].down && !listed(n, f.all[i].id) { f.all[i].down = false } }
+    let landed = false
+    let at = GLASS
+    while at + EACH_FINGER <= n.len() {
+        if f.lay(n[at], n[at + 1], n[at + 2], n[at + 3]) { landed = true }
+        at += EACH_FINGER
+    }
+    landed
+}
+
+fn listed(n: [f32], id: f32) -> bool {
+    let at = GLASS
+    while at + EACH_FINGER <= n.len() {
+        if n[at] == id { return true }
+        at += EACH_FINGER
+    }
+    false
+}
+
+/// Answers whether it is a new one.
+fn Fingers.lay(mut f: Fingers, id: f32, x: f32, y: f32, breadth: f32) -> bool {
+    if id < 0.0 || !std.f32.is_finite(x) || !std.f32.is_finite(y) { return false }
+    for i in 0..FINGERS {
+        if f.all[i].id == id && f.all[i].down {
+            f.all[i].x = x
+            f.all[i].y = y
+            f.all[i].breadth = breadth
+            return false
+        }
+    }
+    for i in 0..FINGERS {
+        if f.all[i].id < 0.0 {
+            f.all[i] = Finger { id, x, y, from_x: x, from_y: y, age: 0, down: true, breadth }
+            return true
+        }
+    }
+    false
+}
+
+/// Called at the end of every step: whoever has lifted is gone now.
+pub fn Fingers.passed(mut f: Fingers) {
+    f.turned = false
+    for i in 0..FINGERS { if f.all[i].down { f.all[i].age += 1 } else { f.all[i] = NO_FINGER } }
+}
+
+/// Nobody touches anything any more.
+pub fn Fingers.release(mut f: Fingers) { for i in 0..FINGERS { f.all[i] = NO_FINGER } }
+
+/// How far a finger has gone since it landed.
+pub fn Finger.gone(f: Finger) -> f32 { std.f32.hypot(f.x - f.from_x, f.y - f.from_y) }

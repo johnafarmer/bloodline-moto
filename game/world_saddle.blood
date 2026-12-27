@@ -1,0 +1,178 @@
+// What the rider sees between his own hands and arms, and where his head goes when somebody comes close. That place is his own: nobody's head or back should slide through it, and nobody should be in the
+// front wheel he sees. A wheel or a boot past the forearm is what one sees beside a rider.
+namespace world
+
+/// The two shapes a picture has: a wide screen, and a phone held upright.
+pub const WIDE: f32 = 16.0 / 9.0
+pub const TALL: f32 = 900.0 / 1586.0
+
+/// Nearer to the eye than this, in meters, nothing is drawn.
+const NEARS: f32 = 0.12
+/// Where the tank ends before the rider, from the middle of the bars.
+const TANK_ENDS: space.V3 = space.V3 { x: 0.0, y: -0.20, z: 0.55 }
+
+/// A place in the picture: how far to the right and how far up, for every meter away.
+@derive(Copy)
+struct Dot { x: f32, y: f32 }
+
+/// What belongs to the rider in the picture: from hand to hand, down each forearm, and from both elbows to the end of the tank.
+@derive(Copy)
+struct Own {
+    at: [Dot; 5]
+    /// How far the picture reaches to the side and up.
+    wide: f32
+    high: f32
+}
+
+fn dot(p: space.V3) -> Dot { Dot { x: p.x / -p.z, y: p.y / -p.z } }
+
+/// How thick a sleeve is from its middle to its lower side, in meters. What lies behind it nobody sees.
+const SLEEVE: f32 = 0.055
+
+/// The lower side of a sleeve there.
+fn under(p: space.V3) -> Dot { dot(p.along(space.UP, -SLEEVE)) }
+
+/// Where an arm leaves for the shoulder: at the elbow, or where it is too near to be seen.
+fn end(hand: space.V3, elbow: space.V3) -> Dot { if elbow.z < -NEARS { under(elbow) } else { under(hand.toward(elbow, (hand.z + NEARS) / (hand.z - elbow.z))) } }
+
+fn own(w: World, look: eye.Look, across: f32) -> Own {
+    let (bars_at, bars) = bike.bars_at(look.bars, look.bike, -w.pose.bars)
+    let back = look.turn.back()
+    let (hand, elbow) = (bike_hands.WRIST, bike_hands.ELBOW)
+    let hands: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let ends: [Dot; 2] = [Dot { x: 0.0, y: 0.0 }, Dot { x: 0.0, y: 0.0 }]
+    for i in 0..2u64 {
+        let side: f32 = if i == 0 { -1.0 } else { 1.0 }
+        hands[i] = back.apply(bars_at.plus(bars.apply(space.v3(hand.x * side, hand.y, hand.z))))
+        // The elbow stays with the bike when the bars turn.
+        ends[i] = end(hands[i], back.apply(look.bars.plus(look.bike.apply(space.v3(elbow.x * side, elbow.y, elbow.z)))))
+    }
+    let high = std.f32.tan(look.high(across) * 0.5)
+    let tank = back.apply(look.bars.plus(look.bike.apply(TANK_ENDS)))
+    Own { at: [ends[0], under(hands[0]), under(hands[1]), ends[1], Dot { x: tank.x / std.f32.max(-tank.z, NEARS), y: tank.y / std.f32.max(-tank.z, NEARS) }], wide: high * across, high }
+}
+
+fn Own.has(o: Own, x: f32, y: f32) -> bool {
+    if std.f32.abs(x) > o.wide || std.f32.abs(y) > o.high { return false }
+    let inside = false
+    for i in 0..5u64 {
+        let (a, b) = (o.at[i], o.at[(i + 1) % 5])
+        if a.y > y != b.y > y && x < a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y) { inside = !inside }
+    }
+    inside
+}
+
+/// How far back, down and to the side the head goes at most for somebody close by, in meters. The bike one sees reaches farther ahead than the one that rides, and so far back they lie on each other.
+const BACK: f32 = 0.75
+const LOW: f32 = 0.25
+const ASIDE: f32 = 0.25
+/// It begins with somebody so far ahead, from middle to middle, and all of it is there when he is so near.
+const COMES: f32 = 4.8
+const THERE: f32 = 3.1
+/// Farther to the side than this nobody matters, in meters.
+const BESIDE: f32 = 3.4
+
+/// Where the head wants to be for whoever is just ahead: to the right, up and back.
+fn crowded(w: World) -> space.V3 {
+    let (sn, cs) = std.f32.sin_cos(w.pose.heading)
+    let (back, low, side): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    if w.pose.phase is .Falling { return space.ZERO }
+    for r in w.pack.all {
+        let d = r.pose.at.minus(w.pose.at)
+        let (ahead, right) = (d.x * sn - d.z * cs, d.x * cs + d.z * sn)
+        if r.pose.phase is .Falling || ahead < -0.5 || ahead > COMES || std.f32.abs(right) > BESIDE || std.f32.abs(d.y) > 2.0 { continue }
+        let near = std.f32.smoothstep(COMES, THERE, ahead)
+        back = std.f32.max(back, near * std.f32.smoothstep(1.9, 0.9, std.f32.abs(right)) * std.f32.smoothstep(0.0, 1.0, ahead))
+        let by = near * std.f32.smoothstep(BESIDE, 2.0, std.f32.abs(right)) * std.f32.smoothstep(-0.5, 0.5, ahead)
+        low = std.f32.max(low, by)
+        side -= std.f32.clamp(right / 0.6, -1.0, 1.0) * by
+    }
+    space.v3(ASIDE * std.f32.clamp(side, -1.0, 1.0), -LOW * low, BACK * back)
+}
+
+/// How far around somebody the glance begins, in meters, and so much more for every meter he is away.
+const EARLY: f32 = 0.50
+const EARLIER: f32 = 0.18
+/// Who is farther away than this does not matter, in meters.
+const FARTHEST: f32 = 25.0
+
+/// So many meters from the start it can begin. Before that everybody rides close together, and he would look aside all the time.
+const GLANCES_FROM: f32 = 300.0
+
+/// Whether you look past somebody into the bend, and which way: when he would come between your arms, or nearly.
+fn glances(w: World) -> f32 {
+    if !(w.pose.phase is .Riding) || w.near.along < GLANCES_FROM { return 0.0 }
+    let look = w.head.straight(w.pose)
+    for across in [WIDE, TALL] {
+        let seen = framed(w, look, across)
+        let o = own(w, seen, across)
+        for i in 0..w.pack.all.len() { if between(w, o, seen, i, FARTHEST, EARLY, EARLIER) { return std.f32.clamp(w.pose.lean / 0.15, -1.0, 1.0) } }
+    }
+    0.0
+}
+
+/// How many of the others are seen with trunk, helmet or pack between your hands and arms in a picture `across` times as wide as high, no farther away than `within` meters.
+pub fn intrudes(w: World, across: f32, within: f32) -> u32 {
+    let many: u32 = 0
+    for i in 0..w.pack.all.len() { if intruder(w, i, across, within) { many += 1 } }
+    many
+}
+
+/// Whether this one is.
+fn intruder(w: World, i: u64, across: f32, within: f32) -> bool {
+    let look = framed(w, w.now, across)
+    between(w, own(w, look, across), look, i, within, 0.0, 0.0)
+}
+
+/// Whether he is seen there from `look`, or comes as near to it as `more` meters and `each` for every meter he is away.
+fn between(w: World, o: Own, look: eye.Look, i: u64, within: f32, more: f32, each: f32) -> bool {
+    let r = w.pack.all[i]
+    if r.pose.at.minus(look.at).long() > within { return false }
+    let back = look.turn.back()
+    for b in bike_whole_room.upper(bike_whole_ride.stance_of(r.pose, r.sits, r.fall, 1.0, 0, 0.0, false)) {
+        for k in 0..5u32 {
+            let p = back.apply(b.a.toward(b.b, k.to_f32() * 0.25).minus(look.at))
+            if p.z > -NEARS { continue }
+            let (d, far) = (dot(p), (b.round + more) / -p.z + each)
+            for (x, y) in [(0.0f32, 0.0f32), (1.0f32, 0.0f32), (-1.0f32, 0.0f32), (0.0f32, 1.0f32), (0.0f32, -1.0f32)] { if o.has(d.x + x * far, d.y + y * far) { return true } }
+        }
+    }
+    false
+}
+
+/// A look from the saddle in a picture `across` times as wide as high. It goes where the bike goes, on every trail.
+fn framed(w: World, look: eye.Look, across: f32) -> eye.Look {
+    look.framed(across, w.hands.glass, w.apart)
+}
+
+/// How wide the way of your front wheel is to each side, in meters.
+const FENDER: f32 = 0.12
+/// From the hub to the front of the tire, in meters.
+const WHEEL: f32 = 0.34
+
+/// How deep somebody is in your front wheel as you see it, in meters: how much nearer than its foremost place any part of him or his bike is, straight ahead of you. 0 for nobody. The bike you see
+/// reaches farther ahead than the one that rides.
+pub fn rams(w: World, i: u64, across: f32) -> f32 {
+    let r = w.pack.all[i]
+    let look = framed(w, w.now, across)
+    if r.pose.at.minus(look.at).long() > 6.0 { return 0.0 }
+    let (at, bars) = bike.bars_at(look.bars, look.bike, -w.pose.bars)
+    let back = bars.back()
+    let tip = bike_body.HUB.z - WHEEL
+    let deep: f32 = 0.0
+    for b in bike_whole_room.outline(bike_whole_ride.stance_of(r.pose, r.sits, r.fall, 1.0, 0, 0.0, false)) {
+        for k in 0..5u32 {
+            let p = back.apply(b.a.toward(b.b, k.to_f32() * 0.25).minus(look.at).minus(at))
+            // Between the bars and the front of the wheel.
+            if std.f32.abs(p.x) < FENDER + b.round && p.z + b.round > tip && p.z < 0.0 { deep = std.f32.max(deep, std.f32.min(p.z + b.round - tip, -tip)) }
+        }
+    }
+    deep
+}
+
+/// The most anybody is, in a picture of this shape.
+pub fn rammed(w: World, across: f32) -> f32 {
+    let deep: f32 = 0.0
+    for i in 0..w.pack.all.len() { deep = std.f32.max(deep, rams(w, i, across)) }
+    deep
+}

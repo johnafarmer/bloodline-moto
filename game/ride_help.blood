@@ -1,0 +1,43 @@
+// The help in the hands: a calm rider made of rules looks ahead along with whoever holds the bars. A key that is down steers, and he adds nothing and takes nothing away. While none is, he leans the bike a
+// little the way he would: enough to settle it after a turn, and too little to take a bend. Whoever asks for speed help gets less gas and soft
+// brakes from him where a bend cannot be made or the trail is about to be left. Nobody else does: then both are the player's alone.
+namespace ride
+
+/// How much of his lean there is while nothing is asked. The more the hands ask, the less he adds.
+pub const HELPS: f32 = 0.40
+/// Once nobody has steered for so many seconds, from the first number to the second, he leans no farther than this, of 1. With the gas alone nobody gets home.
+const LEAVES: (f32, f32) = (0.8, 2.0)
+const GENTLY: f32 = 0.10
+/// Over the speed at which he would come, in meters a second: where the gas has given in, where he brakes as hard as he ever does, and how hard that is.
+const EASES: f32 = 2.0
+const BRAKES: f32 = 8.0
+const SOFTLY: f32 = 0.35
+/// Beside the trail he goes no faster than this, in meters a second: where the bike will be so far past the edge, in meters from the first number to the second, in so many seconds.
+const BESIDE: f32 = 9.0
+const PAST: (f32, f32) = (0.5, 4.0)
+const SOON: f32 = 0.8
+
+/// The one who helps: always on time. He brakes early and softly.
+pub const GUIDE: Skill = Skill { nerve: 0.50, brakes: 0.35, most: 31.0, pace: 1.15, line: 0.0, shake: 0.0, late: 0.0 }
+
+/// What the hands asked for with that help, for a bike `side` meters to the right of the middle of the way. `governs` is whether he helps with the speed.
+pub fn Rider.helps<C: Course>(mut p: Rider, c: C, r: Ride, yours: hands.Meaning, along: f32, side: f32, governs: bool) -> hands.Meaning {
+    p.along = along
+    let his = p.step(c, r)
+    let speed = r.speed()
+    let asks = std.f32.abs(yours.lean)
+    p.idle = if asks > 0.2 { 0.0 } else { p.idle + STEP }
+    let most = std.f32.lerp(1.0, GENTLY, std.f32.smoothstep(LEAVES.0, LEAVES.1, p.idle))
+    // A bike that hardly rolls is not leaned but steered, and that is yours alone.
+    let much = HELPS * std.f32.smoothstep(2.0, 8.0, speed)
+    let steered = std.f32.clamp(yours.lean + std.f32.clamp(his.lean * much, -most, most) * (1.0 - asks), -1.0, 1.0)
+    if !governs { return hands.Meaning { lean: steered, ..yours } }
+    let m = c.mark(along)
+    let soon = side + r.going.dot(way_of(m.heading).cross(space.UP)) * SOON
+    let beside = std.f32.smoothstep(PAST.0, PAST.1, std.f32.abs(soon) - m.half)
+    let over = speed - std.f32.lerp(p.fit, std.f32.min(p.fit, BESIDE), beside)
+    let brake = SOFTLY * std.f32.smoothstep(EASES, BRAKES, over)
+    hands.Meaning {
+        lean: steered, throttle: yours.throttle * (1.0 - std.f32.smoothstep(0.0, EASES, over)), front: std.f32.max(yours.front, brake), rear: std.f32.max(yours.rear, brake), ..yours
+    }
+}

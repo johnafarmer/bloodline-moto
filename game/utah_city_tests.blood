@@ -1,0 +1,45 @@
+namespace pueblo
+
+/// The first corner of each flat roof and the clay on it, in the order the houses went up.
+fn terraces(kind: u32, plain: u32) -> Vec<u32> {
+    let shape = district(kind, plain)
+    let all: Vec<u32> = []
+    let i: u64 = 0
+    while i < shape.corners.len() {
+        let paint = shape.corners[i + 4]
+        let material = paint & 255
+        assert material != city_build.ROOF && material != city_build.COPPER
+        if material == FLAT {
+            all.push(shape.corners[i])
+            all.push(shape.corners[i + 1])
+            all.push(paint)
+            i += 4 * city_build.CORNER
+        } else {
+            i += city_build.CORNER
+        }
+    }
+    all
+}
+
+@tag("native")
+test "every room on a Utah street keeps its flat roof at every distance" {
+    for k in 0..city_district.KINDS {
+        let near = terraces(k, 0)
+        if k < city_district.SIDES { assert near.len() > 0 }
+        assert near == terraces(k, 1)
+        assert near == terraces(k, 2)
+    }
+}
+
+@tag("native")
+test "the low crossing carries short cells only, with no gaps across the street" {
+    let crossing = city_plan.Solid { fitted: true, ..city_plan.roofs(utah.city())[0] }
+    let p = city_plan.make([crossing])
+    let area: f32 = 0.0
+    for t in p.near {
+        if t.turn.apply(space.UP).y > -0.99 || t.kind >= city_district.EDGES { continue }
+        assert t.kind == city_district.UNDERS + 1 || t.kind == city_district.UNDERS + 3
+        area += t.bent.0 * t.bent.1 * city_district.SIZE * city_district.SIZE
+    }
+    assert (area - 4.0 * crossing.half.x * crossing.half.z).abs() < 1.0
+}

@@ -1,0 +1,96 @@
+// Where on the trail each of the five wants to be, with everybody else on it: past somebody at a distance, behind him where there is no room, and out of the way of whoever comes.
+namespace rivals
+
+/// How much room two bikes need side by side, from middle to middle, in meters.
+const ROOM: f32 = 1.45
+/// Two bikes are beside each other while one is less than this far ahead of the other.
+const BESIDE: f32 = 3.2
+/// How close somebody ahead has to be before he matters, in seconds.
+const HEED: f32 = 1.3
+/// How hard somebody brakes to stay behind another, in meters a second squared.
+const HOLDS: f32 = 3.5
+/// How fast he moves over, in meters a second.
+const OVER: f32 = 2.2
+/// From how far away he makes way for you when you are faster, in seconds.
+const MIRROR: f32 = 1.0
+
+/// Where on the trail to be, and how fast to go. Answers the most speed that keeps him behind whoever is in the way.
+fn Rival.choose(mut r: Rival, w: Way, verge: [f32; 3], c: Character, me: u64, seen: [Other; 6], over: Leans, yields: bool) -> f32 {
+    let you = seen[YOU]
+    let pace = r.own
+    let cap: f32 = 99.0
+    let line = w.side(r.along)
+    let edge = std.f32.max(0.0, w.room(r.along) - 0.30)
+    let speed = r.pose.speed
+    let goal = std.f32.clamp(line, -edge, edge)
+    if r.trip > 0.0 && r.trip_kind == 2 { goal = line - std.f32.copysign(0.8, line) }
+    // Over the line they park left and right and leave the middle free.
+    if r.done > 0 { goal = if me % 2 == 0 { 1.5 } else { -1.5 } }
+    let back = r.along - you.along
+    if !you.out && back > BESIDE && r.done == 0 {
+        let comes = you.speed - speed
+        // When there are to be fewer ahead of you he makes way where there is room for two. Else he stays ahead.
+        if comes > 0.3 && back < BESIDE + comes * MIRROR + 3.0 && std.f32.abs(you.side - r.side) < ROOM {
+            let to_right = verge[1] - you.side
+            let to_left = you.side + verge[0]
+            if yields && std.f32.max(to_right, to_left) >= ROOM { goal = if to_right >= ROOM && (to_left < ROOM || over.low(verge, you) > 0.0) { you.side + ROOM + 0.1 } else { you.side - ROOM - 0.1 } } else { pace = std.f32.max(pace, pace * std.f32.min(you.speed / std.f32.max(speed, 3.0) + 0.05, 1.3)) }
+        } else if c.shuts > 0.0 && back > 5.0 && back < 14.0 && comes < 1.5 {
+            // Shuts the door on you, slowly enough to see it coming.
+            goal = line + std.f32.clamp((you.side - line) * 0.7 * c.shuts, -1.1, 1.1)
+        }
+    }
+    // The nearest one in the way.
+    let near: f32 = 99.0
+    let who: u64 = 9
+    for i in 0..6u64 {
+        let o = seen[i]
+        let gap = o.along - r.along
+        if i == me || gap <= BESIDE * 0.5 || gap > BESIDE + 2.0 + std.f32.max(0.0, speed - o.speed) * HEED + 0.15 * speed || gap >= near { continue }
+        if std.f32.abs(o.side - r.side) > ROOM + 0.2 && std.f32.abs(o.side - goal) > ROOM { continue }
+        near = gap
+        who = i
+    }
+    if who < 6 {
+        let o = seen[who]
+        // Past him on the side that has room, and the one he is on already if both have. With none he waits behind.
+        let left = o.side - ROOM - 0.06
+        let right = o.side + ROOM + 0.06
+        let fits_left = left > -verge[0]
+        let fits_right = right < verge[1]
+        if (fits_left || fits_right) && (speed > o.speed - 0.5 || o.out) { goal = if fits_left && (!fits_right || r.side < o.side) { left } else { right } }
+        // Until he is clear of him to the side he does not ride into him.
+        if std.f32.abs(o.side - r.side) < (if near < BESIDE { ROOM - 0.45 } else { ROOM - 0.15 }) {
+            let free = near - BESIDE
+            let goes = if o.out { o.speed * 0.5 } else { o.speed }
+            cap = if free > 0.0 { std.f32.sqrt(goes * goes + 2.0 * HOLDS * free) } else { std.f32.max(2.0, goes + 1.5 * free) }
+        }
+    }
+    // Just ahead of you into a bend: to the side that goes down, and with a little more distance.
+    if !you.out && r.done == 0 && over.catches(r, you) {
+        goal = you.side + (if over.over[0] > over.over[1] { -LOW } else { LOW })
+    }
+    if !you.out && r.done == 0 && over.presses(r, you) { pace = std.f32.max(pace, r.pace * std.f32.clamp(you.speed / std.f32.max(speed, 3.0) + 0.12, 1.0, 1.3)) }
+    let low = std.f32.min(-verge[0], -0.1)
+    let high = std.f32.max(verge[1], 0.1)
+    // Whoever is beside him keeps his side of the trail, and so does he.
+    for i in 0..6u64 {
+        let o = seen[i]
+        let gap = o.along - r.along
+        if i == me || o.out || std.f32.abs(gap) > BESIDE { continue }
+        if r.side > o.side { low = std.f32.max(low, o.side + ROOM) } else { high = std.f32.min(high, o.side - ROOM) }
+        // Where there is no room for two the one behind lets go.
+        if (low > verge[1] || high < -verge[0]) && gap > 0.0 && std.f32.abs(o.side - r.side) < ROOM - 0.2 { cap = std.f32.min(cap, std.f32.max(2.0, o.speed - 2.0)) }
+    }
+    goal = if low > high { std.f32.clamp(r.side, -verge[0], verge[1]) } else { std.f32.clamp(goal, low, high) }
+    if !you.out && over.last && r.done == 0 && back > 0.0 && back < 11.0 && you.speed - speed > -0.7 && std.f32.abs(you.side - r.side) < ROOM {
+        // Caught on the way to the line, he gives it up in good time, to the side that goes down in the next bend, as far as the ground lets him.
+        goal = if over.low(verge, you) < 0.0 { -verge[0] - 0.4 } else { verge[1] + 0.4 }
+    }
+    if w.room(r.along) <= 0.0 { goal = line }
+    // Softly in and out, so that the bike does not swing past where he wants to be.
+    let across = if r.along < 70.0 { std.f32.smoothstep(3.0, 10.0, speed) } else { 1.0 }
+    r.off += std.f32.clamp((goal - line - r.off) * 1.8, -OVER, OVER) * ride.STEP * across
+    pace = std.f32.min(pace, verge[2])
+    r.pace = ride.ease(r.pace, pace, if pace < r.pace { 3.0 } else { 1.2 })
+    cap
+}

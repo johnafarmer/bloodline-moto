@@ -1,0 +1,20 @@
+// Have the chosen song ready on the title. Once on the trail only its own song plays.
+namespace world
+
+fn song(w: World) -> music.Song {
+    let n = if w.race.phase == .Waiting { w.choice.chosen() } else { w.choice.here }
+    w.mix.song(place.song(place.numbered(n)), w.race, w.halt.on, w.set.music)
+}
+
+pub fn sing(w: World) needs { stage.Page } {
+    let s = song(w)
+    stage.Page.music(s.track.number, s.take, s.loud, s.ramp, s.track.again, s.track.until, s.hold)
+}
+
+/// Keep the thump for the ears and leave it room in the song.
+fn impacts(mut w: World) {
+    w.mix.step(w.race.phase, w.pose.said, w.ride.boost.on)
+    if w.pose.said & ride.SAID_LAND != 0 { w.landed = std.f32.max(w.landed, std.f32.clamp(w.pose.landing / ride.FALL_LANDING, 0.0, 1.0)) }
+    if w.pose.said & (ride.SAID_FALL | ride.SAID_THUD) != 0 { w.crashed = std.f32.max(w.crashed, 0.8) }
+    if w.pose.said & ride.SAID_BUMP != 0 { w.crashed = std.f32.max(w.crashed, std.f32.clamp(w.pose.bump * 0.05, 0.0, 0.5)) }
+}

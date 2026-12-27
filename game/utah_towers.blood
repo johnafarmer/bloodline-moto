@@ -1,0 +1,47 @@
+// Three eroded chimneys where the rim turns, then a great stone resting on a narrow neck.
+// Each row gives the distance, side, height and thickness at the foot.
+namespace utah
+
+const TOWERS: [[f32; 4]; 4] = [
+    [1592.0, -6.3, 10.1, 1.65], [1599.0, -5.3, 15.0, 1.77], [1606.0, -7.3, 7.3, 2.25],
+    [2486.0, 5.2, 9.2, 1.77]
+]
+
+fn high_stones(mut m: body.Bodies, t: trail.Trail) {
+    for row in TOWERS {
+        let p = t.at(row[0])
+        let west = row[1] < 0.0
+        let foot = here(p, row[1], 0.0)
+        let seed = row[0].to_u32()
+        // The same stone spreads into the cliff in two more courses below the trail.
+        let n: u32 = if west { 22 } else { 26 }
+        let a = m.next()
+        for (height, wide) in [
+            (-150.0f32, 13.0f32), (-62.0, 7.6), (-17.0, 3.4), (-1.6, 1.18), (0.0, 1.0), (0.13, 0.93), (0.27, 0.72), (0.29, 0.87),
+            (0.39, 0.74), (0.43, 0.56), (0.61, 0.45), (0.66, 0.32), (0.69, 0.63), (0.75, 0.95),
+            (0.83, 1.05), (0.96, 0.82), (1.0, 0.52)
+        ] {
+            if !west && (height == -62.0 || height == -17.0) { continue }
+            let b = m.next()
+            // The roots turn inward to meet the mesa. At the rim each chimney stands alone.
+            let root = if west { grain.step(1.6, 45.0, -height) } else { 0.0 }
+            let at = foot.along(space.v3(-p.hz, 0.0, p.hx), 9.0 * root)
+            let crown = grain.step(0.66, 0.76, height)
+            let top = height.max(0.0)
+            for i in 0..n {
+                let (sn, cs) = (i.to_f32() * std.f32.TAU / n.to_f32()).sin_cos()
+                let bend = grain.at(sn * 2.3 + top * 2.2, cs * 2.3, seed)
+                let split = grain.at(sn * 7.0, cs * 7.0 + top * 4.0, seed + 53)
+                let r = row[3] * wide * (1.0 + 0.22 * bend + 0.14 * split) * (1.0 + crown * if west { -0.31 } else { 0.73 })
+                let x = r * cs - top * 0.46 + 0.26 * (top * 7.0).sin()
+                let z = r * sn * (1.0 + 0.29 * crown) + top * 0.72
+                let y = if height < 0.0 { height } else if height == 1.0 && seed == TOWERS[1][0].to_u32() { row[2] } else { height * row[2] + 0.17 * bend + 0.22 * sn + 0.15 * split }
+                m.put(at.plus(space.v3(x, y, z)), FIN, y + 3.0)
+            }
+            if b > a { m.join(b - n, n, true) }
+        }
+        m.smooth(a, n, true)
+        m.cap(m.next() - n, n)
+        m.part(foot, 54.0, false)
+    }
+}

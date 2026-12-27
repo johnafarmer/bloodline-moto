@@ -1,0 +1,31 @@
+// A person at a keyboard, made of rules: a key is down or it is not, and he makes up his mind ten times a second.
+namespace ride
+
+@derive(Copy)
+pub struct Thumbs {
+    /// Steps until the next decision.
+    pub wait: u32 = 0
+}
+
+/// Steps from one decision to the next.
+const THINKS: u32 = 12
+
+/// Presses and lets go of keys to come as near as keys can to what `ideal` asks for. `leans` is how far over the keys hold the bars now, from -1 to 1.
+/// `speed` in meters a second.
+pub fn Thumbs.press(mut t: Thumbs, mut raw: stage.Raw, ideal: hands.Meaning, leans: f32, speed: f32) {
+    raw.key("KeyR", ideal.back)
+    if t.wait > 0 {
+        t.wait -= 1
+        return
+    }
+    t.wait = THINKS - 1
+    // Where the bars would be, about, in the middle of the time until he thinks again.
+    let half = THINKS.to_f32() * STEP * 0.5
+    let right = std.f32.abs(hands.leaned(leans, 1.0, half) - ideal.lean)
+    let left = std.f32.abs(hands.leaned(leans, -1.0, half) - ideal.lean)
+    let none = std.f32.abs(hands.leaned(leans, 0.0, half) - ideal.lean)
+    raw.key("KeyD", right < none && right <= left)
+    raw.key("KeyA", left < none && left < right)
+    raw.key("KeyW", ideal.throttle > 0.35)
+    raw.key("KeyS", ideal.front > 0.22)
+}

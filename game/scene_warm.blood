@@ -1,0 +1,123 @@
+// Getting the programs ready. A browser finishes one only when it is drawn with for the first time, and the picture that happens in comes late. The big ones take from a tenth to half of a
+// second each. So all of them are started before the mountain is made, and a corner of everything is drawn into one point as soon as they are there: the card works on them while the rest is made.
+// Whoever makes a program adds it here; a test asks the page which programs are still cold.
+namespace scene
+
+/// How many pieces the programs are started in that need no mountain.
+pub const STARTS: u32 = 3
+/// How many parts are warmed. Those from `LANDED` on wait for the ground, which is there after so many pieces of `make`.
+pub const WARMS: u32 = 7
+pub const LANDED: u32 = 5
+pub const GROUND_MADE: u32 = 5
+
+/// `two` says that another place is seen past a line of blood while a trail is chosen, `still` that the picture of such a place is taken.
+pub fn start(mut book: shade.Book, mut d: dust.Dust, n: place.Name, two: bool, still: bool, piece: u32) needs { stage.Card } {
+    match piece {
+        0 => {
+            finish.make(mut book)
+            wipe.make(mut book)
+            blood_line.make()
+            let day = place.day(n)
+            parts.program(mut book, SKY, "sky", finish.whole(), shade.piece("sky_points", [sky.air()], shade.Glsl"""
+                uniform vec4 push[3];
+                in vec2 at;
+                out vec4 color;
+                void main() {
+                  vec3 way = normalize(push[0].xyz + push[1].xyz * at.x + push[2].xyz * at.y);
+                  vec3 c = sky(way);
+                  if (ON_STAND) {
+                    // In the clear air above the ridge the strong blue goes pale close to the hills.
+                    float high = clamp(way.y * 2.45, 0.0, 1.0);
+                    vec3 low = ${day.horizon};
+                    c = mix(low, vec3(0.048, 0.285, 1.05), sqrt(high));
+                  }
+                  color = vec4(c, 90000.0);
+                }
+                """))
+            sky_clouds.make(mut book, day)
+            beasts.programs(mut book)
+            beasts.begin()
+        },
+        1 => {
+            city.programs(mut book, place.houses(n))
+            if place.houses(n).len() > 0 { city.begin() }
+            bike.programs(mut book)
+            bike.begin()
+        },
+        _ => {
+            bike_whole.programs(mut book)
+            bike_whole.begin()
+            band.programs(mut book)
+            band.begin()
+            dust.make(mut d, mut book)
+            if two { choose.programs(mut book, still) }
+            title.programs(mut book)
+        },
+    }
+}
+
+/// One part, for a place whose mountain is not there yet. It draws on the canvas too, so what is on it has to be drawn again.
+pub fn warm(n: place.Name, two: bool, mut l: stage.List, width: u32, height: u32, part: u32) {
+    let nobody = light.Seen { sun: space.UP, eye: space.ZERO, look: space.STILL, high: 1.0, across: 1.0, time: 0.0, open: 1.0, speed: space.ZERO, spin: space.ZERO }
+    match part {
+        0 => {
+            point(mut l, light.NEAR)
+            heaven(mut l, nobody)
+            sky_clouds.draw(mut l, false)
+            dust.warm(mut l)
+            if two { choose.warm(mut l) }
+            title.warm(mut l, true)
+            ink.warm(mut l, true)
+            finish.end(mut l, nobody, width, height)
+            l.port(0, 0, 1, 1)
+            wipe.warm(mut l)
+            ink.warm(mut l, false)
+            title.warm(mut l, false)
+        },
+        1 => {
+            point(mut l, light.SUN_NEAR)
+            beasts.warm(beasts.blank(), mut l, true)
+            point(mut l, light.NEAR)
+            beasts.warm(beasts.blank(), mut l, false)
+        },
+        2 => {
+            point(mut l, light.COCKPIT)
+            bike.warm(mut l)
+        },
+        3 => {
+            point(mut l, light.SUN_NEAR)
+            bike_whole.warm(mut l, true)
+            band.draw(mut l, light.SUN_NEAR, 3)
+            point(mut l, light.NEAR)
+            bike_whole.warm(mut l, false)
+            band.draw(mut l, light.NEAR, 3)
+        },
+        _ => if place.houses(n).len() > 0 {
+            point(mut l, light.SUN_NEAR)
+            city.warm(mut l, true)
+            point(mut l, light.NEAR)
+            city.warm(mut l, false)
+        },
+    }
+}
+
+/// The other parts. What of the ground is seen from the start is drawn as it is, and one of each thing that may lie farther along.
+pub fn warm_ground(m: land.Land, mut g: land_draw.Drawn, mut l: stage.List, s: light.Seen, part: u32) {
+    light.fill(mut l, s, 1, 1)
+    land_draw.choose(mut g, m, mut l, s, false)
+    let pass = if part == LANDED { light.SUN_NEAR } else { light.NEAR }
+    if part == LANDED && g.turfed(m) { land_grass.look(mut g.lawns, mut l, s) }
+    point(mut l, pass)
+    land_draw.draw(g, m, mut l, pass, s)
+    if part != LANDED { land_draw.draw(g, m, mut l, light.FAR, s) }
+    land_draw.warm(g, m, mut l, pass == light.SUN_NEAR)
+}
+
+/// Draws into one point of a pass from here on. All of it is wiped before the first picture.
+fn point(mut l: stage.List, pass: u32) {
+    if pass == light.SUN_NEAR { light.begin_shade(mut l, pass, true) } else {
+        finish.begin(mut l)
+        finish.within(mut l, pass)
+    }
+    l.port(0, 0, 1, 1)
+}

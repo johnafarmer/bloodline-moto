@@ -1,0 +1,24 @@
+namespace world
+
+/// The whole world after six seconds of a race, once with everything warm.
+@budget(max_heap_allocs: 0)
+fn on(mut w: World, steps: u32) {
+    for _ in 0..steps { step(mut w) }
+    muster(mut w, 0.5)
+    let s = seen(w, 0.5)
+    let line = write(mut w, 0.5, s)
+    assert line.is_none() == (w.race.phase is .Riding)
+    let _ = heard(mut w)
+}
+
+@tag("native")
+test "a step of the race, with everybody seen, heard and written down, asks for no memory" {
+    let w = new(3, BLIND | AUTO)
+    w.width = 1600
+    w.height = 1000
+    while rise(mut w) < 1.0 {}
+    w.ink.load()
+    on(mut w, 1)
+    on(mut w, 700)
+    assert w.race.phase is .Riding && w.crew.all.len() == 5 && w.near.along > 1.0
+}

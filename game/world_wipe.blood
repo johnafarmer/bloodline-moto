@@ -1,0 +1,17 @@
+namespace world
+
+/// Where you were last put back, in meters along the trail, and how often in a row it was about there.
+@derive(Copy)
+pub struct Put {
+    along: f32 = -1000.0
+    again: u32 = 0
+}
+
+/// The same kick for a fall, the edge and the rider asking to come back. Bring the chase eye along too, even over a long drop.
+fn splash(mut w: World) {
+    if !(w.race.phase is .Riding) || w.halt.on { w.wipe.clear(); return }
+    if w.pose.said & ride.SAID_BACK != 0 {
+        w.view.camera = chase.Camera {}
+        w.wipe.hit(w.seed, w.set.view, w.fun.less)
+    } else { w.wipe.step(w.set.view, w.fun.less) }
+}

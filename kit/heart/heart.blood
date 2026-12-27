@@ -1,0 +1,47 @@
+// A heart: it beats as fast as it is told, presses twice a beat, and moves what is in it along.
+namespace heart
+
+@derive(Copy)
+pub struct Heart {
+    /// How far through its beat it is, 0 to 1.
+    pub at: f32 = 0.0
+    /// How hard it presses just now, 0 to 1.
+    pub squeeze: f32 = 0.0
+    /// How much has flowed through it, in beats of a heart at rest. It starts over at `ROUND`, a whole number.
+    pub gone: f32 = 0.0
+    /// A beat has begun in this step.
+    pub struck: bool = false
+}
+
+/// `gone` goes round after so many, so that it stays fine enough to draw with.
+pub const ROUND: f32 = 256.0
+/// Beats a second at which single ones begin to be too quick to look at, and at which none is seen any more.
+const QUICK: f32 = 1.9
+const BLUR: f32 = 3.2
+/// Seconds from the first push to the second, however fast it beats, but never more than this part of a beat.
+const SECOND: f32 = 0.27
+const PART: f32 = 0.36
+
+/// Goes on by `dt` seconds at `rate` beats a second. At 0 it stands still and lets go.
+pub fn Heart.step(mut h: Heart, rate: f32, dt: f32, flow: f32 = 1.0) {
+    h.at += rate * dt
+    h.struck = h.at >= 1.0
+    if h.struck { h.at = std.f32.fract(h.at) }
+    let seen = 1.0 - std.f32.smoothstep(QUICK, BLUR, rate)
+    let to = if rate > 0.0 { push_at(h.at, rate) * seen } else { 0.0 }
+    // It lets go slower than it presses.
+    h.squeeze += (to - h.squeeze) * std.f32.min(dt * (if to > h.squeeze { 40.0 } else { 9.0 }), 1.0)
+    h.gone = std.f32.rem_euclid(h.gone + dt * flow * (0.25 + 0.55 * rate + 1.6 * h.squeeze), ROUND)
+}
+
+/// Begins a beat now, whatever it was doing.
+pub fn Heart.strike(mut h: Heart) { h.at = 1.0 }
+
+/// The two pushes, a strong one and a weaker one after it.
+fn push_at(at: f32, rate: f32) -> f32 {
+    let second = std.f32.min(SECOND * rate, PART)
+    std.f32.max(bump(at / rate), 0.62 * bump((at - second) / rate))
+}
+
+/// One push, `t` seconds after it began.
+fn bump(t: f32) -> f32 { if t < 0.0 || t > 0.13 { 0.0 } else { std.f32.sin(t / 0.13 * std.f32.PI) } }

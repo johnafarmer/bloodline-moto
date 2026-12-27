@@ -1,0 +1,39 @@
+// The same few moments on bikes of different builds, to choose between them.
+namespace hear
+
+const BUILDS: [str; 4] = ["chosen", "muffled", "racing", "humming"]
+const MOMENTS: [str; 5] = ["idle", "low", "mid", "high", "shut"]
+
+fn build(i: u64) -> motor.Build {
+    match i {
+        // A long pipe into a big soft silencer: deep, polite, no bite.
+        1 => motor.Build { pipe: 1.0, can: 0.55, wide: 4.5, wool: 2200.0, bite: 0.6, tear: 0.6 },
+        // Hardly a silencer at all: all crack and hiss, thin below.
+        2 => motor.Build { pipe: 0.70, can: 0.20, wide: 1.4, wool: 12000.0, bite: 1.3, tear: 1.6, keep: 0.91 },
+        // A pipe that keeps its sound: one note hums on through every blow.
+        3 => motor.Build { pipe: 0.98, can: 0.46, wide: 3.6, wool: 3600.0, keep: 0.91 },
+        _ => motor.Build {},
+    }
+}
+
+pub fn bikes() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..BUILDS.len() {
+        for j in 0..MOMENTS.len() {
+            let e = ears.with(RATE.to_f32(), 7, build(i))
+            let left = quiet(3 * RATE.to_u64())
+            let right = quiet(3 * RATE.to_u64())
+            let numbers = ears.SILENCE
+            let h = ears.Heard { revs: [1500.0f32, 3000.0f32, 5500.0f32, 9000.0f32, 6000.0f32][j], throttle: [0.0f32, 1.0f32, 1.0f32, 1.0f32, 0.0f32][j], gear: 1 }
+            h.tell(mut numbers)
+            e.hear(numbers)
+            e.fill(mut left, mut right)
+            save("out/hear/bike-${BUILDS[i]}-${MOMENTS[j]}.wav", left, right, RATE)?
+        }
+    }
+}
+
+fn quiet(long: u64) -> Vec<f32> {
+    let v = Vec.with_capacity<f32>(long)
+    for _ in 0..long { v.push(0.0) }
+    v
+}

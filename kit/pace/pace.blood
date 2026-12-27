@@ -1,0 +1,215 @@
+// Smooth before sharp: told how long each picture took, it says how much of the full width and height the next one should have. It never looks at a clock, so
+// the same times give the same answers.
+namespace pace
+
+/// Points are given up in steps of a tenth of the width and height, and at most so many. At the last, 0.6, a picture has about a third of its points.
+const STEP: f32 = 0.1
+const STEPS: u32 = 4
+/// After them come so many steps of `plain`: other things a picture can do without, whatever they are. With the last two the width and height go down to a half, and a little less.
+pub const PLAINER: u32 = 5
+const ALL: u32 = STEPS + PLAINER
+const HALF: f32 = 0.5
+const LEAST: f32 = 0.45
+
+/// What a picture may take. Sixty a second is smooth; a faster screen is never asked for more.
+const DUE: f32 = 1.0 / 60.0
+/// A picture is late when it took so many times what it may. Screens of 50 a second lie below, one missed turn of a screen of 60 or 120 above.
+const LATE: f32 = 1.3
+/// One hitch counts no more than this many pictures, however long it was.
+const HITCH: f32 = 2.0
+/// How many pictures the game may fall behind before points are given up, and how much of that is forgiven with every picture: one late in 25 is let go.
+const BEHIND: f32 = 6.0
+const FORGIVES: f32 = 0.04
+/// Longer than this and nobody was looking, unless it happened just before: so many seconds ago or less, and the machine is slow.
+const PAUSE: f32 = 0.25
+const JUST: f32 = 3.0
+/// Seconds that say nothing: after a pause or a beginning, and after a change of size.
+const RESTS: f32 = 0.8
+const SETTLES: f32 = 0.2
+/// So many seconds without giving anything up before one step more is tried.
+const CALM: f32 = 30.0
+/// A turn of the screen that comes so many seconds early is still the right one.
+const EARLY: f32 = 0.004
+/// The rhythms for a machine that cannot keep sixty: thirty a second, or twenty.
+const RHYTHMS: [f32; 2] = [1.0 / 30.0, 1.0 / 20.0]
+/// Seconds in the slower one before the quicker is tried again. One hard view should not slow down the rest of the way.
+const PATIENCE: f32 = 8.0
+/// Pictures that take so many times what they may, and three steps go at once.
+const FAR_BEHIND: f32 = 4.0
+/// When all steps went within so many seconds and a picture still takes as long as before, points are not the reason.
+const VAIN: f32 = 6.0
+
+@derive(Copy)
+pub struct Pace {
+    /// How many steps are given up now.
+    given: u32
+    due: f32
+    /// How many pictures the game has fallen behind, and since it last was not: seconds, and pictures in them.
+    behind: f32
+    run: f32
+    pictures: f32
+    /// What a picture took when points were first given up, and seconds since.
+    first: f32
+    since: f32
+    /// Seconds still to be left out.
+    rest: f32
+    /// Seconds in which one more long gap is no pause.
+    slow: f32
+    /// Seconds of pictures since the last beginning, and whether something was given up in them.
+    seen: f32
+    gave: bool
+    /// Fewer points did not help, so they come back at the next beginning.
+    vain: bool
+    /// Seconds from one picture to the next in the rhythm this machine can keep, when it cannot keep sixty a second with everything given up. 0 for as often as the screen turns.
+    every: f32
+    /// Seconds in the slower rhythm without trouble, and how many of them it takes to try the quicker one again. Twice as many after each time it was no use.
+    kept: f32
+    patience: f32
+    /// How plain a picture is even when nothing had to be given up.
+    simple: u32
+    /// At least so many seconds from one picture to the next, whatever the screen can show, and how many have gone by since the last.
+    least: f32
+    waited: f32
+}
+
+pub fn new() -> Pace { Pace { given: 0, due: DUE, behind: 0.0, run: 0.0, pictures: 0.0, first: 0.0, since: 0.0, rest: RESTS, slow: 0.0, seen: 0.0, gave: false, vain: false, every: 0.0, kept: 0.0, patience: PATIENCE, simple: 0, least: 0.0, waited: 0.0 } }
+
+/// For something held in the hand: never more than sixty pictures a second, so that it stays cool and its battery lasts, and the first of the plainer steps taken from the beginning, because its
+/// points are too small to see one by one and its memory is small.
+pub fn gentle() -> Pace { Pace { simple: 1, least: DUE, ..new() } }
+
+/// The screen turns, so many seconds after the last time. Answers whether a picture should be drawn now, and then how long the one before is ago. A picture every other turn looks
+/// calmer than two in a row and a gap.
+pub fn Pace.turn(mut p: Pace, seconds: f32) -> Option<f32> {
+    if !(seconds > 0.0) { return .Some(0.0) }
+    p.waited += seconds
+    let wait = std.f32.max(p.every, p.least)
+    if p.waited < wait - EARLY { return .None }
+    let was = p.waited
+    p.waited = 0.0
+    .Some(was)
+}
+
+/// How much of the full width and height to draw, from 0.45 to 1.
+pub fn Pace.share(p: Pace) -> f32 { if p.given == ALL { LEAST } else if p.given + 1 == ALL { HALF } else { 1.0 - std.num.min(p.given, STEPS).to_f32() * STEP } }
+
+/// How plain a picture should be besides, from 0 to `PLAINER`. More than 0 only when fewer points were not enough.
+pub fn Pace.plain(p: Pace) -> u32 { std.num.max(std.num.max(p.given, STEPS) - STEPS, p.simple) }
+
+/// So many points at this share, and never none.
+pub fn Pace.of(p: Pace, points: u32) -> u32 { std.num.max(std.f32.round(points.to_f32() * p.share()).to_u32(), 1) }
+
+/// One picture came so many seconds after the one before. Answers whether the share is another one now.
+pub fn Pace.took(mut p: Pace, seconds: f32) -> bool {
+    if !(seconds > 0.0) { return false }
+    // One long gap is somebody who went away. Two close together are a slow machine, even with quicker pictures in between.
+    let away = seconds > PAUSE && p.slow <= 0.0
+    p.slow = if seconds > PAUSE { JUST } else { p.slow - seconds }
+    if away {
+        p.quiet()
+        return false
+    }
+    let took = std.f32.min(seconds, PAUSE)
+    p.since += took
+    if p.rest > 0.0 {
+        p.rest -= took
+        return false
+    }
+    p.seen += took
+    let over = took / p.due - 1.0
+    let counts = if took > p.due * LATE { std.f32.min(over, HITCH) } else { std.f32.min(over, 0.0) }
+    p.behind += counts - FORGIVES
+    if p.behind <= 0.0 {
+        p.calm()
+        if p.every > RHYTHMS[0] {
+            p.kept += took
+            if p.kept > p.patience { p.beat(RHYTHMS[0]) }
+        }
+        return false
+    }
+    p.run += took
+    p.pictures += 1.0
+    if p.behind < BEHIND { return false }
+    let each = p.run / p.pictures
+    p.calm()
+    if p.given == ALL {
+        // Nothing left to give. When it was no use at all, the screen itself shows no more, or something else is slow: this is what a picture may take here.
+        if p.gave && p.since < VAIN && each > p.first * 0.95 {
+            p.due = each
+            p.vain = true
+            return false
+        }
+        // It is of use and still not enough: from now on a picture comes in a rhythm that can be kept, and steps come back while it is.
+        // The quicker one first, whatever pictures took until now: they stood in line for each other.
+        if p.every == RHYTHMS[0] { p.patience *= 2.0 }
+        p.beat(if p.every == 0.0 { RHYTHMS[0] } else { RHYTHMS[1] })
+        return false
+    }
+    if !p.gave {
+        p.first = each
+        p.since = 0.0
+    }
+    p.gave = true
+    p.given = std.num.min(p.given + if each > p.due * FAR_BEHIND { 3 } else { 1 }, ALL)
+    p.rest = SETTLES
+    true
+}
+
+/// The screen turns and no picture can be drawn, because the card is not done with the ones before. It counts as time between two pictures.
+pub fn Pace.waits(mut p: Pace, seconds: f32) -> Option<f32> {
+    if seconds > 0.0 { p.waited += seconds }
+    .None
+}
+
+/// Something went wrong with the card: from here on everything is given up that can be, and comes back step by step as always.
+pub fn Pace.humble(mut p: Pace) {
+    p.given = ALL
+    p.gave = false
+    p.vain = false
+    p.seen = 0.0
+    p.quiet()
+}
+
+fn Pace.beat(mut p: Pace, every: f32) {
+    p.every = every
+    p.due = every
+    p.kept = 0.0
+    p.quiet()
+}
+
+fn Pace.calm(mut p: Pace) {
+    p.behind = 0.0
+    p.run = 0.0
+    p.pictures = 0.0
+}
+
+/// What comes next says nothing about the machine: something was made, a window changed its size, somebody was away.
+pub fn Pace.quiet(mut p: Pace) {
+    p.rest = RESTS
+    p.calm()
+}
+
+/// Something begins anew, and a change of size disturbs nobody. This is the only time points come back: one step after a while without trouble.
+/// Answers whether the share is another one now.
+pub fn Pace.again(mut p: Pace) -> bool {
+    if !p.vain && p.seen < CALM { return false }
+    // The quicker rhythm comes back before anything else does.
+    if !p.vain && !p.gave && p.every > RHYTHMS[0] {
+        p.seen = 0.0
+        p.patience = PATIENCE
+        p.beat(RHYTHMS[0])
+        return false
+    }
+    let was = p.given
+    p.given = if p.vain { 0 } else if p.gave || was == 0 { was } else { was - 1 }
+    p.vain = false
+    p.gave = false
+    p.seen = 0.0
+    if p.given == 0 && p.every > 0.0 {
+        p.every = 0.0
+        p.due = DUE
+    }
+    if p.given == was { return false }
+    p.quiet()
+    true
+}

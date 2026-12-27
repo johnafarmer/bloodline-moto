@@ -1,0 +1,115 @@
+// What a course is made of: the points it runs through, its parts, its jumps, and where it is worn. Every place brings one of these, as numbers a person can
+// change. `trail.blood` lays the line through it and answers questions about it.
+namespace course
+
+/// A point the trail runs through. `fall` is how many meters it drops for every meter on the way here from the point before.
+@derive(Copy)
+pub struct Mark {
+    pub x: f32
+    pub z: f32
+    pub fall: f32
+    pub wide: f32
+}
+
+/// A stretch with a name and a character, from one mark to the next part's.
+pub struct Part {
+    pub name: str
+    pub mark: u64
+    /// How rough it is underfoot: 0 smooth dirt, 1 a rock garden.
+    pub rough: f32
+    /// How wide the bare earth is, in meters, where nothing makes it wider.
+    pub earth: f32
+    /// How steeply a bend is banked: this times the radians it turns in a meter is how far the ground falls for every meter across.
+    pub bank: f32 = 7.0
+    /// How far the bare earth may swing from side to side: 0 not at all, 1 as far as the bends let it.
+    pub swings: f32 = 1.0
+    /// There is a crowd to pass here, or a turn to set up for, and nobody keeps to the bare earth.
+    pub crowd: bool = false
+    /// A rock wall stands on the left, and the smooth way is the narrow lane along it. One part at most.
+    pub wall: bool = false
+    /// What is called out where it begins, one of `trail.ROCKS` and its like.
+    pub call: Option<u32> = .None
+}
+
+/// Something built or worn into the trail that throws a bike up, or lets it fall. It begins `after` meters past its mark, rises over `up` meters to `high`,
+/// runs on for `flat` meters and comes down over `down`. The last part of the rise is the steepest, so it throws; the way down is the landing.
+@derive(Copy)
+pub struct Hop {
+    pub mark: u64
+    pub after: f32
+    pub kind: u32
+    pub up: f32
+    pub flat: f32
+    pub down: f32
+    pub high: f32
+}
+
+/// Flat on top: short of the landing is only a thud.
+pub const TABLETOP: u32 = 0
+/// A gap between the lip and the landing on the right half, filled on the left.
+pub const DOUBLE: u32 = 1
+/// A round wave: pump it, or fly from one to the next.
+pub const ROLLER: u32 = 2
+/// A lip, and the ground gone behind it.
+pub const STEP: u32 = 3
+/// A broken edge: the ground goes on lower behind it, `flat` meters down to its lowest place and `down` meters back.
+pub const BREAK: u32 = 5
+/// A hollow that pushes the bike into its springs.
+pub const HOLLOW: u32 = 4
+
+/// A rock beside the trail: `after` meters past a mark, so far outside the edge of the trail (left is negative), half its length along the trail and half its
+/// depth, and how far it stands up over the trail.
+@derive(Copy)
+pub struct Tooth {
+    pub mark: u64
+    pub after: f32
+    pub past: f32
+    pub long: f32
+    pub deep: f32
+    pub high: f32
+    pub sharp: f32
+    pub seed: u32
+}
+
+/// Animals beside the trail: `many` of them within `spread` meters of a place `side` meters right of the trail.
+@derive(Copy)
+pub struct Group {
+    pub mark: u64
+    pub after: f32
+    pub side: f32
+    pub spread: f32
+    pub many: u64
+}
+
+pub struct Course {
+    /// Height of the very first mark.
+    pub top: f32
+    pub marks: Vec<Mark>
+    /// The marks where the race begins and ends. Some lie before the start, so that the bikes stand on trail, and some past the finish, to roll out on.
+    pub start: u64
+    pub finish: u64
+    pub parts: Vec<Part>
+    /// The parts that begin with a split, `ghost.SPLITS` of them at most.
+    pub gates: Vec<u64>
+    pub hops: Vec<Hop>
+    /// Places that are worn wider than the rest: a mark, meters past it, meters to each side of that, and how wide.
+    pub worked: Vec<(u64, f32, f32, f32)>
+    /// Bends whose outside is thrown up into a rim: a mark, meters past it, meters to each side of that, and how high.
+    pub rims: Vec<(u64, f32, f32, f32)>
+    pub teeth: Vec<Tooth>
+    /// How many of `teeth`, from the first, stand at the rider's elbow and are broken up finely.
+    pub elbow: u64 = 0
+    /// A bend at whose outside, on the left, the ground stays level for a few meters, so there is room to stand and watch.
+    pub stand: Option<u64> = .None
+    /// Two marks between which a narrow crest becomes a knife edge, falling away right beside the wheels.
+    pub edge: (u64, u64)
+    pub sheep: Vec<Group>
+    /// How fast the good rider made of rules counts as here, as a share of a good speed. Set it anew when the course changes: docs/building.md says how.
+    pub fair: f32
+    /// Mean distance in meters between changes in how many rivals try to stay ahead.
+    pub change: f32 = 150.0
+    /// Pace held back for the finish, then its change for slower and faster riders.
+    pub finish_pace: [f32; 3] = [0.101, 0.013, -0.019]
+    /// A mark where the trail divides around a fin.
+    pub fork: Option<u64> = .None
+}

@@ -1,0 +1,56 @@
+namespace dust
+
+test "the card gets every new row once, also around the end of the ring" {
+    let r = ring(8)
+    let l = stage.List.new(4000)
+    let row: [f32; 12] = [0.0; 12]
+    let told: u64 = 0
+    for turn in 0..9u64 {
+        for _ in 0..turn { r.put(row) }
+        l.begin()
+        r.send(mut l, 1)
+        told += l.len()
+        assert r.sent == r.written
+        // Four words of a command in front of twelve numbers for each row.
+        assert l.len() >= std.num.min(turn, 8) * EACH && l.len() <= std.num.min(turn, 8) * EACH + 8
+    }
+    assert told > 0
+}
+
+@budget(max_heap_allocs: 0)
+fn ride_on(mut d: Dust, mut b: ride.Ride, g: ground.Slope) {
+    for i in 0..600u32 {
+        b.step(g, hands.Meaning { throttle: 1.0, slide: if i % 200 < 60 { 1.0 } else { 0.0 }, lean: 0.4 })
+        d.settles()
+        d.throw(0, b.pose(), 1.4, b.at, i.to_f32() * ride.STEP)
+    }
+}
+
+test "a bike on dirt throws dust all the time and stones when it slides, and asks for no memory" {
+    let g = ground.Slope { top: 0.0, drop: 0.05 }
+    let b = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 16.0 }, 2)
+    let d = none()
+    ride_on(mut d, mut b, g)
+    assert d.puffs.written > 60 && d.puffs.written < 260
+    assert d.stones.written > 3 && d.stones.written < 120
+}
+
+/// How thick everything together is that so many bikes threw in three seconds, on a ribbon so wide.
+fn thrown(bikes: u64, bare: f32) -> f32 {
+    let g = ground.Slope { top: 0.0, drop: 0.05 }
+    let b = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 16.0 }, 2)
+    let d = none()
+    for i in 0..360u32 {
+        b.step(g, hands.Meaning { throttle: 0.4 })
+        d.settles()
+        for k in 0..bikes { d.throw(k, b.pose(), bare, b.at, i.to_f32() * ride.STEP) }
+    }
+    let sum: f32 = 0.0
+    for i in 0..d.puffs.written { sum += d.puffs.rows[i * EACH + 9] }
+    sum
+}
+
+test "a thin ribbon gives a wisp, bare earth a plume, and a pack no wall" {
+    assert thrown(1, 0.45) < thrown(1, 1.3) * 0.12
+    assert thrown(5, 1.3) < thrown(1, 1.3) * 2.6
+}

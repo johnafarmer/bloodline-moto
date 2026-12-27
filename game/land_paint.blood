@@ -1,0 +1,500 @@
+// How the ground is painted: red-brown dirt with ruts and gravel, turf, scree and pale limestone, from a hand's breadth to kilometers away.
+namespace land_paint
+
+/// The same stone on a cut bank and a crag. One meter along the face and one meter up it.
+pub fn weather() -> shade.Piece {
+    shade.piece("weather", [land_field.grains()], shade.Glsl"""
+        // A dipping bed breaks at a joint. Water follows the joints down the face.
+        vec3 weathered(vec3 c, vec2 p) {
+          float close = fine(0.75);
+          if (close <= 0.0) return c;
+          float grit = 0.64 * seen(p, 0.15, 551u) + 0.36 * seen(p, 0.043, 552u);
+          vec2 q = p + vec2(0.32 * grain(p / 2.4, 553u), 0.10 * grain(p / 0.63, 554u)) + 0.044 * grit;
+          float joint = grain(q * vec2(0.75, 0.16), 555u);
+          float seam = q.y + 0.086 * q.x + 0.32 * grain(p / 3.4, 556u) + 0.18 * smoothstep(-0.15, 0.07, joint);
+          float layer = grain(vec2(seam * 1.17, q.x * 0.094), 557u);
+          float w = 0.029 + min(0.12, foot);
+          float split = 1.0 - smoothstep(w * 0.24, w * 1.45, abs(joint));
+          float bed = 1.0 - smoothstep(w * 0.35, w * 2.4, abs(layer));
+          float damp = smoothstep(0.16, 0.64, grain(q * vec2(2.74, 0.27), 558u) + 0.33 * grit);
+          float flow = damp * (1.0 - smoothstep(0.0, 0.55, abs(joint))) * fine(0.46);
+          vec3 tone = c * mix(vec3(0.71, 0.77, 0.87), vec3(1.20, 1.09, 0.95), smoothstep(-0.48, 0.45, layer));
+          tone = mix(tone, vec3(0.249, 0.110, 0.049), 0.65 * flow);
+          tone = mix(tone, vec3(0.048, 0.049, 0.046), 0.78 * smoothstep(0.30, 0.95, flow));
+          float lichen = smoothstep(0.42, 0.68, grain(p / 0.53, 559u) + 0.65 * grit);
+          tone = mix(tone, vec3(0.129, 0.145, 0.069), 0.60 * lichen * fine(0.43));
+          // Below the break the shelf sees sunlight, above it a narrow recess sees very little.
+          float shelf = 1.0 - smoothstep(0.0, w * 2.8, abs(layer + w * 2.7));
+          float crack = max(split * (0.38 + 0.52 * damp), bed * (0.66 - 0.33 * joint));
+          tone *= 1.0 + 0.22 * grit + fine(0.28) * (0.32 * shelf - 0.87 * crack);
+          return mix(c, tone, close);
+        }
+        """)
+}
+
+/// What is too small to feel but not to see, as a height to be added, and the colors of it all.
+pub fn paint(l: land.Land) -> shade.Piece {
+    shade.piece("land_paint", [land_field.ground_piece(l), weather(), sky_clouds.shadows(place.day(l.place()).clouds)], shade.Glsl"""
+        // The height of the larger stones on the scree.
+        float grit(vec2 p, float net, float many, uint seed) {
+          vec2 q = p / net, i = floor(q);
+          uint h = hash(ivec2(i), seed);
+          if (unit(h, 0) >= many) return 0.0;
+          float size = 0.24 + 0.24 * unit(h, 1);
+          vec2 d = q - i - 0.5 - (0.5 - size) * (vec2(unit(h, 2), unit(h, 3)) * 2.0 - 1.0);
+          // Turned and flattened, or they would all be balls.
+          float a = unit(h, 1) * 40.0; d = mat2(cos(a), sin(a), -sin(a), cos(a)) * d; d.x *= 1.25 + unit(h, 3) * 0.5;
+          float t = 1.0 - dot(d, d) / (size * size);
+          return t <= 0.0 ? 0.0 : net * size * min(t * 1.8, 1.0) * (0.7 + 0.3 * t);
+        }
+        // Rock: blocks with cracks between them.
+        float cracked(vec2 p, float size, uint seed) {
+          float k = fine(size * 0.7);
+          if (k <= 0.0) return 0.0;
+          vec2 q = p / size; q += 0.35 * vec2(grain(q * 0.7, seed + 1u), grain(q * 0.7, seed + 2u));
+          float a = abs(grain(q, seed)), b = abs(grain(q * 1.7 + 9.0, seed + 3u));
+          return k * (min(a * 5.0, 1.0) * 0.6 + min(b * 6.0, 1.0) * 0.4 - 0.8);
+        }
+        float small(vec2 p, Ground g, vec2 near) {
+          float up = 0.0;
+          if (foot > 0.8) return 0.0;
+          if (g.on_trail) up += fine(0.16) * edge_seen(g.cut.wear.x + (near.y - g.near.y) * sign(g.cut.wear.y), g.cut.outside);
+          // The rut looks deeper than it is.
+          if (g.dirt > 0.0) up -= (0.045 + 0.055 * g.hollow) * g.dirt * mound((g.cut.wear.y + near.y - g.near.y) / 0.34);
+          if (g.on_trail && g.cut.lip < 9.0) { float v = g.cut.lip + near.x - g.near.x; up += (0.15 * mound((v + 0.14) / 0.50) - 0.22 * smoothstep(-0.02, 0.12, v) * (1.0 - smoothstep(0.5, 1.6, v))) * (1.0 - smoothstep(0.95, 1.5, abs(g.cut.wear.y))); }
+          float earth = max(g.dirt, g.bald);
+          if (earth > 0.0) up += earth * (0.014 * seen(p, 0.31, 215u) + 0.007 * seen(p, 0.09, 216u) + 0.0030 * seen(p, 0.03, 217u) + 0.0018 * seen(p, 0.013, 214u));
+          float turf = g.turf * (1.0 - earth) * (1.0 - g.slab);
+          if (turf > 0.0) up += turf * (0.060 * seen(p, 0.85, 311u) + 0.055 * seen(p, 0.31, 219u) + 0.018 * seen(p, 0.13, 220u) + 0.007 * seen(p, 0.045, 221u));
+          if (g.scree > 0.0) up += g.scree * max(max(grit(p, 0.9, 0.5, 223u) * 0.7 * fine(0.7), grit(p + 3.0, 0.33, 0.7, 224u) * 0.8 * fine(0.3)), foot < 0.05 ? grit(p, 0.12, 0.8, 225u) * 0.8 : 0.0);
+          float rock = max(g.bare, g.slab);
+          if (rock > 0.0) up += rock * (1.0 - g.dirt) * (0.16 * cracked(g.face * vec2(0.8, 1.5), 1.9, 227u) + 0.055 * cracked(g.face * vec2(0.7, 1.3), 0.55, 231u) + 0.018 * cracked(g.face, 0.19, 233u) + 0.030 * seen(g.face, 0.24, 234u) + 0.016 * seen(g.face, 0.10, 235u) + 0.007 * seen(g.face, 0.035, 236u));
+          return up;
+        }
+
+        // A color that wanders between three, by numbers from -1 to 1.
+        vec3 between(vec3 low, vec3 middle, vec3 high, float t) { return t < 0.0 ? mix(middle, low, min(-t, 1.0)) : mix(middle, high, min(t, 1.0)); }
+        // `p` is where on the rock, `on_map` where on the mountain: beds and lichen know nothing of which way a side looks.
+        vec3 limestone(vec2 p, vec2 on_map, float high) {
+          vec3 c = between(vec3(0.115, 0.108, 0.098), vec3(0.255, 0.236, 0.208), vec3(0.420, 0.382, 0.328), 0.6 * grain(p / vec2(5.3, 2.9), 241u) * fine(2.9) + 0.45 * grain(p / vec2(37.0, 9.0), 230u) + 0.50 * grain(p / vec2(7.0, 47.0), 232u) - 0.25 + 0.5 * seen(p, 0.7, 242u) + 0.4 * seen(p, 0.12, 243u) + 0.45 * seen(p, 0.045, 229u) + 0.35 * seen(p, 0.018, 228u) + 0.45 * seen(p * vec2(0.2, 1.0), 0.45, 247u) + 0.5 * grain(p / vec2(1.9, 6.0), 238u) * fine(1.9));
+          // Beds of warmer and greyer stone, and lichen.
+          c *= mix(vec3(1.0), vec3(1.10, 0.96, 0.80), smoothstep(-0.2, 0.6, grain(high / 9.0, (on_map.x + on_map.y) / 160.0, 244u)));
+          return mix(c, vec3(0.105, 0.105, 0.080), 0.60 * smoothstep(0.25, 0.7, grain(on_map / 1.3, 245u) * 0.6 + seen(p, 0.21, 246u) * 0.6));
+        }
+        // A flake of limestone. Clip the corners of a slab and chip one side away.
+        float flake(vec2 d) {
+          vec2 b = abs(d);
+          return max(max(b.x, b.y), max(0.69 * (b.x + b.y), 0.37 * d.x - 0.91 * d.y));
+        }
+        // Height, coverage, shade on the soil and a color for one stone.
+        vec4 gravel(vec2 p, float net, float many, uint seed) {
+          float fade = fine(net * 0.50);
+          if (fade <= 0.0) return vec4(0.0);
+          vec2 q = p / net;
+          uint h = hash(ivec2(floor(q)), seed);
+          float found = smoothstep(-0.15, 0.15, many - unit(h, 0));
+          if (found <= 0.0) return vec4(0.0);
+          float size = (0.12 + 0.20 * unit(h, 1)) * found;
+          vec2 v = vec2(unit(h, 2), unit(h, 3));
+          vec2 d = fract(q) - 0.5 - (v * 2.0 - 1.0) * (0.47 - 1.36 * size);
+          float a = unit(h, 0) * 29.0;
+          mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a));
+          r[0].x *= 1.6; r[1].x *= 1.6;
+          float width = max(foot / net, 0.022);
+          float t = size - flake(r * d);
+          float top = smoothstep(-width, width, t) * fade * found;
+          float shadow = size - flake(r * (d + sun.xz * size * 0.74));
+          float dark = smoothstep(-1.6 * width, width, shadow) * fade * found;
+          float height = clamp(min(t * 1.6, 0.58 * size + 0.16 * d.y), 0.0, size);
+          return vec4(height * net * fade, top, dark, fract(dot(v, vec2(17.0, 31.0))));
+        }
+        // Blocks catch the sun at the top and cast a short shadow into the finer stones.
+        void blocks(inout vec4 bed, vec4 stone) {
+          vec3 face = mix(vec3(0.083, 0.079, 0.075), vec3(0.48, 0.43, 0.37), stone.w);
+          bed.rgb = mix(bed.rgb * (1.0 - 0.86 * stone.z), face, stone.y);
+          bed.a = max(bed.a, stone.x);
+        }
+        // Each gully feeds a fan. Follow the runnels down from a narrow throat to the meadow.
+        vec4 rubble(vec2 p, float high) {
+          const vec2 way = normalize(vec2(${dolomites.ROW[2] - dolomites.ROW[0]}, ${dolomites.ROW[3] - dolomites.ROW[1]}));
+          const vec2 gully[4] = vec2[4](${dolomites.GULLIES[0]}, ${dolomites.GULLIES[1]}, ${dolomites.GULLIES[2]}, ${dolomites.GULLIES[3]});
+          float down = abs(dot(p - gully[0], vec2(-way.y, way.x)));
+          float along = dot(p - gully[0], way), side = along;
+          for (int i = 1; i < 4; i++) {
+            float next = dot(p - gully[i], way);
+            if (abs(next) < abs(side)) side = next;
+          }
+          float shelf = seen(p, 28.0, 570u), pile = seen(p, 9.0, 571u);
+          float spread = (128.0 / (64.0 + 0.35 * down) - 1.0) * (1.0 - smoothstep(25.0, 145.0, abs(side)));
+          vec2 q = vec2(along + side * spread + 3.2 * shelf + 2.4 * pile, down + 6.0 * shelf);
+          float drift = grain(q / vec2(18.0, 95.0), 254u), run = grain(q / vec2(6.6, 54.0), 255u);
+          float grit = 0.56 * seen(p, 6.2, 572u) + 0.65 * seen(p, 4.3, 573u) + 0.48 * seen(p, 1.3, 574u);
+          float channel = (1.0 - smoothstep(0.06, 0.51, abs(run + 0.31 * drift + 0.21 * grit))) * fine(9.0);
+          float chute = smoothstep(-0.55, 0.60, drift - 0.51 * pile);
+          float toe = smoothstep(145.0, 380.0, down + 51.0 * shelf + 24.0 * pile);
+          // Old slides are lead grey. Fresh rock falls in pale streaks from breaks in the wall.
+          float age = 0.41 * drift + 0.52 * run + 0.65 * grit - 0.21 * toe + 0.29 * pile + 0.25 * shelf;
+          vec3 c = between(vec3(0.086, 0.085, 0.093), vec3(0.245, 0.230, 0.208), vec3(0.462, 0.412, 0.338), age);
+          float shade = smoothstep(2365.0, 2460.0, high + 47.0 * shelf + 30.0 * pile + 19.0 * grit);
+          c *= (1.0 - 0.58 * channel * chute) * (1.0 - 0.56 * shade);
+          vec4 stones = vec4(c, 0.0);
+          blocks(stones, gravel(p, 2.6, 0.89, 575u));
+          blocks(stones, gravel(p, 6.8, 0.69 + 0.27 * pile, 576u));
+          blocks(stones, gravel(p, 11.7, 0.13 + 0.44 * toe + 0.48 * pile + 0.19 * shade, 577u));
+          stones.a += 0.72 * pile + 0.61 * grit - 0.73 * channel * chute;
+          return stones;
+        }
+        // Beyond individual blades, the light picks out patches of longer turf and a few worn contours.
+        vec4 pasture(vec2 p, float high, float slope) {
+          float fold = seen(p, 19.0, 581u), bank = seen(p, 6.7, 582u);
+          vec2 q = p + vec2(1.38 * fold, 1.26 * bank);
+          float sod = seen(q, 2.1, 583u), tuft = seen(q, 0.73, 584u);
+          float green = 0.35 * fold + 0.48 * bank + 0.55 * sod + 0.46 * tuft;
+          vec3 c = between(vec3(0.026, 0.064, 0.021), vec3(0.066, 0.112, 0.031), vec3(0.132, 0.158, 0.055), green);
+          float height = 0.33 * bank + 0.17 * sod + 0.077 * tuft;
+          float grazed = smoothstep(0.12, 0.36, slope) * (1.0 - smoothstep(0.60, 0.85, slope));
+          float lane = abs(fract((high + 1.21 * fold + 0.27 * bank) / 4.7) - 0.5);
+          float path = (1.0 - smoothstep(0.011, 0.047 + 0.12 * foot, lane)) * fine(1.3);
+          path *= grazed * smoothstep(-0.23, 0.59, seen(p, 31.0, 585u) + 0.12 * sod);
+          vec4 turf = vec4(mix(c, vec3(0.136, 0.116, 0.052) * (0.87 + 0.36 * sod), path), 0.0);
+          float loose = smoothstep(0.27, 0.85, bank + 0.6 * fold + 0.5 * sod);
+          blocks(turf, gravel(p, 3.7, 0.43 * loose - 0.11, 586u));
+          blocks(turf, gravel(p, 8.6, 0.25 * loose - 0.11, 587u));
+          turf.a += height - 0.10 * path;
+          return turf;
+        }
+        // Across the steep banks the sod hangs in small shelves. Read it along the ridge and up the face.
+        vec4 hillside(vec2 p, float high, float sheer) {
+          vec2 q = vec2(p.y - 0.27 * p.x, high);
+          float bank = seen(q, 4.7, 591u), moss = seen(q, 1.5, 592u);
+          q.y += 0.47 * bank + 0.17 * moss;
+          float roll = seen(q * vec2(0.74, 1.53), 0.45, 593u);
+          float clump = seen(q * vec2(0.88, 1.8), 0.18, 594u);
+          float leaf = seen(q * vec2(1.24, 0.86), 0.066, 595u);
+          float light = 0.35 * bank + 0.46 * moss + 0.68 * roll + 0.48 * clump + 0.46 * leaf;
+          vec3 c = between(vec3(0.013, 0.043, 0.009), vec3(0.060, 0.105, 0.024), vec3(0.141, 0.170, 0.049), light);
+          float height = 0.18 * moss + 0.08 * roll + 0.043 * clump + 0.015 * leaf;
+          if (sheer > 0.0) {
+            // The rock itself breaks through at the edge of a slab. The turf around it stays green.
+            float crown = seen(q * vec2(1.0, 0.52), 3.8, 598u);
+            float grove = smoothstep(0.07, 0.44, 0.55 * crown - 0.67 * grain(q / vec2(16.0, 49.0), 597u)
+              - 0.37 * seen(q, 9.0, 596u) - 0.29 * bank - 0.18 * moss) * (1.0 - smoothstep(1720.0, 2080.0, high));
+            c = mix(c, vec3(0.012, 0.031, 0.016) * (1.0 + 0.76 * crown), sheer * grove);
+            height += sheer * grove * (0.65 + 0.44 * crown);
+          }
+          return vec4(c, height);
+        }
+        // Color and relief of the loose layer, shared by worn patches and the track.
+        vec4 earth(vec2 p, Ground g) {
+          float big = grain(p / 6.1, 251u), mid = seen(p, 0.76, 252u), crumbs = seen(p, 0.14, 253u);
+          float tiny = 0.48 * seen(p, 0.043, 254u) + 0.65 * seen(p, 0.016, 250u);
+          float dust = 0.29 * big + 0.56 * mid + 0.31 * crumbs + 0.26 * tiny + 0.52 * g.worn + 0.36 * g.loose;
+          vec3 c = between(vec3(0.073, 0.028, 0.016), vec3(0.222, 0.101, 0.053), vec3(0.407, 0.241, 0.134), dust);
+          c = mix(c, vec3(0.422, 0.266, 0.154) * (0.91 + 0.26 * mid + 0.21 * tiny), 0.46 * g.stony);
+          float relief = 0.0;
+          if (g.on_trail) {
+            // Where many have ridden it is pale and trodden in the middle and deep red brown where the turf is torn, all within a meter.
+            float torn = g.cut.middle + 0.30 * mid + 0.18 * crumbs + 0.16 * big;
+            c = mix(c, vec3(0.455, 0.300, 0.185) * (0.92 + 0.30 * tiny + 0.14 * crumbs), 0.62 * g.cut.broad * smoothstep(0.42, 0.95, torn));
+            c = mix(c, vec3(0.128, 0.052, 0.028) * (1.0 + 0.5 * tiny), 0.66 * g.cut.broad * (1.0 - smoothstep(0.05, 0.50, torn)));
+            // A wheel follows the hollow but wanders a hand's breadth to either side.
+            float line = g.cut.wear.y + 0.13 * grain(g.near.x / 3.2, 0.5, 530u) + 0.014 * crumbs;
+            float tread = mound(line / 0.092) * fine(0.19) * smoothstep(-0.48, 0.44, mid + 0.26 * big);
+            float ridge = mound((abs(line) - 0.10) / 0.035) * fine(0.08);
+            float mark = fine(0.056) * wave(g.near.x / 0.103 + 4.0 * abs(line) + 0.15 * crumbs);
+            relief += 0.005 * ridge - tread * (0.011 + 0.003 * mark);
+            c *= 1.0 + 0.11 * ridge - tread * (0.32 + 0.18 * mark);
+            if (g.cut.lip < 9.0) c = mix(mix(c, vec3(0.430, 0.265, 0.155) * (0.85 + 0.4 * tiny), 0.6 * smoothstep(-0.55, -0.10, g.cut.lip) * (1.0 - smoothstep(-0.02, 0.05, g.cut.lip))), vec3(0.030, 0.015, 0.011), 0.88 * g.gap);
+          }
+          // Soil gathers under the torn sod. Roots run out from the edge and thin toward the rut.
+          float lip = g.rim * (0.77 + 0.26 * crumbs + 0.21 * tiny);
+          relief -= 0.024 * lip;
+          c = mix(c, vec3(0.041, 0.018, 0.010), min(0.93, lip));
+          if (g.on_trail && foot < 0.04) {
+            float side = abs(g.cut.wear.y);
+            float run = g.near.x + 0.43 * side + 0.24 * mid + 0.043 * crumbs;
+            float spread = 0.021 + 0.023 * smoothstep(0.18, 0.76, side);
+            float wood = mound((abs(grain(run * 1.42, 0.5, 526u)) - 0.12) / (spread * 2.4));
+            wood *= fine(0.068) * smoothstep(0.01, 0.33, g.cut.wear.x + 0.31) * smoothstep(0.08, 0.53, big - 0.3 * mid);
+            relief += wood * 0.028;
+            c = mix(c, vec3(0.112, 0.051, 0.023) * (1.0 + 0.26 * tiny), wood);
+          }
+          if (foot < 0.09) {
+            // Most of the bigger fragments get swept to the sides.
+            float loose = 0.39 + 0.34 * g.stony + 0.23 * g.loose - 0.30 * g.worn + 0.38 * mid + 0.25 * crumbs;
+            vec4 a = gravel(p, 0.053, 0.21 + loose, 211u);
+            vec4 b = gravel(p + 7.0, 0.16, loose * 0.8, 213u);
+            vec4 d = gravel(p - 3.3, 0.29, loose * 0.58 - 0.10, 521u);
+            // A pixel can span two stones. Blend their colors by how much of each is visible.
+            float tone = dot(vec3(a.w, b.w, d.w), vec3(a.y, b.y, d.y)) / max(a.y + b.y + d.y, 0.001);
+            vec3 chip = between(vec3(0.085, 0.046, 0.026), vec3(0.31, 0.206, 0.131), vec3(0.645, 0.531, 0.383), 2.0 * tone - 0.74);
+            c = mix(c * (1.0 - 0.72 * max(a.z, max(b.z, d.z))), chip * (0.97 + 0.16 * tiny), max(a.y, max(b.y, d.y)));
+            relief += max(a.x, max(b.x, d.x));
+          }
+          return vec4(c, relief);
+        }
+        // Grass as a whole: short, fresh and even, like fur over the hill. Its blades are drawn on top near the eye, and this shows between them and beyond them.
+        vec3 meadow(vec2 p, float high, float slope) {
+          float wide = grain(p / 83.0, 261u), big = grain(p / 19.0, 262u), mid = seen(p, 1.9, 263u), tuft = seen(p, 0.42, 264u), lump = seen(p, 0.27, 314u);
+          float b1 = seen(p, 0.16, 265u), b2 = seen(p, 0.05, 266u), blade = b1 * 0.45 + b2 * 0.6 + seen(p, 0.018, 260u) * 0.7;
+          vec3 c = between(vec3(0.046, 0.082, 0.024), vec3(0.070, 0.117, 0.033), vec3(0.106, 0.152, 0.048), 0.36 * wide + 0.26 * big + 0.16 * mid + 0.36 * tuft);
+          // Hollows between the tufts lie in shade, in no order at all, and here and there a tuft is pale. The same few numbers say all of it.
+          float hollow = smoothstep(0.08, 0.52, 0.16 * mid + 0.70 * lump - 0.48 * b1 - 0.12 * big), pale = smoothstep(0.18, 0.55, 0.50 * tuft - 0.45 * lump + 0.45 * b1 + 0.15 * mid);
+          c = mix(c, vec3(0.015, 0.047, 0.014), 0.87 * hollow);
+          c = mix(c, vec3(0.156, 0.184, 0.058), 0.63 * pale * (1.0 - hollow));
+          return c * (1.0 + 0.11 * mid + 0.18 * tuft + 0.36 * blade) * mix(0.64, 1.0, smoothstep(0.006, 0.05, foot));
+        }
+        // Beyond the farmland the woods close up. Only long folds catch the light.
+        float ranges(vec2 p) { return smoothstep(11500.0, 15700.0, length(p - vec2(0.0, -1700.0))); }
+        vec3 ridge(vec2 p) {
+          float fold = grain(vec2(p.x + 0.39 * p.y, p.y) / vec2(1450.0, 3700.0), 277u);
+          return mix(vec3(0.013, 0.034, 0.055), vec3(0.049, 0.075, 0.093), smoothstep(-0.74, 0.64, fold));
+        }
+        // How thick the woods are, as in `land_life.blood`.
+        float woods(vec2 p, float high, float gx) {
+          float range = ranges(p);
+          if (range == 1.0) return 1.0;
+          float deep = clamp((2235.0 + 70.0 * cloud(p / 260.0, 2, 6333943u) - high) / 520.0, 0.0, 1.0);
+          float clump = 0.75 * cloud(p / 105.0, 3, 20919693u) + 0.50 * grain(p / 27.0, 122u) + 0.22 * grain(p / 9.0, 123u);
+          return mix(smoothstep(0.0, 0.13, clump + 0.55 * deep - 0.42 - 0.24 * clamp(gx / 0.6, -1.0, 1.0)) * min(deep * 14.0, 1.0), 1.0, range);
+        }
+        // How far the woods have come up to the crest, as in `land_life.blood`.
+        float wood_edge(vec2 p, float past) { return smoothstep(0.0, 7.0, past - 6.5 - 10.0 * smoothstep(-0.45, 0.55, grain(p / 21.0, 140u) + 0.45 * grain(p / 6.7, 141u))); }
+        // The floor of the groups under the crest on the right, where hardly any light comes down.
+        float under_trees(vec2 p, float high, float past) {
+          if (past < 9.0 || high > 1990.0) return 0.0;
+          return smoothstep(-0.36, -0.24, 0.75 * grain(p / 27.0, 126u) + 0.25 * grain(p / 8.0, 128u)) * smoothstep(9.0, 13.0, past + 2.0 * seen(p, 2.3, 60u)) * smoothstep(0.15, 0.85, wood_edge(p, past));
+        }
+        // The woods from afar, crown by crown.
+        vec3 crowns(vec2 p) {
+          float range = ranges(p);
+          if (range == 1.0) return ridge(p);
+          float k = fine(6.0), one = grain(p / 5.2, 276u) * k, big = grain(p / 47.0, 277u);
+          vec3 tips = between(vec3(0.009, 0.020, 0.010), vec3(0.018, 0.036, 0.015), vec3(0.036, 0.060, 0.022), 0.75 * one + 0.55 * big);
+          return range > 0.0 ? mix(tips, ridge(p), range) : tips;
+        }
+        // 1 on a line where a wandering number is 0, `wide` meters broad, in hills `size` meters apart.
+        float thread(vec2 p, float size, float wide, uint seed) {
+          vec2 q = p / size + 0.25 * vec2(grain(p / size * 2.3, seed + 1u), grain(p / size * 2.3, seed + 2u));
+          float v = abs(grain(q, seed)) * size * 0.55, w = max(wide, foot);
+          return (1.0 - smoothstep(w * 0.6, w * 1.2, v)) * min(wide / w * 1.6, 1.0);
+        }
+        // Long strips of pasture, with woods along the water and villages on the open ground.
+        vec3 valley(vec2 p, float high, float far, out float shiny) {
+          float range = ranges(p);
+          if (range == 1.0) { shiny = 0.0; return ridge(p); }
+          // Every parish has laid out its fields in its own way.
+          vec2 home = floor(p / 1700.0); float least = 1.0e9; uint who = 0u;
+          vec2 bent = 160.0 * vec2(grain(p / 620.0, 278u), grain(p / 620.0, 279u));
+          for (int k = 0; k < 9; k++) {
+            vec2 o = home + vec2(k % 3 - 1, k / 3 - 1); uint z = hash(ivec2(o), 281u);
+            vec2 d = p - (o + 0.15 + 0.7 * vec2(unit(z, 0), unit(z, 1))) * 1700.0 + bent; float m = dot(d, d);
+            if (m < least) { least = m; who = z; }
+          }
+          float turn = unit(who, 2) * 3.1416, one = 32.0 + 45.0 * unit(who, 3);
+          mat2 r = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+          vec2 land = r * (p + 17.0 * vec2(grain(p / 150.0, 282u), grain(p / 150.0, 284u)));
+          // Each strip ends at a different hedge.
+          vec2 q = land / (one * vec2(2.6, 1.0));
+          q.x += unit(hash(ivec2(floor(q.y), 0), who), 0);
+          uint h = hash(ivec2(floor(q)), 283u + who);
+          float a = unit(h, 2), k = fine(1.7 * one);
+          // Fresh grass and cut hay show through the air under the first crossing.
+          float near = 1.0 - smoothstep(4200.0, 8300.0, far);
+          vec3 field = a < 0.44 ? vec3(0.034, 0.083, 0.031) : a < 0.74 ? vec3(0.046, 0.102, 0.032) : a < 0.80 ? vec3(0.024, 0.065, 0.028) : a < 0.94 ? vec3(0.067, 0.129, 0.033) : vec3(0.125, 0.112, 0.055);
+          vec2 edge = abs(fract(q) - 0.5) * vec2(2.6, 1.0);
+          float hedge = smoothstep(0.0, 2.4 + foot, min(1.3 - edge.x, 0.5 - edge.y) * one);
+          vec3 c = mix(vec3(0.033, 0.074, 0.038), field * (0.66 + 0.32 * unit(h, 3) + 0.20 * hedge), k * (0.36 + 0.64 * near));
+          c *= 0.96 + 0.23 * seen(p, 54.0, 291u) + 0.18 * grain(p / 380.0, 296u);
+          // The river disappears into the trees in places.
+          float run = abs(grain(p / 3100.0 + 0.2 * grain(p / 900.0, 285u), 295u) * 1700.0 + 6.0 * seen(p, 95.0, 287u));
+          float patch_ = grain(p / 1150.0, 285u) * 0.60 + grain(p / 330.0, 286u) * 0.48 + seen(p, 110.0, 290u) * 0.31 + smoothstep(420.0, 800.0, high) * 0.9;
+          float wood = max(smoothstep(-0.02 + 0.11 * near, 0.28, patch_), 1.0 - smoothstep(22.0, 125.0, run + 65.0 * grain(p / 170.0, 292u)));
+          c = mix(c, vec3(0.013, 0.032, 0.023) * (1.0 + 0.48 * seen(p, 96.0, 277u) + 0.46 * seen(p, 33.0, 276u)), wood * 0.84);
+          // A few pale roofs in clusters, then just the light of a town.
+          float town = smoothstep(0.23, 0.55, grain(p / 1100.0, 287u) * 0.61 + 0.54 * grain(p / 230.0, 288u) + 0.34 * seen(p, 80.0, 293u)) * (1.0 - wood);
+          vec2 lot = land / vec2(23.0, 18.0) + 0.52 * vec2(seen(p, 55.0, 290u), seen(p, 55.0, 289u));
+          uint o = hash(ivec2(floor(lot)), 289u);
+          vec2 d = abs(fract(lot) - 0.25 - 0.50 * vec2(unit(o, 1), unit(o, 2))) * vec2(19.0, 25.0);
+          float house = clamp((4.0 - max(d.x, d.y)) / foot + 0.5, 0.0, 1.0) * step(unit(o, 0), 0.63) * min(1.0, 6.0 / foot);
+          float pale = mix(0.08 + 0.06 * seen(p, 67.0, 294u), house * (0.25 + 0.75 * unit(o, 3)), fine(30.0));
+          c = mix(c, vec3(0.46, 0.40, 0.36), pale * town);
+          c = mix(c, vec3(0.24, 0.23, 0.18), 0.40 * thread(p, 1900.0, 3.8, 291u) * (1.0 - wood));
+          shiny = (1.0 - smoothstep(6.0, 17.0 + foot * 0.6, run)) * min(22.0 / max(foot, 22.0), 1.0) * 0.86;
+          float shade = cloud_shade(p, high);
+          shiny *= 1.0 - range;
+          c = mix(c, vec3(0.020, 0.052, 0.060), shiny) * (1.0 - shade * 0.59);
+          return range > 0.0 ? mix(c, ridge(p), range) : c;
+        }
+        // Flowers grow in thin drifts: daisies, some buttercups and a few violet ones. 0 none, else which.
+        int bloom(vec2 p) {
+          float where = grain(p / 11.0, 271u) + 0.5 * grain(p / 3.1, 272u);
+          return where < -0.02 ? 0 : grain(p / 23.0, 273u) > 0.30 ? 1 : grain(p / 13.0, 274u) > -0.72 ? 2 : 3;
+        }
+        """)
+}
+
+/// The corners of the squares, moved to where the ground is.
+pub fn corners(l: land.Land) -> shade.Piece {
+    shade.piece("land_corners", [light.frame(), land_field.ground_piece(l)], shade.Glsl"""
+        layout(location = 0) in vec2 cell;
+        layout(location = 1) in vec4 square;
+        out vec3 from;
+        void main() {
+          level = eye.y;
+          float step_ = square.z / ${land_tiles.CELLS.to_f32()};
+          vec2 p = square.xy + cell * step_;
+          float ends = square.z * ${land_tiles.CUT}, slid = square.w > 0.0 ? 0.0 : clamp((distance(p, eye.xz) - ends * ${land_tiles.SLIDE}) / (ends * ${1.0 - land_tiles.SLIDE}), 0.0, 1.0);
+          p -= mod(cell, 2.0) * step_ * slid;
+          foot = step_ * (1.0 + slid);
+          vec3 b = bed(p);
+          float guess = foot < 4.0 ? hint(p) : -1.0;
+          vec2 near = vec2(0.0, 999.0);
+          Way w;
+          if (guess >= 0.0) { near = beside(p, guess, 4); w = way_at(near.x); }
+          Ground g = ground_of(p, b, guess >= 0.0, w, w.at.y, near);
+          float y = drawn_height(g, b.x) - square.w;
+          from = vec3(p.x - eye.x, y, p.y - eye.z);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+}
+
+pub fn points(l: land.Land) -> shade.Piece {
+    shade.piece("land_points", [sky.surface(), paint(l), blood_line.paint()], shade.Glsl"""
+        in vec3 from;
+        out vec4 color;
+        void main() {
+          level = eye.y;
+          vec2 p = from.xz + eye.xz;
+          float far = length(from);
+          vec2 a = dFdx(p), c_ = dFdy(p);
+          float la = length(a), lc = length(c_);
+          foot = clamp(sqrt(la * lc) * 0.8 + 0.2 * max(la, lc), far * 0.0006, 200.0);
+          vec3 b = bed(p);
+          float guess = hint(p);
+          bool by = guess >= 0.0;
+          vec2 near = vec2(0.0, 999.0);
+          Way w; w.wide = 0.0; w.head = vec2(0.0, -1.0); w.bend = 0.0; w.climb = 0.0; w.bank = 0.0; w.at = vec3(0.0); w.hop = -1; w.bare = 0.0; w.lane = 0.0; w.turns = 0.0; w.rim = 0.0;
+          if (by) { near = beside(p, guess, 3); w = way_at(near.x); }
+          float e = clamp(foot * 0.75, 0.006, 4.0), high = b.x + level, low = 1.0 - smoothstep(560.0, 900.0, high), open = 1.0, dusk = 0.0, shiny = 0.0, stony = 0.0;
+          vec3 c, n;
+          if (low >= 1.0) {
+            // The valley is flat, and all it shows is its fields.
+            c = valley(p, high, far, shiny); n = normalize(vec3(-b.y, 1.0, -b.z));
+          } else {
+            Ground g = ground_of(p, b, by, w, w.at.y, near);
+            // Where the drawn ground stands higher than the true one, its corners reach up to a stone beside this point, and this is the flank of it.
+            if (!g.on_trail && g.broken > 0.46) { float flank = smoothstep(0.025, 0.07, from.y - g.high) * (1.0 - g.dirt); g.slab = max(g.slab, flank * (1.0 - smoothstep(0.3, 0.6, foot))); }
+            // The slope of the ground itself is what the neighbors of this point say. What is small is asked beside it.
+            float thrown = max(g.heap > 0.0 ? smoothstep(0.25, 0.55, g.heap + 0.3 * seen(p, 0.16, 61u)) : 0.0, g.gap);
+            float dirt = max(g.dirt, max(g.bald, thrown));
+            vec4 soil = dirt > 0.0 ? earth(p, g) : vec4(0.0);
+            // Chips lie in fans where the cut bank meets the turf. Read up the slope so they keep their shape.
+            float bank = 0.0;
+            vec4 chips = vec4(0.0);
+            if (by && near.y < 0.0 && g.bare > 0.0 && foot < 0.16) {
+              float up = from.y - w.at.y;
+              bank = (1.0 - smoothstep(0.12, 0.95, up + 0.42 * seen(p, 0.6, 560u))) * fine(0.27);
+              if (bank > 0.0) {
+                vec2 slope = p - w.head.yx * vec2(-0.74, 0.74) * up;
+                vec4 a = gravel(slope, 0.136, 0.85, 561u);
+                vec4 b = gravel(slope + 17.0, 0.324, 0.58, 562u);
+                chips = vec4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), mix(a.w, b.w, b.y));
+              }
+            }
+            vec4 stones = g.scree > 0.0 ? rubble(p, g.high + level) : vec4(0.0);
+            // The trail can cut a much steeper side than the broad mountain underneath it.
+            vec3 normal_ = normalize(cross(dFdx(from), dFdy(from)));
+            float steep = 1.0 - smoothstep(0.51, 0.81, abs(normal_.y));
+            float grass = (1.0 - g.dirt) * (1.0 - g.scree) * (1.0 - max(g.bare, g.slab));
+            float field = smoothstep(14.0, 50.0, far) * (1.0 - steep);
+            vec4 grassland = field * grass > 0.0 ? field * pasture(p, high, g.slope) : vec4(0.0);
+            if (steep * grass > 0.0) {
+              // On a knife edge the flank can drop a long way while still close to the track on the map.
+              float drop = smoothstep(1.05, 1.56, g.slope) * smoothstep(2.4, 7.0, abs(near.y));
+              grassland += steep * hillside(p, from.y + level, max(g.sheer, drop));
+            }
+            float top = g.high + dirt * soil.w + g.bare * bank * chips.x + g.scree * stones.a + grass * grassland.a;
+            vec2 dh = vec2(dFdx(top), dFdy(top)); float turned = a.x * c_.y - a.y * c_.x;
+            vec2 lean = abs(turned) > 1.0e-12 ? vec2(dh.x * c_.y - dh.y * a.y, dh.y * a.x - dh.x * c_.x) / turned : b.yz;
+            float h = g.high + level, run = by ? 1.0 / max(1.0 - w.bend * near.y, 0.4) : 0.0;
+            if (foot < 0.3 && max(g.bare, g.slab) > 0.0) {
+              // Rock is read where it is drawn, which on a coarse square is not quite where it is, or its beds would jump from corner to corner.
+              vec3 d = normal_ * sign(normal_.y);
+              lean = mix(lean, clamp(-d.xz / max(d.y, 0.25), -3.0, 3.0), smoothstep(0.02, 0.07, abs(from.y - g.high)));
+              h = from.y + level;
+            }
+            // On a steep side rock is read along the side and up it.
+            bool upright = dot(lean, lean) > (foot < 0.3 ? 0.35 : 0.8), turned_ = abs(lean.x) > abs(lean.y);
+            if (upright && max(g.bare, g.slab) > 0.0) g.face = vec2(turned_ ? p.y : p.x + 900.0, h);
+            float up = small(p, g, near), over = clamp(up * 14.0, -1.0, 1.0);
+            if (foot < 0.8) {
+              Ground gx = g, gz = g;
+              gx.face += upright ? vec2(turned_ ? 0.0 : e, lean.x * e) : vec2(e, 0.0); gz.face += upright ? vec2(turned_ ? e : 0.0, lean.y * e) : vec2(0.0, e);
+              vec2 more = vec2(small(p + vec2(e, 0.0), gx, near + e * vec2(w.head.x * run, -w.head.y)) - up, small(p + vec2(0.0, e), gz, near + e * vec2(w.head.y * run, w.head.x)) - up) / e;
+              lean += clamp(more, -2.5, 2.5) * (1.0 - 0.88 * steep * grass);
+            }
+            n = normalize(vec3(-lean.x, 1.0, -lean.y));
+            float rock = max(g.bare, g.slab) * (1.0 - low);
+            dusk = g.dusk * (1.0 - g.dirt);
+            stony = rock;
+            c = vec3(0.0);
+            if (grass > 0.0) {
+              c = grassland.rgb;
+              if (field + steep < 1.0) c += (1.0 - field - steep) * meadow(p, h, g.slope) * (0.88 + 0.20 * over);
+              if (foot < 1.6) c = mix(season(c, p), c, smoothstep(0.8, 1.6, foot));
+              // Where wheels go it is short, dry and a little dusty.
+              c = mix(c, vec3(0.082, 0.122, 0.034) * (1.0 + 0.35 * over + 0.35 * seen(p, 0.31, 318u)), 0.30 * g.trod);
+              // Here and there, and most of all beside the trail, the turf is worn through to the earth.
+              if (g.bald > 0.0) c = mix(c, soil.rgb * 0.97, g.bald);
+              // Outside of a bend lies the earth that wheels have thrown there, dry and pale, and the turf behind a lip is torn.
+              if (thrown > 0.0) c = mix(c, soil.rgb * mix(1.12, 1.0, g.gap), thrown);
+              // Crumbs of the pale wall lie in the earth under it.
+              if (g.grit > 0.0) c = mix(c, vec3(0.335, 0.278, 0.202) * (0.62 + 0.9 * dot(soil.rgb, vec3(1.0)) + 0.25 * seen(p, 0.05, 319u)), 0.62 * g.grit * g.bald);
+              // Beyond the blades, flowers are specks of color.
+              int kind = foot > 0.02 && foot < 0.7 ? bloom(p) : 0;
+              if (kind > 0) {
+                vec2 q = p / 0.34; uint o = hash(ivec2(floor(q)), 299u);
+                float dot_ = step(unit(o, 0), 0.075) * (1.0 - smoothstep(0.10, 0.16, length(fract(q) - 0.25 - 0.5 * vec2(unit(o, 1), unit(o, 2))))), k = fine(0.10);
+                c = mix(c, kind == 1 ? vec3(0.42, 0.32, 0.04) : kind == 2 ? vec3(0.32, 0.34, 0.27) : vec3(0.30, 0.19, 0.55), mix(0.008, dot_, k) * smoothstep(0.02, 0.035, foot));
+              }
+              float wood = foot > 0.25 ? woods(p, high, b.y) : 0.0;
+              if (by && near.y > 0.0) c = mix(c, vec3(0.012, 0.022, 0.009), 0.80 * under_trees(p, high, near.y - w.wide * 0.5));
+              if (wood > 0.0) c = mix(c, crowns(p), smoothstep(0.15, 0.85, wood + 0.55 * seen(p, 7.0, 321u) + 0.4 * seen(p, 2.6, 322u)) * smoothstep(0.25, 1.0, foot) * (1.0 - low));
+              if (low > 0.0) c = mix(c, valley(p, high, far, shiny), low);
+            }
+            if (g.scree > 0.0) c = mix(c, stones.rgb, g.scree);
+            if (rock > 0.0) {
+              // Top and side of a stone read the rock differently, and one goes over into the other.
+              float tall = foot < 0.3 ? smoothstep(0.35, 1.3, dot(lean, lean)) : 1.0;
+              vec3 stone = tall > 0.0 ? limestone(g.face, p, h) * tall : vec3(0.0);
+              if (tall < 1.0) stone += limestone(p, p, h) * (1.0 - tall);
+              if (tall > 0.0) stone = mix(stone, weathered(stone, g.face), tall);
+              if (bank > 0.0) {
+                vec3 chip = mix(vec3(0.10, 0.086, 0.064), vec3(0.40, 0.33, 0.25), chips.w);
+                stone = mix(stone, mix(stone * (0.54 - 0.31 * chips.z), chip, chips.y), bank);
+              }
+              c = mix(c, stone * (0.92 + 0.35 * min(over, 0.3)), rock);
+            }
+            if (g.dirt > 0.0) {
+              c = mix(c, soil.rgb * (0.99 + 0.14 * over), g.dirt);
+            }
+          }
+          open *= 1.0 - 0.62 * dusk; c *= 1.0 - 0.45 * dusk;
+          // Where the sun only grazes, the shade is asked for a little farther out, or the corners of the ground would show in it.
+          float graze = foot < 0.3 ? (0.10 + 0.25 * stony) * (1.0 - max(dot(n, sun.xyz), 0.0)) : 0.0;
+          float sunny = sunlit(from + n * graze, n);
+          vec3 seen_ = lit(c, n, sunny, open);
+          vec2 slope = w.head * w.climb + vec2(w.head.y, -w.head.x) * w.bank;
+          seen_ = runningBlood(seen_, near + vec2(${l.trail.ends().0}, 0.0), from, vec3(-slope.x, 1.0, -slope.y), sunny);
+          if (shiny * low > 0.0) seen_ = mix(seen_, sky(reflect(from / far, vec3(0.0, 1.0, 0.0))) * 0.55, shiny * low * 0.8);
+          // Long after the hedges vanish, bright roads and villages still show through the blue.
+          if (low > 0.0) {
+            float depth = smoothstep(4800.0, 11000.0, far) * low;
+            seen_ = mix(seen_, vec3(0.016, 0.073, 0.151), depth * 0.65);
+          }
+          color = vec4(air(seen_, from), far);
+        }
+        """)
+}

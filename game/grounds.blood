@@ -1,0 +1,90 @@
+// Where somebody could stand: places beside the trail, found by how far along they are and by what the ground is like there. Nothing here knows a place on the map, so the trail and the mountain may
+// change and everybody still finds a good one. Asked when the mountain is made, never in a step.
+namespace grounds
+
+@derive(Copy)
+pub struct Spot {
+    pub at: space.V3
+    pub along: f32
+    pub side: f32
+    /// 0 for a flat meadow. More than 1 is no place to stand.
+    pub bad: f32
+}
+
+/// The ground `side` meters to the right of the trail, and how good it is to stand on.
+pub fn look(l: land.Land, along: f32, side: f32) -> Spot {
+    let s = l.trail.at(along)
+    let (x, z) = (s.x - s.hz * side, s.z + s.hx * side)
+    let g = ground.Ground.spot(l, x, z)
+    let steep = std.f32.sqrt(std.f32.max(0.0, 1.0 - g.ny * g.ny)) / std.f32.max(g.ny, 0.1)
+    let bad = steep * 1.1 + (match g.kind { ground.GRASS => 0.0, ground.ROCK => 0.8, _ => 0.25 })
+    Spot { at: space.v3(x, g.height, z), along, side, bad }
+}
+
+/// Whether a tree or a stone is in the way of somebody who needs so much room.
+pub fn taken(l: land.Land, at: space.V3, room: f32) -> bool {
+    let (i, j) = life.square(at.x, at.z)
+    for a in -1i32..2i32 {
+        for b in -1i32..2i32 {
+            let .Some(t) = life.standing(l, i + a, j + b) else { continue }
+            let wide = if t.kind == life.BOULDER { t.size } else if t.kind == life.PINE { 1.2 } else { 1.6 }
+            if std.f32.hypot(t.x - at.x, t.z - at.z) < wide + room { return true }
+        }
+    }
+    false
+}
+
+/// The best place for a few people between `from` and `to` meters along, on either side of the trail: gentle, level with it so that one is seen, and free. `near` meters is the closest to its edge.
+pub fn stand(l: land.Land, from: f32, to: f32, near: f32) -> Spot {
+    let best = Spot { bad: 99.0, ..look(l, from, near) }
+    let along = from
+    while along <= to {
+        let edge = l.trail.at(along).wide * 0.5
+        for side in [-1.0f32, 1.0f32] {
+            for out in [near, near + 1.5, near + 3.0] {
+                let s = look(l, along, side * (edge + out))
+                let high = s.at.y - look(l, along, 0.0).at.y
+                // A little above the trail is best: against the valley, not in front of a wall.
+                let bad = s.bad + std.f32.abs(high - 0.4) * 0.35 + out * 0.03
+                if bad >= best.bad || taken(l, s.at, 1.2) { continue }
+                best = Spot { bad, ..s }
+            }
+        }
+        along += 5.0
+    }
+    best
+}
+
+/// Steeper than this not even a sheep walks: about 50 degrees.
+const STEEP: f32 = 1.3
+
+/// How far a sheep can walk from the trail to one side before it gets too steep, up to `most` meters.
+pub fn reach(l: land.Land, along: f32, slant: f32, side: f32, most: f32) -> f32 {
+    let far = l.trail.at(along).wide * 0.5 + 1.0
+    let steep: u32 = 0
+    while far < most {
+        steep = if look(l, along + slant * far * side, far * side).bad > STEEP { steep + 1 } else { 0 }
+        if steep > 2 { return far - 2.0 }
+        far += 1.0
+    }
+    most
+}
+
+/// Where a line that crosses the trail can be longest between two places, going `slant` meters along for every meter to the right.
+pub fn crossing(l: land.Land, from: f32, to: f32, slant: f32, most: f32) -> (f32, f32, f32) {
+    let best = (from, 8.0f32, 8.0f32)
+    let score: f32 = -99.0
+    let along = from
+    while along <= to {
+        let left = reach(l, along, slant, -1.0, most)
+        let right = reach(l, along, slant, 1.0, most)
+        // Both sides count, and the rider should see it coming: straight and falling before it.
+        let s = std.f32.min(left, right) * 2.0 + std.f32.max(left, right) - std.f32.abs(l.trail.at(along - 25.0).bend) * 400.0
+        if s > score {
+            score = s
+            best = (along, left, right)
+        }
+        along += 6.0
+    }
+    best
+}

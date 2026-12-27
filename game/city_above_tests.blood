@@ -1,0 +1,17 @@
+namespace city_plan
+
+test "under the middle of a beam it hangs above, beside it the sky is open, on top of it too" {
+    let all = roofs(dolomites.city())
+    assert all.len() >= 3
+    for s in all {
+        let below = s.at.along(space.UP, -s.half.y - 100.0)
+        let (up, under) = above([s], below)
+        assert std.f32.abs(up - 100.0) < 0.1 && under > 0.8
+        if s.rising {
+            assert (above([s], below.along(wide_way(s), 64.0)).0 - 148.0).abs() < 0.1
+            assert (above([s], below.along(wide_way(s), -64.0)).0 - 52.0).abs() < 0.1
+        }
+        assert above([s], below.along(wide_way(s), s.half.z + 60.0)).0 == 0.0
+        assert above([s], s.at.along(space.UP, s.half.y + 10.0)).0 == 0.0
+    }
+}

@@ -1,0 +1,222 @@
+// A square of sandstone. Make it once on the way in, with smaller copies so the fine lines fade with distance.
+namespace utah
+
+const GRAIN: u32 = 2172
+const SIZE: u32 = 512
+
+fn cell(x: i32, y: i32, mask: i32) -> u32 { grain.hash(x & mask, y & mask, 561) }
+
+fn patch(x: f32, y: f32, mask: i32) -> u32 {
+    let a = x.floor().to_i32()
+    let b = y.floor().to_i32()
+    let u = grain.ease(x - a.to_f32())
+    let v = grain.ease(y - b.to_f32())
+    let lo = grain.mix(grain.unit(cell(a, b, mask), 0), grain.unit(cell(a + 1, b, mask), 0), u)
+    let hi = grain.mix(grain.unit(cell(a, b + 1, mask), 0), grain.unit(cell(a + 1, b + 1, mask), 0), u)
+    (grain.mix(lo, hi, v) * 256.0).to_u32()
+}
+
+/// The distance to the joint between two neighboring pieces of rock.
+fn joint(x: f32, y: f32) -> u32 {
+    let a = x.floor().to_i32()
+    let b = y.floor().to_i32()
+    let one: f32 = 8.0
+    let two: f32 = 8.0
+    for i in a - 1..=a + 1 {
+        for j in b - 1..=b + 1 {
+            let h = cell(i, j, 15)
+            let u = i.to_f32() + 0.1 + 0.8 * grain.unit(h, 1) - x
+            let v = j.to_f32() + 0.1 + 0.8 * grain.unit(h, 2) - y
+            let d = u * u + v * v
+            two = two.min(d.max(one))
+            one = d.min(one)
+        }
+    }
+    ((two.sqrt() - one.sqrt()) * 415.0).min(255.0).to_u32()
+}
+
+pub fn sandstone() -> u32 needs { stage.Card } {
+    let texels: Vec<u32> = Vec.with_capacity((SIZE * SIZE).to_u64())
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let u = x.to_f32() / 32.0
+            let v = y.to_f32() / 32.0
+            let h = grain.hash(x.to_i32(), y.to_i32(), 567)
+            texels.push(patch(u * 2.0, v * 2.0, 31) | patch(u * 8.0, v * 8.0, 127) << 8 | (h & 255) << 16 | joint(u, v) << 24)
+        }
+    }
+    stage.Card.picture(GRAIN, stage.RGBA8, stage.SIZES + stage.SMOOTH + stage.REPEAT, SIZE, SIZE, 0, 0)
+    stage.Card.texels(GRAIN, 0, 0, SIZE, SIZE, texels)
+    let l = stage.List.new(4)
+    l.shrink(GRAIN)
+    l.run()
+    GRAIN
+}
+
+pub fn paint() -> shade.Piece {
+    shade.piece("utah_points", [sky.shadow(), sky.air(), blood_line.paint(), chase.branches()], shade.Glsl"""
+        in vec2 trailPoint;
+        in vec3 from;
+        in float stuff;
+        in vec4 looks;
+        uniform sampler2D t5_own;
+        out vec4 color;
+
+        // A height in meters, turned into the tilt of the face under one point of the picture.
+        vec3 rough(vec3 n, vec3 dx, vec3 dy, float h) {
+            vec3 a = cross(dy, n), b = cross(n, dx);
+            float det = dot(dx, a);
+            return normalize(n - sign(det) * (dFdx(h) * a + dFdy(h) * b) / max(0.0000001, abs(det)));
+        }
+
+        // Wind lays each bed across the last at a shallow angle. Water runs across all of them.
+        vec3 rock(vec3 p, float far, float up, inout float height) {
+            float wall = step(4.5, stuff);
+            vec2 q = p.xz + p.y * vec2(0.53, -0.28);
+            vec2 along = vec2(p.z + 0.68*p.x, p.y - 0.11*p.z + 0.13*p.x);
+            vec2 st = mix(q, along, wall);
+            vec4 broad = texture(t5_own, st / 260.0);
+            vec4 stain = texture(t5_own, st / 55.0 + broad.rg * 0.012);
+            vec4 grit = texture(t5_own, st / 5.3, -0.75);
+            vec4 dust = texture(t5_own, st.yx / 1.26, -0.8);
+            float mottled = dot(stain.rgb - 0.5, vec3(0.92,0.54,0.33));
+            float chip = dot(grit.rgb - 0.5, vec3(0.44,0.45,0.35)) + dot(dust.rgb - 0.5, vec3(0.26,0.4,0.46));
+            // On the rim the wind laid down long beds. Follow the same dip around the shoulder.
+            float rim = 1.0 - smoothstep(-915.0,-814.0,p.z);
+            float bed = along.y + 0.013*chip + 2.65*broad.r + (1.0 - 0.78*rim)*(0.46*broad.g + 0.18*stain.r) + 0.028*grit.r;
+            vec4 beds = texture(t5_own, vec2(along.x * mix(0.007,0.00055,rim), bed * mix(0.049,0.018,rim)));
+            vec4 lines = texture(t5_own, vec2(along.x * mix(0.027,0.0023,rim), (bed + 0.18*beds.r) * mix(0.31,0.105,rim)));
+            float seam = smoothstep(0.57, 0.93, beds.g*0.69 + lines.r*0.31);
+            float fine = dot(lines.rgb - 0.5, vec3(0.42,0.32,0.25));
+            float lamina = abs(fract(1.34*bed + 0.18*beds.r) - 0.5);
+            float line = (1.0 - smoothstep(0.009, 0.049, lamina)) * (1.0 - smoothstep(0.06,0.32,fwidth(bed)));
+            float tone = clamp(0.38 + 0.76*(beds.r-0.5) + 0.28*(broad.g-0.5) + 0.28*mottled + 0.34*fine, 0.0, 1.0);
+            vec3 c = mix(vec3(0.219,0.071,0.046),vec3(0.57,0.272,0.141), tone);
+            c *= 1.0 + 0.51*chip + 0.26*mottled + 0.25*fine - 0.44*seam + line*(0.67*stain.r - 0.18);
+            // A grain of sand stands as high as it is wide. Seen from beside the bike its shade would be hard and black, so close by the ground is smooth and keeps its color alone.
+            float grains = stuff > 4.5 ? 1.0 : mix(0.10, 1.0, smoothstep(9.0, 48.0, far));
+            height = 0.014*mottled + 0.009*grains*chip + 0.005*grains*fine - 0.020*seam + 0.039*beds.r + 0.005*line;
+            if (stuff > 4.5) {
+                vec4 drips = texture(t5_own, vec2(along.x * 0.034 + 0.002*mottled, p.y * 0.0028));
+                float dark = smoothstep(0.57, 0.91, drips.r * 0.52 + drips.g * 0.22 + 0.26*broad.r + 0.08*chip);
+                c = mix(c, vec3(0.072,0.035,0.034), dark * 0.89);
+                if (stuff < 5.5) c *= mix(0.72,1.0,smoothstep(0.0,2.1,looks.w));
+                float split = smoothstep(0.53,0.83,beds.r + 0.17*fine);
+                c *= 1.0 + split * (0.25 + 0.27*chip) - 0.14*seam;
+                height += 0.026 * split;
+                if (stuff > 5.5) {
+                    c = mix(c, vec3(0.56,0.222,0.081)*(0.86+0.38*mottled+0.30*fine), 0.55*looks.w);
+                    height *= 1.0 - 0.73*looks.w;
+                }
+            } else {
+                // Pale beds crop out amid the rust. The cut wears through to rose stone.
+                float hue = 0.53*beds.r + 0.27*broad.r + 0.20*stain.g;
+                vec3 wash = mix(vec3(0.192,0.049,0.038),vec3(0.445,0.187,0.118),smoothstep(0.22,0.57,hue));
+                wash = mix(wash,vec3(0.625,0.413,0.271),smoothstep(0.59,0.79,hue + 0.06*fine));
+                c = mix(c,wash * (0.96 + 0.55*chip + 0.31*mottled + 0.28*fine - 0.39*seam),rim*0.69);
+                // Only the lip facing away from the sun goes dark. Sand fills the shallow ends.
+                vec4 cracks = texture(t5_own, p.xz/34.0 + stain.rg*0.013 + grit.rg*0.0014);
+                float gap = smoothstep(0.32,0.78,broad.r + 0.32*mottled + 0.13*chip - 0.22*rim*(1.0-up));
+                float depth = gap * (1.0-smoothstep(0.0,0.018+0.084*gap,cracks.a));
+                float cut = depth * smoothstep(0.23,0.72,stain.g+0.32*mottled);
+                // Sand settles in shallow hollows. A steep face sheds it.
+                float settles = smoothstep(0.83,0.98,up);
+                float pool = settles * (1.0-smoothstep(0.11,0.34,stain.r + 0.065*chip)) * smoothstep(0.16,0.62,broad.g);
+                float path = smoothstep(0.24,0.72, stuff + 0.23*mottled + 0.14*chip + 0.15*(stain.r-0.5));
+                float rut = 1.0-smoothstep(0.025,0.11, abs(abs(looks.w+0.07*mottled+0.06*stain.r)-0.25));
+                float tracks = rut * (1.0-smoothstep(4.0,17.0,far));
+                float sand = max(path, max(pool,settles*(depth-cut)));
+                vec3 soil = mix(vec3(0.31,0.108,0.040),vec3(0.63,0.345,0.153),0.50 + 0.45*mottled + 0.11*stain.b);
+                soil *= 1.0 + mix(0.34, 1.0, grains)*(0.55*chip + 0.38*(dust.b-0.5)) - 0.16*tracks;
+                soil = mix(soil, vec3(0.70,0.405,0.203)*(0.88 + 0.39*chip),pool*0.83);
+                c = mix(c,soil,sand);
+                height = mix(height - 0.023*cut, 0.007*grains*chip + 0.01*mottled - 0.011*tracks,sand);
+            }
+            return c;
+        }
+
+        void main() {
+            if (!(gl_FragCoord.z >= gl_DepthRange.near && gl_FragCoord.z <= gl_DepthRange.far)) discard;
+            vec3 dx = dFdx(from), dy = dFdy(from), norm = cross(dx,dy);
+            bool chip = stuff > 6.5 && stuff < 7.5;
+            vec3 n = normalize(!chip && dot(looks.xyz,looks.xyz) > 0.001 ? looks.xyz : norm);
+            // The ground always faces up. At a cliff the rounded edge can turn away from the eye.
+            if (stuff < 1.5) {
+                if (n.y < 0.0) n = -n;
+                float across = dot(n,normalize(from));
+                if (across > -0.02) n = normalize(mix(n,normalize(norm),smoothstep(-0.02,0.12,across)));
+            } else if (dot(n,from) > 0.0) n = -n;
+            vec3 p = from + eye.xyz;
+            float far = length(from), relief = 0.0;
+            vec3 c;
+            if (stuff < 1.5 || (stuff > 4.5 && stuff < 6.5)) {
+                c = rock(p, far, n.y, relief);
+            } else if (stuff < 2.5) c = vec3(0.51,0.34,0.232);
+            else if (stuff < 3.5) {
+                float ripple = texture(t5_own, p.xz / vec2(1160.0,312.0)).r;
+                c = mix(vec3(0.166,0.347,0.415),vec3(0.52,0.74,0.80),0.21+0.68*ripple);
+            } else if (stuff < 4.5) {
+                vec4 wash = texture(t5_own,p.xz/8600.0);
+                vec4 fan = texture(t5_own,p.xz/1300.0 + wash.rg * 0.14);
+                float plain = 0.69 * wash.r + 0.45 * fan.g + 0.18 * fan.r;
+                c = mix(vec3(0.105,0.059,0.052),vec3(0.42,0.213,0.115),plain);
+                c = mix(c, vec3(0.079,0.119,0.044), looks.w * (0.64+0.43*fan.r));
+            } else if (stuff < 7.5) c = mix(vec3(0.19,0.087,0.044),vec3(0.59,0.27,0.13),looks.w / 3.6);
+            else if (stuff < 8.5) c = mix(vec3(0.068,0.037,0.023),vec3(0.43,0.33,0.26),looks.w);
+            else if (stuff < 9.5) {
+                vec2 twig = (p.xz + p.y * vec2(-0.54,0.85)) / 1.92;
+                vec3 tips = texture(t5_own, twig, -0.35).rgb;
+                float holes = 0.49*tips.r + 0.36*tips.g + 0.15*tips.b;
+                if (holes < 0.03 + 0.49*looks.w) discard;
+                c = mix(vec3(0.017,0.022,0.008),vec3(0.236,0.216,0.046),looks.w*looks.w*(0.39+0.93*tips.g));
+            } else if (stuff < 10.5) c = mix(vec3(0.044,0.055,0.031),vec3(0.248,0.26,0.118),looks.w);
+            else if (stuff < 11.5) c = mix(vec3(0.086,0.039,0.014),vec3(0.64,0.40,0.135),looks.w);
+            else {
+                vec2 wall = mix(vec2(p.x+0.61*p.z,p.y+0.041*p.x),p.xz,smoothstep(0.86,0.995,looks.w));
+                vec4 strata = texture(t5_own, wall / vec2(1860.0,1210.0));
+                vec4 flutes = texture(t5_own, wall / vec2(610.0,2830.0));
+                float red = smoothstep(0.21,0.65,looks.w+0.098*strata.r);
+                c = mix(vec3(0.374,0.175,0.101),vec3(0.55,0.126,0.059),red);
+                c = mix(c,vec3(0.73,0.379,0.211),smoothstep(0.65,0.83,strata.r+0.19*strata.g));
+                c *= 0.49 + 0.51*flutes.r + 0.21*flutes.g + 0.19*strata.b;
+                relief = 2.8 * flutes.r + 1.5 * strata.g;
+            }
+            if (stuff >= 7.5 && stuff < 11.5) {
+                if (far < 18.0 && in_the_way(from)) discard;
+                vec3 leaf = texture(t5_own, (p.xz+vec2(0.84,-0.75)*p.y) / 2.67).rgb;
+                c *= 0.34 + 0.57 * leaf.r + 0.85 * leaf.g + 0.49 * leaf.b;
+                if (stuff < 8.5) {
+                    vec3 bark = texture(t5_own, vec2(p.x+0.71*p.z,p.y*0.13+0.024*leaf.r)/1.05).rgb;
+                    c *= 0.46 + 0.68*bark.r + 0.52*bark.g;
+                }
+            }
+            vec3 bent = rough(n,dx,dy,relief);
+            float sunny = max(0.0,dot(bent,sun.xyz));
+            float shade_ = sunny > 0.0 ? sunlit(from+n*0.007,n) : 0.0;
+            sunny *= shade_;
+            vec3 ambient = mix(vec3(0.15,0.19,0.39),DAY_ABOVE,0.5+0.5*bent.y);
+            ambient += vec3(0.262,0.131,0.064) * max(0.0,-bent.x) + vec3(0.18,0.081,0.032) * max(0.0,bent.z);
+            if (stuff > 4.5 && stuff < 7.5) ambient += vec3(0.15,0.127,0.125) * max(0.0, bent.z);
+            if (stuff > 5.5 && stuff < 6.5) ambient += vec3(0.56,0.29,0.094) * looks.w;
+            if (stuff < 1.5 || stuff >= 6.5) {
+                float openRock = 1.0 - smoothstep(-940.0,-817.0,p.z);
+                ambient = mix(ambient, ambient * vec3(0.65,0.76,0.94) + vec3(0.0,0.008,0.065),openRock);
+            }
+            vec3 lit = c * (ambient + SUNLIGHT*sunny);
+            if (stuff > 8.5 && stuff < 11.5) lit += c*vec3(0.39,0.27,0.10) * looks.w;
+            // Sun on the nearest buttes still looks red. Farther away only the light and shade carry.
+            if (stuff > 11.5 || (stuff > 3.5 && stuff < 4.5)) {
+                float pale = dot(lit,vec3(0.27,0.58,0.15));
+                lit = mix(lit,vec3(pale),0.87*smoothstep(1800.0,8900.0,far));
+            }
+            if (chip && looks.z > 0.0) {
+                Stream water = streamAt(looks.xy, far);
+                if (water.fade > 0.1 && water.edge < looks.z) discard;
+            }
+            lit = runningBlood(lit, trailPoint, from, n, shade_);
+            vec3 seen = air(lit, from);
+            if (far > 10000.0) seen = mix(seen, sky(from/far), smoothstep(10000.0,26000.0,far));
+            color = vec4(seen,far);
+        }
+        """)
+}

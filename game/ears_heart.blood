@@ -1,0 +1,48 @@
+// The heart under the engine: two soft blows, one low and one a little higher, felt more than heard. As the revs climb it goes under in the engine's own beat, and is not missed.
+namespace ears
+
+struct Chest {
+    rate: f32
+    /// Samples since it struck, and how hard. The second blow comes after the first.
+    since: u32
+    hard: f32
+    drum: tone.Ring
+    skin: tone.Ring
+    lid: tone.Ring
+    soft: tone.Soft
+    /// How much of it is left beside the engine.
+    under: tone.Soft
+    want: f32
+}
+
+/// Seconds from the first blow to the second, and how long one presses.
+const SECOND: f32 = 0.27
+const PRESSES: f32 = 0.028
+/// Turns a minute at which the engine begins to cover it, and at which nothing of it is left.
+const COVERS: f32 = 2100.0
+const GONE: f32 = 5200.0
+
+fn chest(rate: f32) -> Chest {
+    Chest { rate, since: 1 << 30, hard: 0.0, drum: tone.ring(47.0, 0.42, rate), skin: tone.ring(68.0, 0.26, rate), lid: tone.ring(118.0, 0.10, rate), soft: tone.soft(260.0, rate), under: tone.glide(0.10, rate, 1.0), want: 1.0 }
+}
+
+fn Chest.strike(mut c: Chest, hard: f32) {
+    c.since = 0
+    c.hard = tone.within(hard, 0.0, 1.0)
+}
+
+fn Chest.look(mut c: Chest, told: [f32]) { c.want = 1.0 - tone.ramp(COVERS, GONE, told[REVS]) }
+
+/// How hard it is pressed `t` seconds after a blow began.
+@inline
+fn press(t: f32) -> f32 { if t < 0.0 || t > PRESSES { 0.0 } else { tone.sine(t / PRESSES * 0.5) } }
+
+fn Chest.sample(mut c: Chest) -> f32 {
+    let t = std.f32.min(c.since.to_f32(), 1000000.0) / c.rate
+    c.since = std.num.min(c.since + 1, 1 << 30)
+    let push = 0.105 * c.hard / (c.rate * PRESSES)
+    let (one, two) = (press(t) * push, press(t - SECOND) * push)
+    // The second blow is the shorter and higher one. A small speaker carries neither, so there is a third pitch for it.
+    let x = c.drum.strike(one * 9.0) + c.skin.strike(one * 2.5 + two * 9.5) + c.lid.strike(one * 2.4 + two * 3.0)
+    c.soft.low(x) * c.under.low(c.want)
+}

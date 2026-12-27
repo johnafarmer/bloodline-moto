@@ -1,0 +1,121 @@
+// Where the turf of the trail is worn through to the earth, and what rock stands beside it. The trail is as wide to ride as ever: this says only which
+// ribbon of it is bare. It runs where riders go, thin on a crest, wider where they brake and turn, and broad at a lip and on the outside of a hairpin.
+namespace trail
+
+/// The rocks where they stand. Each goes down deep enough to come out of any slope.
+priv fn stand_teeth(c: course.Course, bits: Vec<Bit>, line: path.Path, marks: [f32]) -> Vec<towers.Block> {
+    let all: Vec<towers.Block> = Vec.with_capacity(c.teeth.len())
+    for t in c.teeth {
+        let s = marks[t.mark] + t.after
+        let p = line.at(s)
+        let out = bits[s.to_u64()].wide * 0.5 + t.past.abs() + t.deep * 1.1
+        let side = if t.past < 0.0 { -out } else { out }
+        all.push(towers.tooth(p.x - p.hz * side, p.z + p.hx * side, p.hx, p.hz, t.long, t.deep, p.y - 9.0 - out * 1.2, p.y + t.high, t.sharp, t.seed))
+    }
+    all
+}
+
+/// How hard anybody leans over just to stay on the bare earth, in meters a second for every second.
+priv const EASY: f32 = 5.5
+
+/// How much of the way over to it a rider goes who loses nothing by it. Rivals keep to their own lines, or they would all meet on this one.
+priv const KEEP: f32 = 0.6
+
+/// The bare earth is never straight for long: it swings from side to side over 25 to 60 meters, by up to two thirds of the width of the trail. It does so
+/// where nobody is busy, so not in a hard bend, in the rocks, or where a jump throws. How far right of its middle line it is, for every meter.
+priv fn swings(c: course.Course, mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set]) -> Vec<f32> {
+    let all: Vec<f32> = Vec.with_capacity(bits.len())
+    let turn: f32 = 0.0
+    for i in 0..bits.len() {
+        let s = i.to_f32()
+        let b = bits[i]
+        let quick = b.speed.max(6.0)
+        let long = (2.2 * quick + 9.0 * drawn(LONG, s / 70.0)).clamp(25.0, 60.0)
+        turn += 1.0 / long
+        let far = (b.wide / 3.0).min(EASY * long * long / (39.48 * quick * quick)) * (0.80 + 0.35 * drawn(FAR, s / 45.0)).min(1.0)
+        let free = 1.0 - ease(((line.at(s).bend.abs() * quick * quick - 2.0) / 4.0).clamp(0.0, 1.0))
+        free *= c.parts[b.part.to_u64()].swings
+        let still: f32 = 1.0
+        for h in hop {
+            // Straight from the last meters before the lip until everybody has landed.
+            let lands = if h.kind == course.BREAK { h.flat + 6.0 } else { 6.0 }
+            let near = 1.0 - ease(((h.lip() - 8.0 - s).max(s - h.lip() - lands) / 14.0).clamp(0.0, 1.0))
+            free *= 1.0 - near * if h.throws() { 1.0 } else { 0.15 }
+            still = still.min(ease(((h.from - 6.0 - s).max(s - h.from - h.long() - 2.0) / 12.0).clamp(0.0, 1.0)))
+        }
+        bits[i].kept = if c.parts[b.part.to_u64()].crowd { 0.0 } else { KEEP * free * still }
+        all.push(far * free * (turn.fract() * std.f32.TAU).sin())
+    }
+    all
+}
+
+/// How a line bends that runs `side` meters beside another, from what lies four meters before and behind.
+priv fn sway(side: Vec<f32>, i: u64) -> f32 { (side[i + 4] - 2.0 * side[i] + side[i - 4]) / 16.0 }
+
+priv fn wear_through(of: course.Course, mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set], marks: [f32]) {
+    let n = bits.len()
+    let lane: Vec<f32> = Vec.with_capacity(n)
+    let half: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let s = i.to_f32()
+        let b = bits[i]
+        let bend = line.at(s).bend
+        let hard = ease(((bend.abs() - 0.028) / 0.027).clamp(0.0, 1.0))
+        // Riders keep near the middle and lean a little toward the fast line.
+        let room = (b.wide * 0.5 - 0.7).max(0.12)
+        let mid = (0.35 * b.fast + 0.20 * drawn(MID, s / 33.0)).clamp(-room, room)
+        let wide = of.parts[b.part.to_u64()].earth + 0.30 * b.chop.max(ease(((bend.abs() - 0.010) / 0.022).clamp(0.0, 1.0))) + 1.25 * hard
+        for h in hop {
+            if h.throws() {
+                // Broad on the way up and at the lip, and a patch where everybody comes down.
+                let much = ((h.high - 0.30) / 0.04).clamp(0.0, 1.0)
+                let near = much * ease((1.0 - ((h.from + h.up * 0.7 - s).abs() - h.up * 0.45).max(0.0) / 4.5).max(0.0))
+                let land = much * ease((1.0 - (h.from + h.up + h.flat + h.down * 0.6 + 4.0 - s).abs() / 9.0).max(0.0))
+                wide = wide.max(wide + (2.1 - wide) * near).max(wide + (0.95 - wide) * land)
+            }
+        }
+        // Beside a rock the ground is trodden and stony.
+        for t in of.teeth { if t.past.abs() < 2.0 { wide = wide.max(0.95 * ease((1.0 - ((marks[t.mark] + t.after - s).abs() - t.long).max(0.0) / 9.0).max(0.0))) } }
+        for w in of.worked { wide = wide.max(w.3 * ease((1.0 - ((marks[w.0] + w.1 - s).abs() - w.2 * 0.6).max(0.0) / (w.2 * 0.4)).max(0.0))) }
+        lane.push(mid)
+        half.push(wide.min(b.wide + 0.4) * 0.5)
+    }
+    let swing = swings(of, mut bits, line, hop)
+    for i in 5..n - 5 {
+        let a: f32 = 0.0
+        let c: f32 = 0.0
+        for k in 0..11 {
+            a += lane[i + k - 5]
+            c += half[i + k - 5]
+        }
+        bits[i].bare = c / 11.0
+        let room = (bits[i].wide * 0.5 - bits[i].bare - 0.08).max(0.05)
+        bits[i].lane = (a / 11.0 + swing[i]).clamp(-room, room)
+        // Broken stone lies where rock is near: in the garden along the great wall, and at the foot of the one at the elbow.
+        let stony = ease(((bits[i].rough - 0.55) / 0.35).clamp(0.0, 1.0))
+        for t in of.teeth { if t.past.abs() < 2.0 { stony = stony.max(ease((1.0 - ((marks[t.mark] + t.after - i.to_f32()).abs() - t.long * 0.8).max(0.0) / 7.0).max(0.0))) } }
+        bits[i].stony = stony
+    }
+    // Behind a lip that throws, only a narrow way goes on: everybody is in the air there.
+    for h in hop {
+        if h.throws() && h.high > 0.34 {
+            for k in 1..16u64 {
+                let i = (h.from + h.up).to_u64() + k
+                bits[i].bare = bits[i].bare.min(0.36 + 0.10 * ease(k.to_f32() / 16.0))
+            }
+        }
+    }
+    for r in of.rims {
+        for i in 0..n { bits[i].rim = bits[i].rim.max(r.3 * ease((1.0 - ((marks[r.0] + r.1 - i.to_f32()).abs() - r.2 * 0.5).max(0.0) / (r.2 * 0.5)).max(0.0))) }
+    }
+    // Outside of every bend it is worn wider.
+    for i in 5..n - 5 { lane[i] = bits[i].lane }
+    for i in 9..n - 9 {
+        let turns = line.at(i.to_f32()).bend + sway(lane, i)
+        let much = ease(((turns.abs() - 0.003) / 0.010).clamp(0.0, 1.0))
+        bits[i].turns = turns
+        bits[i].bare += 0.08 * much
+        let most = bits[i].wide * 0.5 - 0.24
+        bits[i].lane = (lane[i] - if turns > 0.0 { 0.06 * much } else { -0.06 * much }).clamp(-most, most)
+    }
+}

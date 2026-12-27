@@ -1,0 +1,109 @@
+namespace choose
+
+const TALL: f32 = 390.0 / 844.0
+
+/// A finger that lands at one place and lifts at another. Answers whether somebody wants to ride.
+fn swipe(mut c: Choice, mut raw: stage.Raw, from: f32, to: f32) -> bool {
+    let begins = false
+    for (x, down) in [(from, true), (to, true), (to, false)] {
+        if down { raw.fingers([390.0, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0, 1.0, x, 500.0, 30.0]) } else { raw.fingers([390.0, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0]) }
+        if c.step(mut raw, false, TALL) { begins = true }
+        raw.touch.passed()
+    }
+    begins
+}
+
+fn settle(mut c: Choice, mut raw: stage.Raw) { for _ in 0..240 { let _ = c.step(mut raw, false, TALL) } }
+
+test "a push takes the line over and back, and never starts" {
+    let (c, raw) = (between(0, 1, 0), stage.Raw.none())
+    assert c.chosen() == 0 && c.other() == 1 && c.seam(TALL) > 0.7
+    assert !swipe(mut c, mut raw, 300.0, 150.0)
+    assert c.chosen() == 1
+    settle(mut c, mut raw)
+    assert c.over() == 1.0 && c.seam(TALL) < 0.3
+    assert !swipe(mut c, mut raw, 150.0, 300.0)
+    assert c.chosen() == 0
+}
+
+test "a tap on the place with little room chooses it, on the other it rides" {
+    let (c, raw) = (between(0, 1, 0), stage.Raw.none())
+    assert !swipe(mut c, mut raw, 370.0, 370.0)
+    assert c.chosen() == 1
+    settle(mut c, mut raw)
+    assert swipe(mut c, mut raw, 300.0, 300.0)
+    assert !swipe(mut c, mut raw, 20.0, 20.0)
+    assert c.chosen() == 0
+}
+
+test "arrows and a stick choose, one push at a time" {
+    let (c, raw) = (between(0, 1, 1), stage.Raw.none())
+    assert c.chosen() == 1 && c.other() == 0 && c.over() == 1.0
+    raw.key("ArrowLeft", true)
+    assert !c.step(mut raw, false, 1.8) && c.chosen() == 0
+    assert c.step(mut raw, true, 1.8)
+    let pad: [f32; 21] = [0.0; 21]
+    pad[stage.STICK_X] = 0.9
+    raw.controller(pad)
+    assert !c.step(mut raw, false, 1.8) && c.chosen() == 1
+    raw.key("ArrowLeft", false)
+    raw.key("ArrowLeft", true)
+    // The stick is still held over, and says nothing anew.
+    let _ = c.step(mut raw, false, 1.8)
+    assert c.chosen() == 0
+}
+
+test "the line stays behind when it is sent over, and is calm in the end" {
+    let (c, raw) = (between(0, 1, 0), stage.Raw.none())
+    raw.key("ArrowRight", true)
+    let most: f32 = 0.0
+    for _ in 0..400 {
+        let _ = c.step(mut raw, false, 1.8)
+        most = std.f32.max(most, std.f32.abs(c.line.off[8]))
+    }
+    assert most > 0.03 && std.f32.abs(c.line.off[8]) < 0.01
+}
+
+test "plates for the game and both trails fit into every shape of picture, clear of each other, of the edges and of the bars" {
+    for (wide, high, phone) in [(1672.0f32, 941.0f32, false), (1920.0f32, 1200.0f32, false), (1024.0f32, 768.0f32, false), (900.0f32, 900.0f32, false), (2560.0f32, 1080.0f32, false), (844.0f32, 390.0f32, true), (390.0f32, 844.0f32, true), (360.0f32, 640.0f32, true), (768.0f32, 1024.0f32, true), (1080.0f32, 1920.0f32, false), (390.0f32, 844.0f32, false)] {
+        let across = wide / high
+        let kept: [f32; 4] = if phone && wide > high { [0.0, 47.0 / high, 21.0 / high, 47.0 / high] } else if phone { [47.0 / high, 0.0, 34.0 / high, 0.0] } else { [0.0; 4] }
+        for over in [0.0f32, 0.5f32, 1.0f32] {
+            for times in [[false, false], [true, true]] {
+                let g = title.page(across, title.NAME, kept)
+                let r = rooms(across, kept, over, times, if phone { 0.0 } else { key_room(g) }, phone)
+                for a in [r.title, r.trail[0], r.trail[1]] { assert a.x >= kept[3] && a.x + a.wide <= across - kept[1] + 0.0001 && a.y >= kept[2] && a.y + a.high <= 1.0 - kept[0] + 0.0001 }
+                assert !r.title.meets(r.trail[0]) && !r.title.meets(r.trail[1])
+                if over != 0.5 { assert !r.trail[0].meets(r.trail[1]) }
+                // The list of keys lies at the foot of the chosen place, and clear of the other one.
+                if !phone && over != 0.5 {
+                    let long = title.NAME * key_size(g)
+                    let keys = words.Room { x: if below(across) { (g.edge + g.right - long) * 0.5 } else if over == 1.0 { g.right - long } else { g.edge }, y: g.low, wide: long, high: 0.092 * key_size(g) }
+                    assert !keys.meets(r.trail[0]) && !keys.meets(r.trail[1])
+                    if across < 1.0 { assert r.next + r.small * 1.2 < std.f32.min(r.trail[0].y, r.trail[1].y) }
+                }
+                let (bars, top) = title.bars(across)
+                assert r.title.x + r.title.wide <= bars || r.title.y >= top
+                // On every screen the name of the game is not lost, and that of a trail reads too.
+                assert r.title.wide > 0.14 * across && r.trail[0].wide > 0.13 * across
+                let on = if over == 1.0 { 1u64 } else { 0u64 }
+                if below(across) {
+                    for plate in r.trail { assert plate.y + plate.high < 0.195 }
+                    assert r.trail[1].x - (r.trail[0].x + r.trail[0].wide) > 15.0 * r.small
+                    if times[on] { assert r.next + r.small * 1.78 < r.best[on] }
+                } else if over != 0.5 { assert r.next + r.small * 1.78 < (if times[on] { r.best[on] } else { r.trail[on].y }) }
+            }
+        }
+    }
+}
+
+@tag("native")
+test "the sun falls on the side of the waiting bike that one sees, in every place" {
+    for i in 0..place.MANY {
+        let n = place.numbered(i)
+        let p = place.of(n)
+        let t = trail.make(move p.course)
+        let heading = if place.stand(n) is .Some(at) { at.heading } else { rivals.grid(t, rivals.YOU).heading }
+        assert title.sunny(place.day(n).sun, heading) > 0.5
+    }
+}

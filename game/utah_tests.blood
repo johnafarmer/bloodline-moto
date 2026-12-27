@@ -1,0 +1,208 @@
+namespace utah
+
+@budget(max_heap_allocs: 0)
+priv fn against(l: land.Land, mut r: ride.Ride, s: f32, side: f32) -> f32 {
+    solid.touch(l, mut r, trail.Near { along: s, side })
+}
+
+@tag("native")
+test "the gaps are open, the sandstone stops a wheel and there is room on both sides of the last fin" {
+    let l = works.make(all())
+    let t = l.trail
+    let r = ride.Ride.new(l, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 7)
+    for (s, side, hits) in [
+        (100.0f32, 1.0f32, true), (100.0, -1.0, true), (132.0, -1.0, false), (158.0, 1.0, false)
+    ] {
+        let p = t.at(s)
+        let off = side * (foot(p, s, side) - 0.1)
+        r.at = here(p, off, 0.8)
+        r.going = space.v3(-p.hz, 0.0, p.hx).times(side * 4.0)
+        assert (against(l, mut r, s, off) > 0.0) == hits
+    }
+    for (s, off, hits) in [
+        (t.mark(ARCH), 0.0f32, false), (t.mark(ARCH), -18.0, true), (t.mark(ARCH), 24.0, true),
+        (t.mark(PASS), 0.0, false), (t.mark(PASS), SPLIT - WIDTH, true), (t.mark(PASS), 4.65, false)
+    ] {
+        let p = t.at(s)
+        r.at = here(p, off, 0.8)
+        r.going = space.v3(-p.hz, 0.0, p.hx).times(if off < 0.0 { -4.0 } else { 4.0 })
+        assert (against(l, mut r, s, off) > 0.0) == hits
+    }
+    let roofs = city_plan.roofs(place.city(.Utah))
+    assert roofs.len() == 1
+    for (s, under) in [(t.mark(BEAM) - 200.0, false), (t.mark(BEAM) - 100.0, true), (t.mark(BEAM) + 90.0, false)] {
+        assert (city_plan.above(roofs, here(t.at(s), 0.0, 0.0)).1 > 0.0) == under
+    }
+}
+
+@tag("native")
+test "rock answers from both sides between the fins, from above under the arch, and past it the country is open" {
+    let l = works.make(all())
+    let arch = l.trail.mark(ARCH)
+    for (s, sides, over) in [(101.0f32, true, false), (629.0, true, false), (arch, true, true), (arch + 20.0, false, false), (arch + 60.0, false, false)] {
+        let p = l.trail.at(s)
+        let at = here(p, 0.0, 0.8)
+        let (left, right) = (l.walls.toward(at, p.hz, -p.hx), l.walls.toward(at, -p.hz, p.hx))
+        assert (left > 0.0 && right > 0.0) == sides && (left > 0.0 || right > 0.0) == sides
+        assert (l.walls.above(at).1 > 0.5) == over
+    }
+}
+
+@tag("native")
+test "the wide arc clears the stone and the direct line takes both steps" {
+    let t = trail.make(line())
+    let fast = rivals.way(t, 0.18, 0.05)
+    let short = rivals.way(t, 0.75, 0.0)
+    for k in -6i32..7 {
+        let s = t.fork + k.to_f32()
+        assert fast.side(s) > SPLIT + WIDTH + 1.0 && fast.side(s) < t.at(s).wide * 0.5
+        assert short.side(s) < SPLIT - WIDTH - 1.0
+    }
+    for k in [-9.0f32, 5.0] {
+        let s = t.fork + k
+        let p = t.at(s)
+        assert surface.cut(t, p, p.y, 0.0, s, short.side(s)).high > p.y + 0.2
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn band(l: land.Land, mut f: flock.Flock, speed: f32, gap: f32) -> u32 {
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    let landings: u32 = 0
+    let watching: u32 = 0
+    let above: u32 = 0
+    let close: u32 = 0
+    for i in 0..1100u32 {
+        let s = CROSSING - 86.0 + i.to_f32() * ride.STEP * speed
+        for (k, ahead) in [(0u64, gap), (rivals.YOU, 0.0f32)] {
+            let p = l.trail.at(s + ahead)
+            comers[k] = flock.Comer { at: here(p, 0.0, 0.8), going: space.v3(p.hx * speed, 0.0, p.hz * speed), here: true }
+        }
+        f.step(l, comers, i)
+        let last = f.all[4 + BAND.len() - 1]
+        if last.stop == 1 && last.leaps == 0.0 && last.looks.abs() > 0.8 { watching += 1 }
+        for sheep in f.all {
+            if sheep.landed { landings += 1 }
+            for c in comers {
+                if c.here && sheep.at.minus(c.at).flat(space.UP).long() <= 1.5 {
+                    assert sheep.at.y - c.at.y > 1.3
+                    above += 1
+                }
+            }
+        }
+        if s > CROSSING - 32.0 && s < CROSSING && f.crossing() > 0 { close += 1 }
+    }
+    assert landings == BAND.len().to_u32() * 3
+    assert watching > 30
+    if gap == 21.0 { assert above > 0 }
+    close
+}
+
+@tag("native")
+test "the bighorn clear both riders, land three times and take the same gaps on a second run" {
+    let l = works.make(all())
+    let (f, c, u) = (flock.none(), people.none(), burrow.none())
+    inhabitants(l, mut f, mut c, mut u)
+    for (speed, gap) in [(18.0f32, 25.0f32), (22.0, 13.0), (22.0, 21.0), (26.0, 42.0)] {
+        f.settle(2147483647)
+        let close = band(l, mut f, speed, gap)
+        if speed == 22.0 { assert close > 0 }
+        for i in 0..BAND.len() {
+            let at = bed(l.trail, low(BAND[i]))
+            assert f.all[i + 4].at.minus(at).long() < 0.001 && f.nearest(at).0 == 0.0
+        }
+        f.settle(2147483647)
+        assert band(l, mut f, speed, gap) == close
+    }
+}
+
+@tag("native")
+test "the ledges stand above the drawn sandstone under all four feet" {
+    let l = works.make(all())
+    let m = body.none()
+    mesa(mut m, l)
+    for row in BEDS { footing(m, l.trail, row) }
+    for b in BAND {
+        footing(m, l.trail, high(b))
+        footing(m, l.trail, launch(b))
+        footing(m, l.trail, catch_rock(b))
+        footing(m, l.trail, low(b))
+    }
+}
+
+priv fn footing(m: body.Bodies, t: trail.Trail, row: [f32; 5]) {
+    let at = bed(t, row)
+    for i in -2i32..=2 {
+        for j in -2i32..=2 {
+            assert earth(m, row[0] + i.to_f32() * 0.26, row[1] + j.to_f32() * 0.26).y < at.y
+        }
+    }
+}
+
+@tag("native")
+test "the ram follows a bike, the ewe clears two steps and the seated walker waves without moving" {
+    let l = works.make(all())
+    let (f, c, u) = (flock.none(), people.none(), burrow.none())
+    inhabitants(l, mut f, mut c, mut u)
+    f.settle(0)
+    c.settle()
+    u.settle(l)
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    let seat = c.all[2].at
+    let leaps: u32 = 0
+    for s in [215.0f32, 1678.0, 1861.0, 2074.0] {
+        let p = l.trail.at(s)
+        comers[rivals.YOU] = flock.Comer { at: here(p, 0.0, 0.8), going: space.v3(p.hx * 22.0, 0.0, p.hz * 22.0), here: true }
+        for i in 1..241u32 {
+            f.step(l, comers, i)
+            c.step(l, comers)
+            u.step(comers, rivals.YOU, i)
+            if f.all[3].landed { leaps += 1 }
+        }
+        if s == 1678.0 { assert f.all[1].looks.abs() > 0.15 }
+    }
+    assert leaps == 2 && f.all[3].at.minus(bed(l.trail, BEDS[4])).long() < 0.001
+    assert u.lizards[0].ran == 1 && u.lizards[0].runs(0.55).0.minus(u.lizards[0].path[0]).long() > 1.0
+    assert c.all[2].wave > 0.9 && c.all[2].at.minus(seat).long() < 0.001
+    u.settle(l)
+    assert u.lizards[0].ran == 0
+}
+
+@tag("native")
+test "the end of each fin and the slant of the arch stop the eye beside an opening" {
+    let l = works.make(all())
+    for (s, side) in [(122.0f32, -1.0f32), (142.0, -1.0), (154.0, 1.0), (166.0, 1.0), (199.0, -1.0), (431.0, -1.0)] {
+        let p = l.trail.at(s)
+        let at = here(p, side * (foot(p, s, side) + 2.0), 0.8)
+        assert l.walls.clear_for_eye(at, at, 0.62).minus(at).long() > 0.3
+    }
+    let p = l.trail.at(l.trail.mark(ARCH))
+    for x in [-18.0f32, 24.0] {
+        let at = here(p, x, 0.8)
+        at.z += x * 0.54 + 0.74 * (x / 8.3).sin()
+        assert l.walls.clear_for_eye(at, at, 0.62).minus(at).long() > 0.3
+    }
+}
+
+@tag("native")
+test "the tires meet the drawn steps of the rim and the trunks rooted there" {
+    let l = works.make(all())
+    let m = body.none()
+    mesa(mut m, l)
+    for s in [1560.0f32, 1910.0, 2269.0, 2275.0, 2930.0, 3635.0, 3683.0] {
+        for side in [3.7f32, 5.4, 7.5, 11.0] {
+            let at = earth(m, s + 0.19, side)
+            assert (ground.Ground.spot(l, at.x, at.z).height - at.y).abs() < 0.02
+        }
+    }
+    for (s, side) in [(2259.0f32, 4.4f32), (2266.0, 3.5), (3681.0, 4.0)] {
+        let trunk = earth(m, s, side).along(space.UP, 0.4)
+        assert l.walls.clear_for_eye(trunk, trunk, 0.62).minus(trunk).long() > 0.5
+    }
+    // The knees of the low junipers must leave room for a bike at the edge of the trail.
+    for s in [1241.5f32, 1242.0, 1242.5, 3680.5, 3681.0, 3681.5] {
+        let p = l.trail.at(s)
+        let edge = here(p, p.wide * 0.5, 0.8)
+        assert l.walls.clear_for_eye(edge, edge, 0.5) == edge
+    }
+}

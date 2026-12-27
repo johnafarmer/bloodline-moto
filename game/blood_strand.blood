@@ -1,0 +1,66 @@
+// Draws a strand of blood, `liquid.Strand`, straight up through a picture: thick and round, dark in its middle and ruby where light gets through its sides, with the sky and the sun on its
+// wet skin. Whoever wants one asks for `piece`, puts its places behind their own numbers, and calls `strand`.
+namespace blood_strand
+
+/// How many fours of numbers `places` fills.
+pub const FOURS: u64 = 9
+/// Half as thick as it runs by itself, in heights of the picture.
+pub const HALF: f32 = 0.0072
+
+/// What `strand` reads: where each place is and how thick, then where the strand hangs, how far it leans to the right from foot to head, how far its blood has run, and whether the picture is there.
+pub fn places(s: liquid.Strand, hangs: f32, leans: f32) -> [f32; 36] {
+    let n: [f32; 36] = [0.0; 36]
+    for i in 0..liquid.PLACES {
+        n[i * 2] = s.off[i]
+        n[i * 2 + 1] = s.thick[i]
+    }
+    n[32] = hangs
+    n[33] = leans
+    n[34] = s.run
+    n
+}
+
+/// Needs `uniform vec4 strand_of[9]`-like numbers under the name `STRAND`, which whoever uses it defines.
+pub fn piece() -> shade.Piece {
+    shade.piece("blood_strand", [sky.surface(), bike_blood.piece()], shade.Glsl"""
+        vec2 strand_place(int i) { i = clamp(i, 0, 15); vec4 v = STRAND(i / 2); return (i & 1) == 0 ? v.xy : v.zw; }
+        // Where the middle of the strand is at a height, how thick it is there, and how both change going up. All in heights of the picture.
+        void strand_at(float y, out float middle, out float half_, out float leans, out float swells) {
+          float t = clamp(y, 0.0, 1.0) * 15.0; int i = min(int(t), 14); float f = t - float(i);
+          vec2 a = strand_place(i - 1), b = strand_place(i), c = strand_place(i + 1), d = strand_place(i + 2);
+          vec2 p = 0.5 * (b * 2.0 + (c - a) * f + (a * 2.0 - b * 5.0 + c * 4.0 - d) * f * f + (b * 3.0 - a - c * 3.0 + d) * f * f * f);
+          vec2 q = 0.5 * ((c - a) + 2.0 * (a * 2.0 - b * 5.0 + c * 4.0 - d) * f + 3.0 * (b * 3.0 - a - c * 3.0 + d) * f * f) * 15.0;
+          vec4 all = STRAND(8);
+          middle = all.x + all.y * (y - 0.5) + p.x; leans = all.y + q.x;
+          // Small drops run down on it, faster than the strand itself, and stretch as they go.
+          float r = (y + all.z * 1.6) * 6.5, id = floor(r), h = fract(r), big = chance(ivec2(int(id), 5)), drop = 0.0, grows = 0.0;
+          if (big > 0.45) { float u = (h - 0.36) / (h < 0.36 ? 0.20 : 0.36); drop = exp(-u * u * 3.0) * (big - 0.45) * 1.5; grows = drop * -6.0 * u / (h < 0.36 ? 0.20 : 0.36) * 6.5; }
+          half_ = $HALF * (p.y + drop); swells = $HALF * (q.y + grows);
+        }
+        // `at` is a place in the picture, in heights, from its lower left corner. Answers how far it is from the middle of the strand in halves of its thickness, less than 0 on the left, and the skin there.
+        float strand_near(vec2 at, out vec3 skin) {
+          float middle, half_, leans, swells; strand_at(at.y, middle, half_, leans, swells);
+          float d = (at.x - middle) / sqrt(1.0 + leans * leans) / half_, r = clamp(d, -1.0, 1.0);
+          vec3 n = vec3(r, -r * leans, sqrt(max(1.0 - r * r, 0.0)));
+          // Where it swells its skin looks up or down.
+          n.y -= swells * 1.2;
+          skin = normalize(n + vec3(0.0, 0.0, 0.02));
+          return d;
+        }
+        // The light of it. `right`, `up` and `back` are the ways of the picture in the world, `way` goes from the eye to this place, `behind` is the light of what stands behind it.
+        vec3 strand_light(vec2 at, float d, vec3 skin, vec3 right, vec3 up, vec3 back, vec3 way, vec3 behind) {
+          vec3 n = normalize(right * skin.x + up * skin.y + back * skin.z), toward = -normalize(way);
+          float face = max(dot(n, toward), 0.0), run = at.y + STRAND(8).z;
+          // Long veils go down with it, and between them it is clearer.
+          float veil = veils(vec2(d * 0.012 + 3.0, run * 0.30), 0.0);
+          float through = pow(1.0 - face, 1.5), ruby = 0.42 + 0.75 * through + 0.35 * veil + 0.45 * max(dot(-n, sun.xyz), 0.0);
+          vec3 c = blood_deep(ruby, 1.0, 1.0) * 1.25 + behind * vec3(0.55, 0.012, 0.010) * through;
+          vec3 h = normalize(sun.xyz + toward);
+          float edge = 0.028 + 0.972 * pow(1.0 - face, 5.0);
+          c += min(sky(reflect(-toward, n)), vec3(1.6)) * vec3(0.55, 0.30, 0.26) * edge * 0.5;
+          // One bright line where the sun lies on its round side, broken where it swells, and a window of sky beside it.
+          c += SUNLIGHT * pow(max(dot(n, h), 0.0), 260.0) * 1.6 + vec3(0.75, 0.86, 1.0) * smoothstep(0.17, 0.0, abs(skin.x + 0.42)) * smoothstep(-0.10, 0.45, skin.y) * 0.95;
+          return c;
+        }
+        """)
+}

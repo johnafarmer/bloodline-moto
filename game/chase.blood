@@ -1,0 +1,125 @@
+// The view over the rider. Follow the way the wheels go, fly a little less high and look a little farther round each bend.
+namespace chase
+
+const STEP: f32 = ride.STEP
+const CHANGE: u32 = 40
+
+@derive(Copy)
+pub struct Frame {
+    pub at: space.V3 = space.ZERO
+    pub turn: space.Turn = space.STILL
+    /// How far out of the saddle, and how much of the longer reach, each from zero to one.
+    pub out: f32 = 0.0
+    pub far: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Camera {
+    pub now: Frame = Frame {}
+    pub was: Frame = Frame {}
+    view: settings.View = .Saddle
+    from: Frame = Frame {}
+    age: u32 = CHANGE
+    heading: f32 = 0.0
+    lead: f32 = 0.0
+    lean: f32 = 0.0
+    slope: f32 = 0.0
+    gas: f32 = 0.0
+    target: space.V3 = space.ZERO
+    give: space.V3 = space.ZERO
+    pitch: f32 = 0.0
+    ready: bool = false
+}
+
+fn Camera.change(mut c: Camera, view: settings.View) {
+    if view != c.view {
+        c.from = c.now
+        c.view = view
+        c.age = 0
+    }
+    c.age = if c.ready { std.num.min(c.age + 1, CHANGE) } else { CHANGE }
+    let t = std.f32.smoothstep(0.0, CHANGE.to_f32(), c.age.to_f32())
+    c.now.out = std.f32.lerp(c.from.out, if view == .Saddle { 0.0 } else { 1.0 }, t)
+    // Keep the longer reach all the way back into the saddle.
+    c.now.far = if view == .Saddle { c.from.far } else { std.f32.lerp(c.from.far, if view == .Far { 1.0 } else { 0.0 }, t) }
+}
+
+/// The horizon is steady through a wheelie or a jump. The rider turns at once, the eye takes a little longer.
+fn Camera.follow(mut c: Camera, p: ride.Pose, fall: rider_fall.Fall, slope: f32, bend: f32) {
+    let at = if fall.off { fall.middle() } else { p.at }
+    if !c.ready || c.was.out == 0.0 {
+        c.heading = p.heading
+        c.slope = slope
+        c.target = at
+    }
+    if !fall.off {
+        let way = if p.speed > 2.0 { ride.heading_of(p.going) } else { p.heading }
+        let angle = ride.wrapped(way - c.heading)
+        c.heading = ride.wrapped(c.heading + (angle * 15.0).clamp(-3.1, 3.1) * STEP)
+    }
+    c.lead = ride.ease(c.lead, if fall.off { 0.0 } else { (bend * 0.26 + p.lean * 0.036).clamp(-0.115, 0.115) }, 9.0)
+    c.lean = ride.ease(c.lean, if fall.off { 0.0 } else { p.lean.clamp(-1.0, 1.0) * 0.066 }, 9.0)
+    c.slope = ride.ease(c.slope, slope, 5.0)
+    c.gas = ride.ease(c.gas, p.throttle, 5.0)
+    // Let the rider rise in the picture. After a fall, cover the distance back to the bike without a cut.
+    let to = at.minus(c.target)
+    to.y = std.f32.lerp(-c.slope * p.speed * STEP, to.y, if p.airborne || fall.off { 0.065 } else { 0.19 })
+    c.target = c.target.plus(ride.capped(to, 47.0 * STEP))
+}
+
+pub fn Camera.step(mut c: Camera, l: land.Land, along: f32, p: ride.Pose, fall: rider_fall.Fall, saddle: eye.Look, bend: f32, view: settings.View, paused: bool = false) {
+    if paused && c.view == view && c.age == CHANGE { return }
+    c.was = c.now
+    c.change(view)
+    if c.now.out == 0.0 {
+        c.saddle(l, p, saddle)
+        return
+    }
+    if !paused || c.was.out == 0.0 { c.follow(p, fall, l.trail.at(along).fall.clamp(-0.25, 0.55), bend) }
+    let narrow = if l.place() is .Utah { 1.0 - std.f32.smoothstep(0.0, 70.0, along - l.trail.mark(utah.ARCH)) } else { 0.0 }
+    let back = (3.50 + 3.20 * c.now.far + 0.32 * c.gas) * (1.0 - 0.14 * narrow)
+    let up = 0.45 + back * (0.36 + 0.045 * c.now.far + c.slope)
+    let aim = c.target.along(ride.way_of(c.heading), -back).along(space.UP, up)
+    // Reach full height a little before full distance, to pass above the helmet.
+    let t = c.now.out
+    let want = saddle.at.toward(aim, t).along(space.UP, 1.35 * t * (1.0 - t))
+    let out = clear(l, along, c.target, want.plus(c.give.times((1.0 - 8.0 * STEP) * t)))
+    // Follow a return to the trail without a jump, including when a tree lies between the two positions.
+    out = if c.was.out == 1.0 && t == 1.0 { follow_clear(l, c.was.at, out, 45.0) } else { guard(l, out) }
+    c.give = out.minus(want)
+    c.now.at = out
+    let pitch = 0.382 - std.f32.atan2(up + 0.68 - c.slope * 0.7, back - 0.7)
+    if !c.ready || c.was.out == 0.0 { c.pitch = pitch }
+    c.pitch = ride.ease(c.pitch, pitch, 12.0)
+    c.now.turn = ride.turned(c.heading + c.lead, c.pitch, c.lean)
+    if c.was.out == 1.0 && t == 1.0 {
+        let turn = c.now.turn.after(c.was.turn.back())
+        let length = 2.0 * space.v3(turn.x, turn.y, turn.z).long()
+        if length > 3.35 * STEP { c.now.turn = c.was.turn.toward(c.now.turn, 3.35 * STEP / length) }
+    }
+    if !c.ready { c.was = c.now }
+    c.ready = true
+}
+
+/// In a wide picture keep the rear tire clear of the lower edge. On a phone let the extra sky and ground lie on either side of the rider.
+pub fn Camera.look(c: Camera, saddle: eye.Look, between: f32, across: f32) -> eye.Look {
+    let t = c.out(between)
+    if t == 0.0 {
+        if !c.ready { return saddle }
+        let at = c.was.at.toward(c.now.at, between)
+        if at == saddle.at { return saddle }
+        return eye.Look { at, going: c.now.at.minus(c.was.at).times(1.0 / STEP), ..saddle }
+    }
+    let turn = c.was.turn.toward(c.now.turn, between)
+    let lens = saddle.high(across)
+    let framed = turn.after(ride.turned(0.0, ((lens - 1.08) * 0.32).min(0.045), 0.0))
+    let spin = c.now.turn.after(c.was.turn.back())
+    let speed = c.now.at.minus(c.was.at).times(1.0 / STEP)
+    eye.Look {
+        at: c.was.at.toward(c.now.at, between), turn: saddle.turn.toward(framed, t),
+        going: speed, spin: saddle.spin.toward(space.v3(spin.x, spin.y, spin.z).times(if spin.w < 0.0 { -2.0 / STEP } else { 2.0 / STEP }), t),
+        ..saddle
+    }
+}
+
+pub fn Camera.out(c: Camera, between: f32) -> f32 { std.f32.lerp(c.was.out, c.now.out, between) }

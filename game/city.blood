@@ -1,0 +1,318 @@
+// The city, drawn: real houses near the trail, their outlines farther off, and pictures of whole districts far away.
+namespace city
+
+const NEAR: u32 = 300
+const DARK: u32 = 301
+const BAKE: u32 = 302
+const FAR: u32 = 303
+pub const PLAIN: u32 = 304
+const EACH_NEAR: u32 = 390
+const EACH_FAR: u32 = 391
+const FAR_MESH: u32 = 380
+/// All districts in all three sizes of detail lie in one mesh, one after another.
+const MESH: u32 = 300
+const CORNERS: u32 = 3000
+const FACES: u32 = 3100
+const COLORS: u32 = 300
+const WAYS: u32 = 301
+const BAKED: u32 = 300
+
+const KINDS: u32 = city_district.KINDS
+/// Edges have no picture of their own.
+const PICTURES: u32 = city_district.EDGES
+/// How far each size of detail reaches, in meters. The tops of beams keep their roofs much farther, because there the city stands against the sky and the valley.
+const REACH: [f32; 3] = [430.0, 1400.0, 3400.0]
+const REACH_TOPS: f32 = 7000.0
+/// A district is drawn in one of four classes: close enough for the near pass, and the three sizes of detail.
+const CLASSES: u32 = 4
+/// Words for each district: three for its place, two for its turn, one for what it is, one for how it bends.
+const EACH: u32 = 7
+const MOST: u64 = 40000
+const POINTS: u32 = 256
+/// The eye may move so many meters, or turn so far, before the districts are sorted again.
+const MOVED: f32 = 5.0
+const TURNED: f32 = 0.9985
+
+/// A stretch of the one mesh.
+@derive(Copy)
+struct Part {
+    first: u32
+    count: u32
+}
+
+pub struct City {
+    near: Vec<city_plan.Tile>
+    /// How many districts at the end of the list belong only to the stand.
+    valley: u64
+    far: u32
+    corners: Vec<u32>
+    faces: Vec<u32>
+    parts: Vec<Part>
+    /// What is drawn, sorted by class and district: first and count of each, and the numbers of all.
+    first: Vec<u32>
+    count: Vec<u32>
+    size: Vec<u32>
+    each: Vec<u32>
+    baked: bool
+    /// Where the eye was and looked when the districts were sorted.
+    eye: space.V3
+    ahead: space.V3
+    sorted: bool
+    /// This place has no city: nothing of it is made or drawn.
+    none: bool
+}
+
+pub fn blank() -> City { City { near: [], valley: 0, far: 0, corners: [], faces: [], parts: [], first: [], count: [], size: [], each: [], baked: false, eye: space.ZERO, ahead: space.ZERO, sorted: false, none: true } }
+
+/// How many short pieces the making is cut into.
+pub const PIECES: u32 = 14
+
+/// `houses` are the pieces that paint them. Without any no city is made: the place draws its streets as bodies, or has none.
+pub fn programs(mut book: shade.Book, houses: [shade.Piece]) needs { stage.Card } {
+    if houses.len() == 0 { return }
+    for p in houses { book.fill(p.clone()) }
+    city_look.make(mut book, NEAR, DARK, BAKE, FAR)
+}
+
+/// The paint for machines that cannot keep up. Made when it is needed and not before.
+pub fn thrift(mut book: shade.Book) needs { stage.Card } { city_look.thrift(mut book, PLAIN) }
+
+/// Domes, spires and cathedrals cut the skyline even when the street itself is a flat picture.
+fn landmark(kind: u32) -> bool {
+    kind == city_district.GREAT_TOP || kind == city_district.GREAT_UNDER || kind == city_district.UNDERS || kind == city_district.UNDERS + 5 || kind == city_district.UNDERS + 6
+}
+
+fn promenade(kind: u32) -> bool {
+    kind == city_district.CORNICE || kind == city_district.CORNICE + 1 || kind >= city_district.BELLS && kind < city_district.HAUNCH
+}
+
+fn buildings(p: city_plan.Plan) -> Vec<city_plan.Tile> {
+    let near = p.near.clone()
+    // The plots on an edge come in order. A turn, a gap or the end of the edge starts a new street.
+    let start: u64 = 0
+    for i in 0..near.len() {
+        let t = near[i]
+        // The inside of an arch has a different flight of streets for each slope.
+        // The curve is already in the stonework. Keep the walls and roofs square.
+        if t.bent.0 == city_plan.BENT && t.kind < city_district.EDGES && !landmark(t.kind) {
+            let down = -t.turn.apply(space.UP).y
+            if down > 0.0 {
+                let part = (std.f32.asin(down) * city_plan.PIECES.to_f32() / std.f32.HALF_PI).to_u32()
+                near[i].kind = city_district.HAUNCH + part
+                near[i].bent = (0.0, 0.0)
+                near[i].open = 0.47 - 0.15 * down
+            }
+        }
+        if !promenade(t.kind) { continue }
+        let along = t.turn.apply(space.RIGHT).cross(space.UP)
+        let step = if t.bent.0 == 1.0 && t.bent.1 > 0.0 { t.bent.1 } else { 1.0 }
+        let previous = t.at.along(along, -city_district.SIZE * step)
+        if i == 0 || !promenade(near[i - 1].kind) || previous.minus(near[i - 1].at).long() > 0.1 { start = i }
+        near[i].kind = city_quarters.skyline(near[start].luck, (i - start).to_u32(), t.kind)
+    }
+    for t in p.far { if landmark(t.kind) { near.push(t) } }
+    near
+}
+
+pub fn make(mut c: City, of: place.Name, piece: u32) needs { stage.Card } {
+    if piece == 0 {
+        if place.houses(of).len() == 0 { c.none = true; return }
+        let p = place.plan(of)
+        c.none = p.solids.len() == 0
+        if c.none { return }
+        let words: Vec<u32> = Vec.with_capacity<u32>((p.far.len() + p.near.len()) * EACH.to_u64())
+        for t in p.far { if !landmark(t.kind) { push(mut words, t) } }
+        for t in p.near { if t.kind < PICTURES && !landmark(t.kind) { push(mut words, t) } }
+        c.far = words.len().to_u32() / EACH
+        stage.Card.words(EACH_FAR, stage.VERTICES, words)
+        c.near = buildings(p)
+        let valley = buildings(if of == .Utah { utah.valley_street() } else { dolomites.valley_street() })
+        c.valley = valley.len()
+        for tile in valley { c.near.push(tile) }
+        c.corners = Vec.with_capacity<u32>(1200000)
+        c.faces = Vec.with_capacity<u32>(500000)
+        c.parts = []
+        c.first = [0 for _ in 0..KINDS * CLASSES]
+        c.count = [0 for _ in 0..KINDS * CLASSES]
+        c.size = [0 for _ in 0..c.near.len()]
+        c.each = [0 for _ in 0..MOST * EACH.to_u64()]
+        stage.Card.room(EACH_NEAR, stage.VERTICES, MOST.to_u32() * EACH * 4)
+        for id in [COLORS, WAYS] { stage.Card.picture(id, stage.RGBA8, stage.SMOOTH + stage.SIZES + stage.SLANT, POINTS, POINTS, PICTURES, 0) }
+        stage.Card.picture(WAYS + 1, stage.DEPTH, 0, POINTS, POINTS, 0, 1)
+        for k in 0..PICTURES { stage.Card.target(BAKED + k, [COLORS, k, 0, WAYS, k, 0], [WAYS + 1, 0, 0]) }
+        c.baked = false
+        c.sorted = false
+        return
+    }
+    if c.none { return }
+    // All districts, some at a time.
+    let all = KINDS * 3
+    for i in (piece - 1) * all / (PIECES - 1)..piece * all / (PIECES - 1) { mesh(mut c, of, i % KINDS, i / KINDS) }
+    if piece + 1 == PIECES { upload(mut c) }
+}
+
+fn mesh(mut c: City, of: place.Name, kind: u32, plain: u32) {
+    let s = place.district(of, kind, plain)
+    let before = (c.corners.len() / city_build.CORNER).to_u32()
+    c.parts.push(Part { first: c.faces.len().to_u32(), count: s.faces.len().to_u32() })
+    for i in 0..s.corners.len() { c.corners.push(s.corners[i]) }
+    for i in 0..s.faces.len() { c.faces.push(s.faces[i] + before) }
+}
+
+/// Hands everything over and keeps nothing.
+fn upload(mut c: City) needs { stage.Card } {
+    stage.Card.words(CORNERS, stage.VERTICES, c.corners)
+    stage.Card.words(FACES, stage.FACES, c.faces)
+    c.corners = []
+    c.faces = []
+}
+
+/// How the meshes lie, before they are made: what `warm` needs.
+pub fn begin() needs { stage.Card } {
+    let far = stage.Layout.new()
+    lay(mut far, EACH_FAR)
+    far.make(FAR_MESH, 0)
+    let l = stage.Layout.new()
+    l.corner(0, CORNERS, 4, stage.F16, 20, 0)
+    l.corner(1, CORNERS, 4, stage.TENS, 20, 8)
+    l.corner(2, CORNERS, 2, stage.F16, 20, 12)
+    l.corner(3, CORNERS, 4, stage.U8, 20, 16)
+    lay(mut l, EACH_NEAR)
+    l.make(MESH, FACES)
+}
+
+fn lay(mut l: stage.Layout, buffer: u32) {
+    l.each(5, buffer, 3, stage.F32, EACH * 4, 0)
+    l.each(6, buffer, 4, stage.I16_NORMAL, EACH * 4, 12)
+    l.each(7, buffer, 4, stage.U8, EACH * 4, 20)
+    l.each(8, buffer, 2, stage.F16, EACH * 4, 24)
+}
+
+fn short(v: f32) -> u32 { std.f32.round(std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i32().to_u32() & 65535 }
+
+fn word(t: city_plan.Tile, i: u32) -> u32 {
+    match i {
+        0 => t.at.x.to_bits(),
+        1 => t.at.y.to_bits(),
+        2 => t.at.z.to_bits(),
+        3 => short(t.turn.x) | short(t.turn.y) << 16,
+        4 => short(t.turn.z) | short(t.turn.w) << 16,
+        5 => t.kind | (t.open * 255.0).to_u32() << 8 | (t.luck & 16383) << 16 | (if t.near { 1u32 } else { 0u32 }) << 31 | (if t.twice { 1u32 } else { 0u32 }) << 30,
+        _ => stage.halves(t.bent.0, t.bent.1),
+    }
+}
+
+fn push(mut words: Vec<u32>, t: city_plan.Tile) { for i in 0..EACH { words.push(word(t, i)) } }
+
+/// How far a district is drawn as a shape. Beyond that it is a picture.
+fn reach(kind: u32) -> f32 {
+    let rim = promenade(kind) || kind == city_district.KEEL || kind == city_district.KEEL + 1
+    if kind < city_district.SIDES || kind == city_district.GREAT_TOP || kind == city_district.LOOKOUT || rim { REACH_TOPS } else { REACH[2] }
+}
+
+/// From below, the near edge and the tallest towers still stand clear of the street.
+fn visible(t: city_plan.Tile, d: space.V3) -> bool {
+    if t.bent.0 > 9000.0 || d.dot(t.turn.apply(space.UP)) < 85.0 { return true }
+    t.kind == city_district.GREAT_TOP || t.kind == city_district.LOOKOUT || promenade(t.kind) && d.dot(t.turn.apply(space.RIGHT)) < 0.0
+}
+
+/// Chooses how much detail every district near the trail gets for this eye, and sorts them. `all` takes them all, as the sun does.
+fn sort(mut c: City, ridge: land_ridge.Ridge, s: light.Seen, all: bool) {
+    let many = (KINDS * CLASSES).to_u64()
+    let back = s.look.back()
+    // A little wider than the picture, because it stays while the eye turns.
+    let up = std.f32.tan(s.high * 0.5) + 0.07
+    let aside = std.f32.tan(s.high * 0.5) * s.across + 0.07
+    // A machine that cannot keep up sees the finer sizes only nearer by.
+    let coarse: f32 = if s.plain < 2 { 1.0 } else if s.plain < pace.PLAINER { 1.8 } else { 3.0 }
+    // From the high stand only the far valley is in the view. A street
+    // above the start would stand between the plate and the mountains.
+    let edge = c.near.len() - c.valley
+    let (begin, end) = if !all && s.cover { (edge, c.near.len()) } else { (0u64, edge) }
+    for i in 0..many { c.count[i] = 0 }
+    for i in begin..end {
+        let t = c.near[i]
+        let d = t.at.minus(s.eye)
+        let far = d.long()
+        let class: u32 = CLASSES
+        if all {
+            // Only what can throw shade into the sun's picture. It lies askew to the map, so there is some room around it.
+            if std.f32.abs(t.at.x - light.WORLD_MIDDLE.x) < 5400.0 && std.f32.abs(t.at.z - light.WORLD_MIDDLE.z) < 5400.0 { class = 3 }
+        } else if far < reach(t.kind) || landmark(t.kind) {
+            // Only the double squares and the high bells need the wider margin.
+            let round: f32 = if t.kind >= city_district.GREAT && t.kind < city_district.EDGES || t.kind == city_district.BELLS || t.kind == city_district.TOWER { 125.0 } else { 80.0 }
+            let e = back.apply(d)
+            // Out of the picture, or looking away.
+            if std.f32.abs(e.x) + e.z * aside < round * 1.5 && std.f32.abs(e.y) + e.z * up < round * 1.5 && visible(t, d) && !ridge.hides(t.at.x, t.at.z, t.at.y + round * 2.0 + MOVED, round + MOVED) {
+                class = if far < light.NEAR_ENDS + round { 0 } else if far * coarse < REACH[0] + round - 80.0 { 1 } else if far * coarse < REACH[1] { 2 } else { 3 }
+            }
+        }
+        c.size[i] = if class == CLASSES { std.u32.MAX } else { class * KINDS + t.kind }
+        if class < CLASSES { c.count[c.size[i].to_u64()] += 1 }
+    }
+    let at: u32 = 0
+    for i in 0..many {
+        c.first[i] = at
+        at += c.count[i]
+        c.count[i] = 0
+    }
+    for i in begin..end {
+        if c.size[i] == std.u32.MAX { continue }
+        let k = c.size[i].to_u64()
+        let spot = c.first[k] + c.count[k]
+        if spot.to_u64() >= MOST { continue }
+        c.count[k] += 1
+        for w in 0..EACH { c.each[(spot * EACH + w).to_u64()] = word(c.near[i], w) }
+    }
+}
+
+/// Once, before anything else: the pictures of all districts.
+pub fn bake(mut c: City, mut l: stage.List) {
+    if c.none || c.baked { return }
+    c.baked = true
+    for k in 0..PICTURES {
+        let part = c.parts[(KINDS + k).to_u64()]
+        l.pass(BAKED + k, stage.COLOR + stage.DEEP)
+        l.how(stage.TEST + stage.WRITE)
+        l.draw(BAKE, MESH, part.first, part.count, 0, 0, [1.0 / city_district.half(k), 0.0, 0.0, 0.0])
+    }
+    l.shrink(COLORS)
+    l.shrink(WAYS)
+}
+
+/// One corner of a house, for `scene.warm`: its shade, or itself and a far one.
+pub fn warm(mut l: stage.List, dark: bool) {
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.SOLID })
+    l.draw(if dark { DARK } else { NEAR }, MESH, 0, 3, 0, 1, [])
+    let none: [f32; 8] = [0.0; 8]
+    if !dark { l.draw(FAR, FAR_MESH, 0, 3, 0, 1, none) }
+}
+
+pub fn draw(mut c: City, ridge: land_ridge.Ridge, mut l: stage.List, pass: u32, s: light.Seen) {
+    if c.none || pass != light.SUN_WORLD && pass != light.FAR && pass != light.NEAR { return }
+    let dark = pass == light.SUN_WORLD
+    let ahead = s.look.apply(space.AHEAD)
+    if dark || pass == light.FAR && (!c.sorted || s.eye.minus(c.eye).long() > MOVED || ahead.dot(c.ahead) < TURNED) {
+        sort(mut c, ridge, s, dark)
+        c.sorted = !dark
+        c.eye = s.eye
+        c.ahead = ahead
+        let last = (KINDS * CLASSES - 1).to_u64()
+        let many = std.num.min((c.first[last] + c.count[last]).to_u64(), MOST)
+        l.fill_words(EACH_NEAR, 0, c.each[0..many * EACH.to_u64()])
+    }
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.SOLID })
+    // In the near pass only what is close enough to reach into it.
+    for class in 0..if pass == light.NEAR { 1u32 } else { CLASSES } {
+        for kind in 0..KINDS {
+            let k = (class * KINDS + kind).to_u64()
+            let part = c.parts[(std.num.max(class, 1) - 1).to_u64() * KINDS.to_u64() + kind.to_u64()]
+            if c.count[k] > 0 { l.draw(if dark { DARK } else if s.plain < pace.PLAINER { NEAR } else { PLAIN }, MESH, part.first, part.count, c.first[k], c.count[k], []) }
+        }
+    }
+    if pass == light.FAR && !s.cover {
+        l.bind(0, COLORS)
+        l.bind(1, WAYS)
+        l.draw(FAR, FAR_MESH, 0, 6, 0, c.far, [c.eye.x, c.eye.y, c.eye.z, REACH[2], REACH_TOPS, 0.0, 0.0, 0.0])
+    }
+}

@@ -1,0 +1,32 @@
+// The beat is felt by the bike and heard once, even when there are several steps to a picture.
+namespace world
+
+fn beat(mut w: World) {
+    w.fun.step(w.race, w.seed, w.pose, w.posed.phase is .Falling && w.pose.phase is .Returning, w.near.along, w.land[0].trail.length())
+    if !(w.race.phase is .Riding) { w.strand.step(0.0, -1.0, STEP) }
+    w.pulsed = w.pulse.flow()
+    match w.race.phase {
+        .Waiting => w.pulse.heart.step(1.0, STEP),
+        .Counting => w.pulse.count(w.race.clock),
+        _ => w.pulse.step(w.pose, w.ride.boost.on, w.ride.boost.reserve()),
+    }
+    if w.pulse.heart.struck { w.beaten = if w.race.phase is .Counting { 1.0 } else { 0.7 } }
+}
+
+/// The bike as the eye goes round it.
+fn parked(w: World, between: f32) -> bike_whole_move.Stance {
+    let s = bike_whole_ride.stance(w.pose, 0, tank(w), false)
+    bike_whole_move.Stance {
+        unseen: w.flags & STILL != 0, flow: w.pulsed.mix(w.pulse.flow(), between), turn: s.turn.after(space.turn(space.AHEAD, -0.048)),
+        steer: -0.41, look: 0.0, blood: space.UP, rider: false, stand: 1.0, ..s
+    }
+}
+
+/// Where the last drop lands, on the trail ahead.
+fn lead(w: World, eye: space.V3) -> space.V3 {
+    let t = w.land[0].trail.at(46.0)
+    let side = if w.set.line is .Full { w.line.at(46.0).side } else { 0.0 }
+    let x = t.x - t.hz * side
+    let z = t.z + t.hx * side
+    space.v3(x, ground.Ground.spot(w.land[0], x, z).height + 0.06, z).minus(eye)
+}

@@ -1,0 +1,436 @@
+// The town on the side of a beam: streets above each other on ledges, great arches, gardens, stairs and towers. Each is a square of 64 m, or of 128 m for the
+// great ones. They are put together on a wall: x goes along it, y up from its foot, and z out of it, over the valley.
+namespace city_walls
+
+/// The last six are variations on the towns along the wall.
+pub const MANY: u32 = 18
+const HALF: f32 = 32.0
+/// How far the main street at the foot of a square sticks out.
+const STREET: f32 = 20.0
+
+/// The wall of a square that is `half` to each side, standing on its lower edge.
+fn wall(half: f32) -> city_build.Spot { city_build.Spot { at: space.v3(0.0, 0.0, half), side: space.RIGHT, up: space.v3(0.0, 0.0, -1.0), front: space.UP } }
+
+@inline
+fn roll(mut luck: u32, from: f32, to: f32) -> f32 { from + (to - from) * parts.next(mut luck) }
+
+fn stuff(kind: u32, luck: u32, low: f32, high: f32) -> city_build.Stuff { city_build.Stuff { kind, luck, low, high } }
+
+/// The older houses stand at the back, in the shade of their neighbors.
+fn ground(mut s: city_build.Shape, half: f32) {
+    let w = wall(half)
+    s.quad(w.point(-half, 0.0, 0.0), w.point(half, 0.0, 0.0), w.point(half, half * 2.0, 0.0), w.point(-half, half * 2.0, 0.0), 0.0, 0.0, stuff(city_build.GRAND, 3, 0.14, 0.19))
+}
+
+pub fn make(mut s: city_build.Shape, kind: u32, mut luck: u32) {
+    s.backed = true
+    ground(mut s, HALF)
+    let w = wall(HALF)
+    match kind {
+        0 | 12 => town(mut s, w, [CASCADE, CASCADE, CASCADE], mut luck),
+        1 | 13 => town(mut s, w, [CASCADE, PALAZZO, GROVE], mut luck),
+        2 | 14 => town(mut s, w, [PALAZZO, CASCADE, PALAZZO], mut luck),
+        3 => town(mut s, w, [GROVE, VILLA, GROVE], mut luck),
+        15 => court(mut s, w, mut luck),
+        4 => viaduct(mut s, w, false, mut luck),
+        5 => viaduct(mut s, w, true, mut luck),
+        6 => vineyard(mut s, w, mut luck),
+        7 => cliff(mut s, w, mut luck),
+        8 => stair(mut s, w, mut luck),
+        9 | 16 => towers(mut s, w, mut luck),
+        10 | 17 => town(mut s, w, [CASCADE, VAULT, VILLA], mut luck),
+        _ => galleries(mut s, w, mut luck),
+    }
+}
+
+// What fills a part of a wall from its street up to the next.
+const CASCADE: u32 = 0
+const PALAZZO: u32 = 1
+const GROVE: u32 = 2
+const VILLA: u32 = 3
+const VAULT: u32 = 4
+
+/// The street at the foot of a square, on arches, with its trees and what falls over its edge.
+fn street(mut s: city_build.Shape, w: city_build.Spot, half: f32, mut luck: u32) {
+    s.ledge(w, half, STREET, 6.4, city_build.STREET, stuff(city_build.ARCADE, luck >> 9, 0.30, 0.75))
+    // A wall to lean on, and trees along it.
+    if s.plain < 2 { s.quad(w.point(-half, 0.0, STREET + 0.05), w.point(half, 0.0, STREET + 0.05), w.point(half, 1.0, STREET + 0.05), w.point(-half, 1.0, STREET + 0.05), 0.0, 0.0, stuff(city_build.STONE, 200, 0.9, 1.0)) }
+    // A projecting cornice above the arcade leads the eye along the street.
+    s.ledge(w.moved(0.0, -0.5, STREET - 0.1), half, 1.4, 1.2, city_build.STREET, stuff(city_build.LIMESTONE, 220, 0.65, 1.0))
+    let many = (half * 0.16).to_u32()
+    for i in 0..many {
+        parts.next(mut luck)
+        if luck >> 11 & 3 != 0 { s.tree(w.moved((i.to_f32() + 0.5) / many.to_f32() * 2.0 * half - half + roll(mut luck, -3.0, 3.0), 0.0, STREET - 1.6), roll(mut luck, 2.0, 3.0), luck >> 9, 0.95) }
+    }
+    for _ in 0..3 {
+        let wide = roll(mut luck, 4.0, 11.0)
+        s.hang(w.moved(roll(mut luck, wide - half, half - wide), 0.0, STREET + 0.3), wide, roll(mut luck, 2.0, 6.5), 1.4, luck >> 9, 0.9)
+    }
+}
+
+fn town(mut s: city_build.Shape, w: city_build.Spot, what: [u32; 3], mut luck: u32) {
+    // Three parts that are never as wide as each other.
+    let a = roll(mut luck, -14.0, -6.0)
+    let b = roll(mut luck, 6.0, 14.0)
+    let turn = (luck >> 13).to_u64()
+    for (i, l, r) in [(0u64, -HALF, a), (1u64, a, b), (2u64, b, HALF)] {
+        // The street climbs in short flights. Each landing stands out over its own little garden.
+        let step = if turn % 3 == 0 { i } else if turn % 3 == 1 { 2 - i } else if i == 1 { 2 } else { 0 }
+        let lift = step.to_f32() * 3.2
+        let base = w.moved((l + r) * 0.5, lift, 0.0)
+        let half = (r - l) * 0.5
+        let out = roll(mut luck, 18.5, 23.5)
+        let edge = if luck & 1 == 0 { city_build.ARCADE } else { city_build.STONE }
+        s.ledge(base, half, out, lift + roll(mut luck, 2.0, 6.0), city_build.STREET, stuff(edge, luck >> 11, 0.27, 0.80))
+        let x = roll(mut luck, -0.3, 0.3) * half
+        s.hang(base.moved(x, 0.0, out + 0.2), half * 0.68, roll(mut luck, 3.0, 10.0), 0.9, luck >> 8, 0.9)
+        if luck >> 9 & 1 == 0 { s.tree(base.moved(-x, 0.0, out - 1.0), 2.7, luck >> 10, 0.9) }
+        column(mut s, base, half, 64.0 - lift, what[(i + turn) % 3], mut luck)
+    }
+}
+
+fn column(mut s: city_build.Shape, at: city_build.Spot, w: f32, end: f32, what: u32, mut luck: u32) {
+    match what {
+        // PALAZZO
+        1 => {
+            // A long front above an arcade, with a garden between its eaves and the next street.
+            let tall = roll(mut luck, 27.0, 41.0)
+            let half = w * roll(mut luck, 0.74, 0.96)
+            let who = luck >> 8
+            let front = at.moved(0.0, 0.0, 8.0)
+            s.walls(front, half, 7.8, 0.0, 5.0, stuff(city_build.ARCADE, who, 0.28, 0.58))
+            s.walls(front, half, 7.8, 5.0, tall, stuff(city_build.GRAND, who, 0.64, 0.8))
+            if half < 7.8 { s.hip(front.quarter(), 7.8, half, tall, 3.8, 0.7, who, 0.9) } else { s.hip(front, half, 7.8, tall, 3.8, 0.7, who, 0.9) }
+            s.ledge(at.moved(0.0, 5.0, 15.7), half, 2.6, 0.7, city_build.LEAF, stuff(city_build.STONE, who, 0.42, 0.93))
+            s.hang(at.moved(half * 0.21, 5.0, 18.5), half * 0.63, 4.5, 0.9, who, 0.95)
+            s.grove(at.moved(0.0, 5.0, 17.0), half, 0.7, 4, 3.0, mut luck, 0.93)
+            cascade(mut s, at, w, tall + 4.0, end, 12.0, 0.48, mut luck)
+        },
+        // GROVE
+        2 => cascade(mut s, at, w, 5.0, end, 17.0, 0.52, mut luck),
+        // VILLA
+        3 => {
+            cascade(mut s, at, w, 9.0, end, 18.0, 0.53, mut luck)
+            // A tower that stands out of the green.
+            if luck >> 10 & 1 == 0 { s.tower(at.moved(w * 0.4, 0.0, 14.0), 2.6, roll(mut luck, 30.0, 44.0), luck >> 12, 0.5, 1.0) }
+        },
+        // VAULT
+        4 => {
+            let half = std.f32.min(w * 0.72, 10.0)
+            let spring = roll(mut luck, 16.0, 22.0)
+            let top = spring + half + 4.0
+            s.arch(at, half, spring, w * 0.98, top, 1.0, 13.0, stuff(city_build.STONE, luck >> 9, 0.5, 0.9))
+            s.quad(at.point(-half, 0.0, 1.0), at.point(half, 0.0, 1.0), at.point(half, top, 1.0), at.point(-half, top, 1.0), 0.0, 0.0, stuff(city_build.DEEP, luck >> 9, 0.25, 0.06))
+            s.house(at.moved(-half * 0.3, 0.0, 6.0), half * 0.55, 3.5, spring * 0.55, luck >> 7, 0.4, 0.5)
+            s.ledge(at.moved(0.0, top, 0.0), w * 0.98, 13.0, 1.5, city_build.STREET, stuff(city_build.LIMESTONE, 1, 0.9, 1.0))
+            cascade(mut s, at, w, top, end, 11.0, 0.3, mut luck)
+        },
+        _ => cascade(mut s, at, w, 0.0, end, 17.0, 0.18, mut luck),
+    }
+}
+
+/// Houses on ledges that step back as they climb, between two heights. `green` is how much of it are gardens.
+fn cascade(mut s: city_build.Shape, at: city_build.Spot, w: f32, from: f32, to: f32, out: f32, green: f32, mut luck: u32) {
+    let y = from
+    let o = out
+    // The first stands on the street when it begins there.
+    let first = from == 0.0
+    while y < to - 6.0 {
+        let step = std.f32.min(roll(mut luck, 13.0, 23.0), to + 2.0 - y)
+        if !first {
+            let bare = parts.next(mut luck) < green
+            s.ledge(at.moved(0.0, y, 0.0), w * 0.995, o, roll(mut luck, 1.8, 4.0), if bare { city_build.LEAF } else { city_build.STREET }, stuff(if luck >> 9 & 3 == 0 { city_build.ARCADE } else { city_build.STONE }, luck >> 12, 0.35, 0.85))
+            let wide = w * roll(mut luck, 0.35, 0.99)
+            s.hang(at.moved(roll(mut luck, wide - w, w - wide), y, o + 0.2), wide, roll(mut luck, 1.0, 4.5), 1.0, luck >> 9, 0.95)
+        }
+        first = false
+        fill(mut s, at.moved(0.0, y, 0.0), w, o, step, green, mut luck)
+        y += step
+        o = std.f32.max(o - roll(mut luck, 1.0, 5.0), 7.5)
+    }
+}
+
+/// One ledge: houses of every size with green between them.
+fn fill(mut s: city_build.Shape, at: city_build.Spot, w: f32, out: f32, step: f32, green: f32, mut luck: u32) {
+    let x = -w
+    while x < w - 2.0 {
+        let left = w - x
+        let wide = if left < 15.0 || left < 23.0 && luck >> 11 & 3 == 0 { left } else { std.f32.min(roll(mut luck, 6.8, 13.5), left - 6.5) }
+        let what = parts.next(mut luck)
+        let deep = std.f32.min(roll(mut luck, 3.6, 6.4), out * 0.45)
+        let who = luck >> 8
+        let mid = at.moved(x + wide * 0.5, 0.0, 0.0)
+        if what < green || wide < 5.0 {
+            s.grove(mid.moved(0.0, 0.0, out * 0.5), wide * 0.45, out * 0.35, 1 + (wide * 0.27).to_u32(), roll(mut luck, 2.8, 4.6), mut luck, 0.95)
+        } else {
+            let gap = roll(mut luck, 0.1, 1.2)
+            let front = roll(mut luck, 0.4, 5.2)
+            s.house(mid.moved(0.0, 0.0, std.f32.max(out - front - deep, deep)), wide * 0.5 - gap, deep, std.f32.min(roll(mut luck, 0.68, 0.99) * step, 8.0 + wide), who, 0.54, 0.86)
+            if who % 3 == 1 { s.tree(mid.moved(wide * (0.5 - (who >> 6 & 3).to_f32() * 0.3), 0.0, out - 1.4), roll(mut luck, 1.8, 3.8), who >> 3, 0.95) }
+        }
+        x += wide
+    }
+}
+
+/// A tall arch into a court. The houses on its flanks climb to different heights.
+fn court(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    street(mut s, w, HALF, mut luck)
+    let hall = w.moved(-4.0, 0.0, 0.0)
+    s.arch(hall, 10.0, 17.0, 14.0, 32.0, 3.0, 17.0, stuff(city_build.STONE, 35, 0.22, 0.72))
+    s.quad(hall.point(-10.0, 0.0, 3.0), hall.point(10.0, 0.0, 3.0), hall.point(10.0, 28.0, 3.0), hall.point(-10.0, 28.0, 3.0), 0.0, 0.0, stuff(city_build.DEEP, 27, 0.23, 0.06))
+    s.ledge(hall.moved(0.0, 32.0, 0.0), 14.0, 21.0, 3.6, city_build.LEAF, stuff(city_build.ARCADE, 19, 0.3, 0.8))
+    s.hang(hall.moved(4.0, 32.0, 21.2), 8.5, 10.0, 0.9, luck >> 10, 0.92)
+    s.grove(hall.moved(0.0, 32.0, 19.0), 12.0, 1.8, 6, 2.8, mut luck, 0.9)
+    cascade(mut s, hall, 14.0, 32.0, 64.0, 15.0, 0.12, mut luck)
+    cascade(mut s, w.moved(-25.0, 0.0, 0.0), 7.0, 0.0, 64.0, 20.0, 0.24, mut luck)
+    column(mut s, w.moved(21.0, 0.0, 0.0), 11.0, 64.0, PALAZZO, mut luck)
+}
+
+/// Great arches that carry a street along the beam. Between their feet it is dark.
+fn viaduct(mut s: city_build.Shape, w: city_build.Spot, lived: bool, mut luck: u32) {
+    let top: f32 = 44.0
+    for n in [-1.0f32, 1.0f32] {
+        let at = w.moved(n * 16.0, 0.0, 0.0)
+        s.arch(at, 12.2, 25.0, 16.0, top, 2.0, 24.0, stuff(city_build.STONE, 90, 0.55, 1.0))
+        s.quad(at.point(-12.5, 0.0, 2.0), at.point(12.5, 0.0, 2.0), at.point(12.5, 38.0, 2.0), at.point(-12.5, 38.0, 2.0), 0.0, 0.0, stuff(city_build.DEEP, luck >> 9, 0.30, 0.05))
+        s.ledge(at, 16.0, 24.0, 7.0, city_build.STREET, stuff(city_build.STONE, 60, 0.4, 0.8))
+        // Pillars stand out between the arches.
+        s.walls(at.moved(16.0, 0.0, 24.0), 1.8, 1.3, -7.0, top + 1.2, stuff(city_build.STONE, 130, 0.5, 1.0))
+        if lived {
+            fill(mut s, at.moved(0.0, 0.0, 0.0), 11.5, 17.0, 21.0, 0.1, mut luck)
+        } else { s.grove(at.moved(0.0, 0.0, 14.0), 10.0, 6.0, 5, 4.0, mut luck, 0.6) }
+    }
+    s.ledge(w.moved(0.0, top + 1.2, 0.0), HALF, 26.0, 1.6, city_build.STREET, stuff(city_build.LIMESTONE, 220, 0.9, 1.0))
+    for n in [-1.0f32, 1.0f32] { s.hang(w.moved(n * 16.0 + roll(mut luck, -5.0, 5.0), top + 1.2, 26.2), roll(mut luck, 7.0, 11.0), roll(mut luck, 5.0, 12.0), 1.3, luck >> 9, 1.0) }
+    s.hang(w.moved(0.0, 0.0, 24.2), HALF, 5.0, 1.0, luck >> 7, 0.7)
+    fill(mut s, w.moved(0.0, top + 1.2, 0.0), HALF, 20.0, 15.0, if lived { 0.25 } else { 0.55 }, mut luck)
+}
+
+/// Steps of earth behind walls of stone, with rows of vines.
+fn vineyard(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    let tall = 64.0 / 7.0
+    for i in 0..7 {
+        let y = i.to_f32() * tall
+        let out = 27.0 - i.to_f32() * 3.1
+        s.quad(w.point(-HALF, y - tall + 0.5, out), w.point(HALF, y - tall + 0.5, out), w.point(HALF, y, out), w.point(-HALF, y, out), 0.0, 0.0, stuff(city_build.STONE, 150 + i.to_u32() * 9, 0.6, 0.95))
+        s.quad(w.point(-HALF, y, out), w.point(HALF, y, out), w.point(HALF, y, 0.0), w.point(-HALF, y, 0.0), 0.0, 0.0, stuff(city_build.VINE, luck >> 9, 1.0, 0.8))
+        if s.plain < 2 { for k in 0..2 { s.quad(w.point(-HALF, y, out - 1.0 - k.to_f32() * 1.7), w.point(HALF, y, out - 1.0 - k.to_f32() * 1.7), w.point(HALF, y + 1.5, out - 1.0 - k.to_f32() * 1.7), w.point(-HALF, y + 1.5, out - 1.0 - k.to_f32() * 1.7), 0.0, 0.0, stuff(city_build.LEAF, 60 + luck >> 9 & 63, 0.5, 1.0)) } }
+        for _ in 0..2 { if parts.next(mut luck) < 0.55 { s.tree(w.moved(roll(mut luck, -30.0, 30.0), y, out - 1.5), roll(mut luck, 2.0, 3.6), luck >> 9, 1.0) } }
+    }
+    for i in 0..7 {
+        let wide = roll(mut luck, 9.0, 24.0)
+        s.hang(w.moved(roll(mut luck, wide - HALF, HALF - wide), i.to_f32() * tall, 27.2 - i.to_f32() * 3.1), wide, 7.0, 0.8, luck >> 9, 0.95)
+    }
+    // A farm among them.
+    let x = roll(mut luck, -14.0, 14.0)
+    s.ledge(w.moved(x, 25.0, 0.0), 15.0, 25.0, 8.0, city_build.STREET, stuff(city_build.STONE, 90, 0.4, 0.9))
+    s.house(w.moved(x - 4.0, 25.0, 17.0), 8.5, 5.0, 9.6, luck >> 8, 0.5, 1.0)
+    s.house(w.moved(x + 9.0, 25.0, 16.0), 4.5, 4.0, 6.4, luck >> 5, 0.5, 1.0)
+    for i in 0..4 { s.tree(w.moved(x - 14.0 + i.to_f32() * 9.0, 25.0, 23.0), 3.6, i.to_u32() * 3 % 9, 1.0) }
+}
+
+/// A hanging forest on ledges of stone, with one house that has the best view of all.
+fn cliff(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    for i in 0..5 {
+        let y = i.to_f32() * 12.8
+        let x = roll(mut luck, -10.0, 10.0)
+        let out = roll(mut luck, 9.0, 19.0)
+        s.ledge(w.moved(x - 32.0 + 11.0, y, 0.0), 21.0 + x, out, 9.0, city_build.LEAF, stuff(city_build.STONE, luck >> 9, 0.25, 0.7))
+        s.ledge(w.moved(x + 21.0, y + 5.0, 0.0), 11.5, out * 0.8, 12.0, city_build.LEAF, stuff(city_build.STONE, luck >> 7, 0.25, 0.7))
+        s.grove(w.moved(-12.0, y, out * 0.6), 18.0, out * 0.35, 7, 4.6, mut luck, 0.95)
+        s.grove(w.moved(20.0, y + 5.0, out * 0.5), 10.0, out * 0.3, 4, 4.6, mut luck, 0.95)
+        s.hang(w.moved(x - 21.0, y, out + 0.2), 21.0 + x * 0.5, 8.0, 1.2, luck >> 9, 0.95)
+        s.hang(w.moved(x + 21.0, y + 5.0, out * 0.8 + 0.2), 11.5, 10.0, 1.2, luck >> 7, 0.95)
+    }
+    s.house(w.moved(roll(mut luck, -16.0, 16.0), 38.4, 11.0), 6.5, 4.5, 8.0, luck >> 8, 0.6, 1.0)
+}
+
+/// A stair through a steep garden that climbs from one street to the next, with houses on both hands.
+fn stair(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    street(mut s, w, HALF, mut luck)
+    let stone = stuff(city_build.STONE, 110, 0.49, 0.91)
+    for i in 0u32..4u32 {
+        let y = i.to_f32() * 16.0
+        let n: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let o = 18.0 - i.to_f32() * 2.0
+        // One flight, from a landing on one side to a landing on the other: its side, its steps, and the dark below.
+        let (a, b) = (w.moved(-n * 14.0, y, 0.0), w.moved(n * 14.0, y + 16.0, 0.0))
+        let (l, r) = if n > 0.0 { (a, b) } else { (b, a) }
+        s.quad(l.point(0.0, -1.1, o), r.point(0.0, -1.1, o), r.point(0.0, 0.65, o), l.point(0.0, 0.65, o), 0.0, 0.0, stone)
+        s.quad(l.point(0.0, 0.0, o), r.point(0.0, 0.0, o), r.point(0.0, 0.0, o - 4.0), l.point(0.0, 0.0, o - 4.0), 0.0, 0.0, stuff(city_build.STREET, 0, 1.0, 0.7))
+        s.quad(l.point(0.0, -1.1, 0.0), r.point(0.0, -1.1, 0.0), r.point(0.0, -1.1, o), l.point(0.0, -1.1, o), 0.0, 0.0, stuff(city_build.STONE, 9, 0.05, 0.2))
+        s.ledge(b.moved(n * 3.0, 0.0, 0.0), 4.0, o, 1.7, city_build.STREET, stone)
+        s.hang(b.moved(n * 1.0, 0.0, o + 0.2), 6.0, 6.5, 0.9, luck >> 11, 0.9)
+        s.tree(b.moved(n * 4.0, 0.0, o - 2.0), 3.7, luck >> 9 & 1023, 1.0)
+        parts.next(mut luck)
+    }
+    s.quad(w.point(-20.0, 0.0, 14.0), w.point(20.0, 0.0, 14.0), w.point(20.0, 64.0, 6.0), w.point(-20.0, 64.0, 6.0), 0.0, 0.0, stuff(city_build.GARDEN, 40, 0.60, 0.80))
+    s.grove(w.moved(0.0, 0.0, 15.0), 14.0, 1.0, 9, 4.6, mut luck, 0.9)
+    s.grove(w.moved(0.0, 32.0, 11.0), 14.0, 1.0, 9, 4.4, mut luck, 0.9)
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, w.moved(n * 25.5, 0.0, 0.0), 6.4, 0.0, 64.0, 17.0, 0.15, mut luck) }
+}
+
+/// Families that built higher than their neighbors, on one great foot.
+fn towers(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    street(mut s, w, HALF, mut luck)
+    s.ledge(w.moved(0.0, 13.0, 0.0), 24.0, 18.0, 13.0, city_build.STREET, stuff(city_build.ARCADE, luck >> 9, 0.4, 0.9))
+    let many = 4 + (luck >> 11) % 5
+    s.towers(w.moved(0.0, 13.0, 11.0), 22.0, 4.0, many, 18.0, 46.0, mut luck, 1.0)
+    fill(mut s, w.moved(0.0, 13.0, 0.0), 22.0, 9.0, 13.0, 0.1, mut luck)
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, w.moved(n * 28.0, 0.0, 0.0), 4.0, 0.0, 64.0, 14.0, 0.5, mut luck) }
+}
+
+/// Long galleries over each other, straight as a rule, and a row of houses on their roof.
+fn galleries(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    street(mut s, w, HALF, mut luck)
+    for i in 0..3 {
+        let y = 4.3 + i.to_f32() * 7.4
+        let o = 16.0 - i.to_f32() * 1.8
+        s.quad(w.point(-HALF, y - 4.3 - i.to_f32() * 3.1, o), w.point(HALF, y - 4.3 - i.to_f32() * 3.1, o), w.point(HALF, y, o), w.point(-HALF, y, o), 0.0, 0.0, stuff(city_build.ARCADE, luck >> 9, 0.4, 0.8))
+        s.quad(w.point(-HALF, y, o), w.point(HALF, y, o), w.point(HALF, y + 3.1, o), w.point(-HALF, y + 3.1, o), 0.0, 0.0, stuff(city_build.WALL, 3 + i.to_u32() * 77, 0.8, 0.95))
+        s.ledge(w.moved(0.0, y + 3.1, 0.0), HALF, o + 0.8, 0.5, city_build.STREET, stuff(city_build.LIMESTONE, 230, 1.0, 1.0))
+    }
+    s.grove(w.moved(0.0, 22.2, 11.0), 30.0, 1.0, 9, 2.6, mut luck, 1.0)
+    fill(mut s, w.moved(0.0, 22.2, 0.0), HALF, 9.5, 16.0, 0.12, mut luck)
+    cascade(mut s, w, HALF, 40.0, 64.0, 11.0, 0.45, mut luck)
+}
+
+// The great ones, 128 m to each side.
+
+pub const GATE: u32 = 3
+pub const GALLERY: u32 = 4
+pub const GREAT: u32 = GALLERY + 1
+const WIDE: f32 = 64.0
+
+pub fn great(mut s: city_build.Shape, kind: u32, mut luck: u32) {
+    s.backed = true
+    ground(mut s, WIDE)
+    let w = wall(WIDE)
+    match kind { 0 => palace(mut s, w, mut luck), 1 => monastery(mut s, w, mut luck), GATE => gate(mut s, w, 3, mut luck), GALLERY => gate(mut s, w, 4, mut luck), _ => harbor(mut s, w, mut luck) }
+}
+
+/// A palace over two rows of great arches, with its garden on terraces in front and a dome in the middle.
+fn palace(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    let stone = stuff(city_build.STONE, 210, 0.55, 1.0)
+    // The feet: nine arches, then a garden.
+    for i in 0..9 {
+        let at = w.moved((i.to_f32() - 4.0) * 14.2, 0.0, 0.0)
+        s.arch(at, 5.2, 15.0, 7.1, 26.0, 4.0, 30.0, stone)
+        s.quad(at.point(-5.3, 0.0, 4.0), at.point(5.3, 0.0, 4.0), at.point(5.3, 21.0, 4.0), at.point(-5.3, 21.0, 4.0), 0.0, 0.0, stuff(city_build.DEEP, i.to_u32() * 31, 0.3, 0.05))
+    }
+    s.ledge(w, WIDE, 32.0, 8.0, city_build.STREET, stuff(city_build.ARCADE, 60, 0.35, 0.8))
+    s.ledge(w.moved(0.0, 27.4, 0.0), WIDE, 32.0, 1.6, city_build.LEAF, stuff(city_build.STONE, 240, 1.0, 1.0))
+    s.hang(w.moved(0.0, 27.4, 32.2), WIDE, 6.0, 1.4, luck >> 8, 1.0)
+    s.hang(w.moved(0.0, 0.0, 32.2), WIDE, 9.0, 1.4, luck >> 6, 0.8)
+    // Hedges and cypresses in order, as only a palace has them.
+    for i in 0..12 { s.tree(w.moved((i.to_f32() - 5.5) * 10.6, 27.4, 28.5), 3.4, 0, 1.0) }
+    for i in 0..7 { s.box(w.moved((i.to_f32() - 3.0) * 17.0, 27.4, 22.5), 6.5, 2.0, 0.0, 1.3, stuff(city_build.LEAF, 60, 0.7, 1.0)) }
+    // The house itself: a long front, two wings and a middle that stand out.
+    let front = stuff(city_build.GRAND, 11, 0.6, 1.0)
+    for (x, half, out, high) in [(0.0f32, 55.0f32, 12.0f32, 27.0f32), (0.0f32, 13.0f32, 17.0f32, 34.0f32), (-47.0f32, 9.5f32, 16.0f32, 31.0f32), (47.0f32, 9.5f32, 16.0f32, 31.0f32)] {
+        let at = w.moved(x, 27.4, out * 0.5)
+        s.walls(at, half, out * 0.5, 0.0, high, front)
+        s.ledge(at.moved(0.0, high + 0.8, -out * 0.5), half + 0.8, out + 0.9, 0.9, city_build.STREET, stuff(city_build.STONE, 250, 1.0, 1.0))
+        s.hip(at.moved(0.0, high + 0.8, 0.0), std.f32.max(half, out * 0.5), std.f32.min(half, out * 0.5), 0.0, 5.0, 0.3, 90, 1.0)
+    }
+    s.dome(w.moved(0.0, 62.0, 9.0), 8.6, 4, 1.0)
+    // Behind it the town climbs on.
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, w.moved(n * 42.0, 0.0, 0.0), 22.0, 67.0, 128.0, 12.0, 0.45, mut luck) }
+    cascade(mut s, w, 20.0, 91.0, 128.0, 9.0, 0.6, mut luck)
+}
+
+/// A monastery on a wall that leans back, held by slim arches as tall as a church.
+fn monastery(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    let stone = stuff(city_build.STONE, 120, 0.4, 1.0)
+    for i in 0..8 {
+        let at = w.moved((i.to_f32() - 3.5) * 13.0, 0.0, 0.0)
+        s.arch(at, 4.0, 40.0, 6.5, 52.0, 10.0, 30.0, stone)
+        s.quad(at.point(-4.1, 0.0, 10.0), at.point(4.1, 0.0, 10.0), at.point(4.1, 45.0, 10.0), at.point(-4.1, 45.0, 10.0), 0.0, 0.0, stuff(city_build.WALL, 40 + i.to_u32(), 0.35, 0.10))
+    }
+    for n in [-1.0f32, 1.0f32] { s.quad(w.point(if n < 0.0 { -52.0 } else { 52.0 }, 0.0, if n < 0.0 { 0.0 } else { 30.0 }), w.point(if n < 0.0 { -52.0 } else { 52.0 }, 0.0, if n < 0.0 { 30.0 } else { 0.0 }), w.point(if n < 0.0 { -52.0 } else { 52.0 }, 52.0, if n < 0.0 { 30.0 } else { 0.0 }), w.point(if n < 0.0 { -52.0 } else { 52.0 }, 52.0, if n < 0.0 { 0.0 } else { 30.0 }), 0.0, 0.0, stone) }
+    s.ledge(w, WIDE, STREET + 12.0, 9.0, city_build.LEAF, stuff(city_build.STONE, 70, 0.3, 0.8))
+    s.grove(w.moved(0.0, 0.0, 31.0), 60.0, 1.5, 22, 4.6, mut luck, 0.9)
+    s.hang(w.moved(0.0, 0.0, STREET + 12.2), WIDE, 11.0, 1.2, luck >> 5, 0.8)
+    s.hang(w.moved(10.0, 53.0, 31.2), 34.0, 8.0, 1.4, luck >> 8, 1.0)
+    s.ledge(w.moved(0.0, 53.0, 0.0), 53.0, 31.0, 1.2, city_build.STREET, stuff(city_build.STONE, 240, 1.0, 1.0))
+    // Long houses around a court, the church, and its tower over the edge.
+    let on = w.moved(0.0, 53.0, 0.0)
+    for (x, z, a, d, high, who) in [(-33.0f32, 21.0f32, 18.0f32, 5.5f32, 15.0f32, 3u32), (30.0f32, 21.0f32, 21.0f32, 5.5f32, 12.0f32, 11u32), (-34.0f32, 8.0f32, 17.0f32, 6.0f32, 25.0f32, 8u32), (33.0f32, 8.0f32, 18.0f32, 6.0f32, 22.0f32, 19u32)] { s.house(on.moved(x, 0.0, z), a, d, high, who, 0.6, 1.0) }
+    s.church(on.moved(-3.0, 0.0, 10.0), 17.0, 4, 1.0)
+    s.tower(on.moved(11.5, 0.0, 25.0), 3.8, 47.0, 6, 0.6, 1.0)
+    for i in 0..5 { s.tree(on.moved(-16.0 + i.to_f32() * 7.0, 0.0, 28.0), 3.4, i.to_u32() * 3, 1.0) }
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, w.moved(n * 58.5, 0.0, 0.0), 5.4, 0.0, 90.0, 20.0, 0.6, mut luck) }
+    s.grove(w.moved(0.0, 78.0, 4.0), 60.0, 4.0, 18, 5.0, mut luck, 0.9)
+    cascade(mut s, w, 62.0, 85.0, 128.0, 9.0, 0.5, mut luck)
+}
+
+/// A harbor in the air: a gate as high as a cathedral, with piers, cranes and cabins on cables before it.
+fn harbor(mut s: city_build.Shape, w: city_build.Spot, mut luck: u32) {
+    let stone = stuff(city_build.STONE, 170, 0.45, 1.0)
+    let on = w.moved(0.0, 14.0, 0.0)
+    for n in [-1.0f32, 1.0f32] { s.hang(on.moved(n * 32.0, 0.0, 40.2), 24.0, 9.0, 1.2, luck >> 5, 0.95) }
+    s.hang(on.moved(0.0, 69.5, 28.2), 44.0, 9.0, 1.4, luck >> 8, 1.0)
+    s.arch(on, 30.0, 26.0, 43.0, 68.0, 1.0, 26.0, stone)
+    s.quad(on.point(-30.5, 0.0, 1.0), on.point(30.5, 0.0, 1.0), on.point(30.5, 58.0, 1.0), on.point(-30.5, 58.0, 1.0), 0.0, 0.0, stuff(city_build.DEEP, 9, 0.35, 0.05))
+    // Inside the gate houses stand over each other in the dark.
+    for i in 0..3 { fill(mut s, on.moved(0.0, i.to_f32() * 13.0, 0.0), 29.0 - i.to_f32() * 2.0, 15.0 - i.to_f32() * 4.0, 12.0, 0.0, mut luck) }
+    s.ledge(on, WIDE, 40.0, 6.0, city_build.STREET, stuff(city_build.ARCADE, 40, 0.5, 0.9))
+    s.ledge(on.moved(0.0, 69.5, 0.0), 45.0, 28.0, 2.0, city_build.STREET, stuff(city_build.STONE, 240, 1.0, 1.0))
+    let iron = stuff(city_build.COPPER, 30, 0.7, 1.0)
+    for i in 0..5 {
+        // A pier, and on every second one a crane that holds a cabin.
+        let at = on.moved((i.to_f32() - 2.0) * 23.0, 0.0, 0.0)
+        s.ledge(at.moved(0.0, -0.4, 0.0), 3.4, 62.0, 2.2, city_build.STREET, stone)
+        s.house(at.moved(0.0, 0.0, 45.0), 3.0, 3.6, 5.0, luck >> 8, 0.8, 1.0)
+        parts.next(mut luck)
+        if i % 2 == 0 {
+            let foot = at.moved(0.0, 0.0, 54.0)
+            s.walls(foot, 0.9, 0.9, 0.0, 26.0, iron)
+            s.box(foot.moved(9.0, 26.0, 0.0), 15.0, 0.7, 0.0, 1.6, iron)
+            s.spire(foot, 1.4, 27.0, 6.0, iron)
+            s.box(foot.moved(21.0, 26.0, 0.0), 0.10, 0.10, -14.0, 0.0, iron)
+            s.box(foot.moved(21.0, 7.0, 0.0), 3.4, 1.7, 0.0, 4.6, stuff(city_build.WALL, 37 + i.to_u32() * 50, 0.8, 1.0))
+        }
+    }
+    // The town around the gate.
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, w.moved(n * 53.5, 14.0, 0.0), 10.4, 0.0, 114.0, 24.0, 0.25, mut luck) }
+    s.grove(w.moved(0.0, 84.0, 24.0), 42.0, 2.0, 10, 3.4, mut luck, 1.0)
+    fill(mut s, w.moved(0.0, 84.0, 0.0), 42.0, 20.0, 18.0, 0.15, mut luck)
+    cascade(mut s, w, 42.0, 103.0, 128.0, 10.0, 0.5, mut luck)
+    s.ledge(w, WIDE, STREET, 6.0, city_build.LEAF, stuff(city_build.STONE, 70, 0.3, 0.6))
+}
+
+/// A vaulted square inside a pier. Tall alcoves open between the buttresses of a hanging garden.
+fn gate(mut s: city_build.Shape, w: city_build.Spot, bays: u32, mut luck: u32) {
+    let stone = stuff(city_build.STONE, 170, 0.40, 0.82)
+    let hall = w.moved(0.0, 16.0, 0.0)
+    let span = 96.0 / bays.to_f32()
+    let gap = span * 0.5 - 4.5
+    for i in 0..bays {
+        let x = (i.to_f32() + 0.5) * span - 48.0
+        let at = hall.moved(x, 0.0, 0.0)
+        let spring: f32 = if x.abs() < 15.0 { 66.0 } else { 51.0 }
+        s.arch(at, gap, spring, span * 0.5, 84.0, 5.0, 25.0, stone)
+        s.quad(at.point(-gap, 0.0, 5.0), at.point(gap, 0.0, 5.0), at.point(gap, 79.0, 5.0), at.point(-gap, 79.0, 5.0), 0.0, 0.0, stuff(city_build.DEEP, 27, 0.32, 0.05))
+        s.ledge(at.moved(0.0, 15.0, 0.0), gap, 19.0, 3.0, city_build.LEAF, stuff(city_build.ARCADE, 19, 0.3, 0.65))
+        s.grove(at.moved(0.0, 15.0, 16.0), gap - 2.0, 2.0, 4, 3.4, mut luck, 0.72)
+    }
+    s.ledge(hall, WIDE, 45.0, 16.0, city_build.LEAF, stuff(city_build.GRAND, 94, 0.30, 0.87))
+    s.hang(hall.moved(4.0, 0.0, 45.2), 44.0, 13.0, 1.0, luck >> 10, 0.86)
+    s.grove(hall.moved(0.0, 0.0, 41.0), 53.0, 2.9, 21, 4.6, mut luck, 0.90)
+    for i in 0..(bays + 1) {
+        let x = i.to_f32() * span - 48.0
+        let foot = hall.moved(x, 0.0, 0.0)
+        let high: f32 = if x.abs() > 20.0 { 37.0 } else { 51.0 }
+        s.walls(foot.moved(0.0, 0.0, 32.0), 4.2, 7.0, 0.0, high, stuff(city_build.GRAND, luck >> 6, 0.40, 0.85))
+        s.walls(foot.moved(0.0, 0.0, 28.5), 3.2, 3.5, high, 85.0, stone)
+        s.ledge(foot.moved(0.0, high, 0.0), 7.2, 44.0, 2.0, city_build.LEAF, stone)
+        s.hang(foot.moved(0.0, high, 44.2), 7.0, 11.0, 1.0, luck >> 8, 0.8)
+        s.grove(foot.moved(0.0, high, 39.0), 4.0, 2.2, 4, 4.5, mut luck, 0.86)
+    }
+    for n in [-1.0f32, 1.0f32] { cascade(mut s, hall.moved(n * 58.0, 0.0, 0.0), 6.0, 0.0, 85.0, 20.0, 0.43, mut luck) }
+    let terrace = hall.moved(0.0, 86.0, 0.0)
+    s.ledge(terrace, WIDE, 34.0, 3.0, city_build.LEAF, stone)
+    fill(mut s, terrace, WIDE, 26.0, 24.0, 0.20, mut luck)
+    s.grove(terrace.moved(0.0, 0.0, 30.0), 58.0, 2.8, 21, 4.4, mut luck, 1.0)
+}

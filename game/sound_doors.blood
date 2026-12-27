@@ -1,0 +1,17 @@
+// What the page can call beside the speaker, where a second copy of the same WebAssembly runs on the sound's own clock.
+namespace sound_doors
+
+@export("sound_start")
+pub fn sound_start(rate: f32, seed: u32) -> u64 { std.hot.box_new(ears.make(rate, seed)) }
+
+/// What there is to hear now, as `stage.Page.hear` was told. `ears_heard.blood` says which number is which.
+@export("sound_hear")
+pub fn sound_hear(it: u64, numbers: [f32]) { std.hot.with_box_mut<ears.Ears, ()>(it, { e => e.hear(numbers) }) }
+
+/// The next samples for each ear.
+@export("sound_fill")
+pub fn sound_fill(it: u64, mut left: [f32], mut right: [f32]) {
+    let e = std.hot.box_take<ears.Ears>(it)
+    e.fill(mut left, mut right)
+    std.hot.box_put(it, move e)
+}

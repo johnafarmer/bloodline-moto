@@ -1,0 +1,500 @@
+// Everything there is. The page lends the memory once, and time goes by in whole steps.
+namespace world
+
+pub const STEP: f32 = ride.STEP
+/// Longer than this and a frame was a pause.
+const MOST: u32 = 12
+
+/// The page draws no pictures: a test, or a browser that cannot.
+pub const BLIND: u32 = 1
+/// Always as sharp as asked, for pictures and timing.
+pub const STEADY: u32 = 2
+/// A rider made of rules holds the bars, for tests and pictures, and the race begins by itself. With CLUMSY his hands shake and come late.
+pub const AUTO: u32 = 4
+pub const CLUMSY: u32 = 8
+/// With AUTO: he has only the keys, down or not, and decides ten times a second.
+pub const KEYS: u32 = 16
+/// With CRUDE, he brakes when the line says to.
+pub const FOLLOW: u32 = 8192
+/// Something held in the hand, with a small battery and no fan.
+pub const POCKET: u32 = 32
+
+pub struct World {
+    pub seed: u32
+    pub flags: u32
+    /// The canvas in real pixels, and how much of its width and height the world is drawn with. Nothing that rides ever asks for either.
+    pub width: u32
+    pub height: u32
+    pub pace: pace.Pace
+    pub steps: u32
+    /// Seconds that have gone by and are not a whole step yet.
+    pub left: f32
+    /// Pieces made so far.
+    pub made: u32
+    pub letters: u32 = 0
+    /// Pieces of `scene.start` and parts of `scene.warm` that are done.
+    pub started: u32 = 0
+    pub warmed: u32 = 0
+    /// How far the bar was and how late it was when the plate was last drawn.
+    pub opened: f32 = -1.0
+    pub plate_at: f32 = 0.0
+    pub hands: stage.Raw
+    pub list: stage.List
+    /// The mountain while it is being made, and then the mountain. There is one or none of each.
+    pub works: Vec<works.Works>
+    pub land: Vec<land.Land>
+    pub ground: land_draw.Drawn
+    /// How far along the trail the bike is, and how far right of its middle.
+    pub near: trail.Near
+    pub line: good_line.Line = good_line.Line {}
+    pub well: blood_line.Well = blood_line.Well {}
+    /// The hardest landing and the hardest fall that nobody has heard yet, 0 to 1.
+    pub landed: f32
+    pub crashed: f32
+    pub mix: music.Mix = music.Mix {}
+    pub city: city.City
+    pub bike: bike.Bike
+    pub making: bike.Making
+    /// The other riders, and the bench they are made on.
+    pub crew: bike_whole.Crew
+    pub crew_making: bike_whole.Making
+    /// The angle of the lens at a spot where nobody sits on the bike, or 0.
+    pub lens: f32
+    pub hold: bike_hands.Hold
+    pub blood: liquid.Liquid
+    pub strand: liquid.Strand = liquid.hung()
+    pub fun: bike_heart.Mischief = bike_heart.Mischief {}
+    pub pulse: bike_heart.Pulse = bike_heart.Pulse {}
+    pub pulsed: bike_heart.Flow = bike_heart.Flow {}
+    pub beaten: f32 = 0.0
+    /// What the tank has felt lately: the ride, without the rattle of every step.
+    pub felt: space.V3
+    /// How many parts of the shade of what never moves have been drawn, and one more for the first picture.
+    pub shaded: u32
+    /// Where the middle of the wider shade was in the last picture that drew it, and whether the next one may keep it.
+    pub shade_from: space.V3
+    pub shade_waits: bool
+    /// The hands on the bars, the bike under them, and the eyes above.
+    pub grip: hands.Hands
+    /// What the hands asked for in the last step, whoever's they are.
+    pub want: hands.Meaning
+    pub auto: ride.Rider
+    pub thumbs: ride.Thumbs
+    pub crude: ride.Follower = ride.Follower.new()
+    /// Two thumbs on glass, the one who helps them, somebody made of rules who has them, and the race that waits for them.
+    pub grips: grips.Grips
+    pub guide: ride.Rider
+    pub player: grips.Player
+    pub halt: Halt
+    /// What the player has chosen for himself, and whether the page has yet to keep it.
+    pub set: settings.Settings = settings.Settings {}
+    pub settles: bool = false
+    /// Which trail is chosen while the bike waits, and the place the page should go to, or `STAYS`.
+    pub choice: choose.Choice
+    pub goes: u32
+    pub soon: Soon = Soon {}
+    pub ride: ride.Ride
+    pub put: Put = Put {}
+    pub wipe: wipe.Splash = wipe.Splash {}
+    pub head: eye.Eye
+    pub view: View = View {}
+    /// Bike and eyes in this step and the one before. A picture lies between the two.
+    pub pose: ride.Pose
+    pub posed: ride.Pose
+    pub now: eye.Look
+    pub was: eye.Look
+    /// Set while a picture is taken from somewhere else than the saddle.
+    pub apart: bool
+    /// The race, the five others in it, and what is written over the picture.
+    pub race: race.Race
+    pub pack: rivals.Pack
+    pub ink: ink.Ink
+    /// Who else is on the mountain, how all of them are drawn, and what the wheels throw.
+    pub flock: flock.Flock
+    pub crowd: people.Crowd
+    pub burrow: burrow.Burrow
+    /// How many birds sing here, 0 to 1.
+    pub birds: f32
+    pub beasts: beasts.Beasts
+    pub dust: dust.Dust
+    /// The rockfall in steps, and the loudest sounds since the ears last listened.
+    pub shower: u32 = 0
+    pub stones: f32 = 0.0
+    pub hooves: f32 = 0.0
+    pub bleat: f32 = 0.0
+    /// The loudest whistle nobody has heard yet, 0 to 1, and where it came from.
+    pub whistle: f32
+    pub whistler: space.V3
+    /// The card on the bars has fallen over, and nobody has heard it yet.
+    pub clapped: bool
+    /// The beams over the trail.
+    pub roofs: Vec<city_plan.Solid>
+    /// What an earlier visit kept, until the trail is there to hold it against, and what this one will keep.
+    pub kept: Vec<u8>
+    pub keeps: std.bytes.Bytes
+}
+
+const START: ride.Place = ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }
+/// How far past the finish your bike stops, in meters.
+const ROLLS: f32 = 82.0
+/// Farther from the trail than this, in meters, there is no way back but to be put there.
+const LOST: f32 = 40.0
+/// So far to the side and so far below the trail, in meters, you have gone over the edge, and are put back without falling all the way.
+const OVER: f32 = 5.0
+const DEEP: f32 = 9.0
+/// Who is put back again before he is so many meters farther comes back so many meters earlier each time, with room to straighten up.
+const SAME: f32 = 45.0
+const SOONER: f32 = 22.0
+
+pub fn new(seed: u32, flags: u32, where_: place.Name = .Dolomites) -> World {
+    let under = ride.Ride.new(ground.Slope { top: 0.0, drop: 0.0 }, START, seed)
+    let pose = under.pose()
+    let head = eye.Eye.new(pose)
+    World {
+        seed, flags, width: 1, height: 1, pace: if flags & POCKET != 0 { pace.gentle() } else { pace.new() }, steps: 0, left: 0.0, made: 0, hands: stage.Raw.none(), list: stage.List.new(200000), works: [works.begin(place.of(where_))], land: [], ground: land_draw.blank(),
+        near: trail.Near { along: 0.0, side: 0.0 }, landed: 0.0, crashed: 0.0, city: city.blank(),
+        bike: bike.blank(), making: bike.start(), crew: bike_whole.blank(), crew_making: bike_whole.start(), lens: 0.0, hold: bike_hands.RESTS, blood: liquid.still(), felt: DOWN, shaded: 0, shade_from: space.ZERO, shade_waits: false, grip: hands.OPEN, want: hands.Meaning {}, auto: ride.Rider.new(ride.GOOD, 0.0, seed), thumbs: ride.Thumbs {}, grips: grips.OPEN, guide: ride.Rider.new(ride.GUIDE, 0.0, 1), player: grips.player(seed, grips.CALM), halt: Halt {}, choice: choices(flags, where_), goes: STAYS, ride: under, head, pose, posed: pose, now: head.look, was: head.look, apart: false,
+        flock: flock.none(), crowd: people.none(), burrow: burrow.none(), birds: 0.0, beasts: beasts.blank(), dust: dust.none(), whistle: 0.0, whistler: space.ZERO, clapped: false,
+        race: race.new(), pack: rivals.none(), ink: ink.blank(), roofs: [], kept: [], keeps: std.bytes.Bytes.with_capacity(ghost.ROOM),
+    }
+}
+
+/// Puts the eye somewhere, for pictures. It stays there while the bike goes on.
+pub fn look_from(mut w: World, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
+    let turn = space.turn(space.UP, yaw).after(space.turn(space.RIGHT, pitch))
+    w.now = eye.Look.held(space.v3(x, y, z), turn)
+    w.was = w.now
+    w.apart = true
+}
+
+/// Takes up a fixed moment by its name. Answers whether there is one.
+pub fn spot(mut w: World, name: str) -> bool {
+    if w.land.len() == 0 { return false }
+    if bike_whole_spots.hold(name) is .Some(h) {
+        w.hold = h
+        return true
+    }
+    if place.shot(w.land[0].place(), w.land[0].trail, name) is .Some((along, gap)) { return saddle(mut w, along, gap) }
+    let found = life_spot(w, name)
+    if found.is_some() { w.crew.all.clear() } else { found = bike_whole_spots.find(name, w.land[0], mut w.crew.all) }
+    let .Some(it) = found else { return false }
+    look_from(mut w, it.at.x, it.at.y, it.at.z, it.yaw, it.pitch)
+    w.near = trail.Near { along: it.along, side: 0.0 }
+    w.lens = it.high
+    true
+}
+
+/// Lets time go by. Answers how far between the last two steps the picture is.
+pub fn pass(mut w: World, seconds: f32) -> f32 {
+    w.left += seconds
+    let done: u32 = 0
+    while w.left >= STEP {
+        w.left -= STEP
+        step(mut w)
+        done += 1
+        if done == MOST { w.left = 0.0 }
+    }
+    // While the race waits, the picture stands still.
+    if w.halt.on { return 1.0 }
+    w.left / STEP
+}
+
+/// Makes the next piece of the mountain, and stands the bike on its start line when it is done. Answers how much there is of it, 0 to 1.
+pub fn rise(mut w: World) -> f32 {
+    if w.land.len() > 0 { return 1.0 }
+    if w.works[0].more() { return w.works[0].share() }
+    let done = w.works.pop() catch { NotFound => return 0.0 }
+    w.land.push(works.finish(move done))
+    w.line = good_line.make(w.land[0].trail)
+    w.pack = rivals.make(w.land[0])
+    w.roofs = city_plan.roofs(place.city(w.land[0].place()))
+    w.crew.all = Vec.with_capacity<bike_whole_move.Stance>(8)
+    w.race.on(w.land[0])
+    w.race.remember(w.kept)
+    let lives = place.lives(w.land[0].place())
+    w.birds = lives.birds
+    if place.sights(w.land[0].place(), w.land[0].trail) is .Some(s) {
+        w.flock = flock.make(w.land[0], lives.lines, s.line, s.groups)
+        w.crowd = people.make(w.land[0], lives.parties, s.family)
+    }
+    w.burrow = burrow.make(move lives.homes)
+    place.on_rock(w.land[0], mut w.flock, mut w.crowd, mut w.burrow)
+    if w.flock.great > 0.0 { w.pack.keep_in(w.land[0].trail, w.flock.great - 75.0, w.flock.great + 16.0) }
+    begin(mut w)
+    settle(mut w)
+    if w.flags & (AUTO | AT_ONCE) != 0 { count(mut w) } else {
+        stand_by(mut w)
+        circle(mut w)
+    }
+    1.0
+}
+
+/// What an earlier visit kept. It may come before the trail is there or after.
+pub fn remember(mut w: World, bytes: [u8]) {
+    w.kept = bytes.to_vec()
+    if w.land.len() > 0 { w.race.remember(w.kept) }
+}
+
+/// Your bike to the start, held there.
+fn begin(mut w: World) {
+    w.fun.restart()
+    w.wipe.restart()
+    w.well = blood_line.Well { shown: w.well.shown }
+    w.ride = ride.Ride.new(w.land[0], rivals.grid(w.land[0].trail, rivals.YOU), w.seed)
+    w.ride.held = true
+    w.ride.nimble = true
+    w.put = Put {}
+    w.pose = w.ride.pose()
+    w.posed = w.pose
+    w.head = eye.Eye.new(w.pose, .Some(w.land[0].trail.at(0.0).fall))
+    w.view = View { down: w.view.down }
+    w.near = trail.Near { along: 0.0, side: 0.0 }
+    w.auto = ride.Rider.new(skill_of(w.flags), 0.0, w.seed)
+    thumbs_begin(mut w)
+    w.thumbs = ride.Thumbs {}
+    w.crude = ride.Follower.new()
+    w.grip = hands.OPEN
+    if w.apart { return }
+    w.now = w.head.look
+    w.was = w.now
+    w.view.camera.step(w.land[0], w.near.along, w.pose, w.view.fall, w.now, 0.0, w.set.view)
+}
+
+/// Everybody to the start, and the counting begins. No race is like the one before, and all of them follow from the seed.
+@overflow(wrap)
+pub fn count(mut w: World) {
+    begin(mut w)
+    w.pack.line_up(w.land[0], w.seed + w.race.begun * 7919)
+    w.race.count()
+    w.pulse = bike_heart.Pulse {}
+    w.beaten = 0.0
+    settle(mut w)
+}
+
+/// The eye on its way round the waiting bike.
+fn circle(mut w: World) {
+    if w.apart { return }
+    w.was = w.now
+    w.now = waiting_eye(w)
+    if w.race.clock <= 1 { w.was = w.now }
+}
+
+/// A place on the trail, going its way.
+pub fn place(s: trail.Stretch, speed: f32) -> ride.Place { ride.Place { x: s.x, z: s.z, heading: std.f32.atan2(s.hx, -s.hz), speed } }
+
+pub fn step(mut w: World) {
+    if w.land.len() == 0 { return }
+    if halted(mut w) { w.wipe.clear(); paused_view(mut w); return }
+    w.steps += 1
+    let want = hands.Meaning {}
+    if w.flags & AUTO != 0 && w.race.phase is .Riding { want = automatic(mut w) }
+    if w.flags & CRUDE != 0 && w.race.phase is .Riding {
+        if w.flags & FOLLOW != 0 { w.crude.press(mut w.hands, w.line, w.near, w.pose.speed, w.well.warning, false) }
+        else { w.crude.rider.press(mut w.hands, w.near.side, w.pose.speed) }
+    }
+    if w.flags & KEYS != 0 { w.thumbs.press(mut w.hands, want, w.grip.leans(), w.pose.speed) }
+    change_view(mut w)
+    let mine = riding(mut w)
+    // A tap that leads back to the bike on its stand has had its say.
+    let waited = w.race.phase is .Waiting
+    if w.hands.glass { mine = thumbs_ask(mut w, want) }
+    if waited && chooses(w) { mine.start = chosen(mut w, mine.start) }
+    w.hands.touch.passed()
+    if leaves(mut w, mine.back) { park(mut w) }
+    if w.flags & AUTO == 0 || w.flags & (KEYS | THUMBS | CRUDE) != 0 { want = aided(mut w, mine) }
+    if mine.start { count(mut w) }
+    if w.race.tick() {
+        w.ride.held = false
+        w.pack.let_go()
+    }
+    w.posed = w.pose
+    if !(w.race.phase is .Riding) { title.shake(mut w.ink, w.race) }
+    if w.race.phase is .Waiting {
+        beat(mut w)
+        circle(mut w)
+        return
+    }
+    w.pack.step(w.land[0], rivals.Other { along: w.near.along, side: w.near.side, speed: w.pose.speed, out: w.pose.phase is .Falling, at: w.pose.at, lean: w.pose.lean, boost: w.ride.boost.on }, w.race.gone())
+    move_you(mut w, want)
+    let _ = solid.touch(w.land[0], mut w.ride, w.near); let _ = w.pack.touch(mut w.ride)
+    live(mut w)
+    w.pack.tumble(w.land[0])
+    w.pose = w.ride.pose()
+    if w.race.phase is .Riding {
+        if !(w.set.line is .Off) { w.well.read(w.line, w.land[0].trail, w.near.along, w.pose, w.ride.boost.gain(w.want.boost, w.well.speed, 0.6), w.want.throttle) }
+        w.race.follow(w.land[0], w.pack, w.pose, w.near.along, w.pose.phase is .Falling)
+        // From here on the bike rolls out by itself.
+        if w.race.phase is .Done { w.auto = ride.Rider.new(ride.GOOD, w.near.along, w.seed) }
+    }
+    splash(mut w)
+    if bike_timer.claps(w.race) { w.clapped = true }
+    impacts(mut w)
+    beat(mut w)
+    w.hold.step(w.pose)
+    slosh(mut w)
+    w.head.makes_room(crowded(w), glances(w))
+    let ahead = bend(w)
+    w.head.step(w.pose, ahead, .Some(w.land[0].trail.at(w.near.along).fall))
+    if w.apart { return }
+    w.was = w.now
+    w.now = w.head.look
+    follow(mut w, ahead)
+}
+
+/// Your bike, moved by your hands, or by rules when nobody holds the bars.
+fn move_you(mut w: World, asked: hands.Meaning) {
+    let want = asked
+    if w.race.phase is .Done {
+        let left = w.land[0].trail.length() + ROLLS - w.near.along
+        w.auto.skill.most = std.f32.sqrt(std.f32.max(0.0, 5.0 * left))
+        want = w.auto.step(w.land[0].trail, w.ride)
+        if left < 2.0 || w.pose.speed < 0.7 { want = hands.Meaning { front: 0.6, rear: 0.6 } }
+        if w.pose.speed < 0.4 { w.ride.held = true }
+    }
+    w.want = want
+    if w.pose.phase is .Riding {
+        w.near = w.land[0].trail.near(w.ride.at.x, w.ride.at.z, w.near.along)
+        if std.f32.abs(w.near.side) > LOST || w.near.side.abs() > OVER && w.ride.at.y < w.land[0].trail.at(w.near.along).y - DEEP { want.back = true }
+    }
+    if w.near.along > w.put.along + SAME { w.put = Put {} }
+    w.ride.back = w.pack.free(w.land[0].trail, w.near.along - SOONER * w.put.again.to_f32())
+    w.ride.step(w.land[0], want)
+    if w.ride.said & ride.SAID_BACK != 0 { w.put = Put { along: w.near.along, again: std.num.min(w.put.again + 1, 4) } }
+    if w.ride.phase is .Returning { w.near = w.pack.rejoin(w.land[0].trail, w.near, w.ride.at) }
+}
+
+/// How far to the side the trail goes a little way ahead, as an angle from where the bike is heading.
+fn bend(w: World) -> f32 {
+    let s = w.land[0].trail.at(w.near.along + 6.0 + w.pose.speed * 0.8)
+    let to = std.f32.atan2(s.x - w.pose.at.x, -(s.z - w.pose.at.z)) - w.pose.heading
+    let round = std.f32.rem_euclid(to + std.f32.PI, std.f32.TAU) - std.f32.PI
+    if std.f32.abs(round) > 1.2 { 0.0 } else { round }
+}
+
+const DOWN: space.V3 = space.V3 { x: 0.0, y: -9.81, z: 0.0 }
+/// The tank between the knees: flat, closed, and what is in it is thick. It leans in a bend and settles; over bumps it hardly stirs.
+const TANK: liquid.Tank = liquid.Tank { wide: 0.22, long: 0.32, deep: 0.08, thick: 0.65, most: 0.50 }
+/// How soon the tank feels a change, a second.
+const FEELS: f32 = 2.2
+/// How high the ripples of the hardest landing are, of 1.
+const RIPPLES: f32 = 0.55
+
+/// The blood in the tank feels what the bike feels.
+fn slosh(mut w: World) {
+    let f = ride.frame(w.pose.turn)
+    let push = ride.capped(w.pose.going.minus(w.posed.going).times(-1.0 / STEP), 25.0)
+    let now = push.along(space.UP, -ride.GRAVITY)
+    w.felt = w.felt.toward(space.v3(now.dot(f.right), now.dot(f.up), -now.dot(f.ahead)), FEELS * STEP)
+    // In the air it weighs next to nothing and could stand on its head. It is thick, so it keeps some weight.
+    let pull = space.v3(w.felt.x, std.f32.min(w.felt.y, -6.0), w.felt.z)
+    liquid.step(mut w.blood, TANK, pull, STEP)
+    if w.pose.said & ride.SAID_LAND != 0 { w.blood.waves = std.f32.max(w.blood.waves, RIPPLES * std.f32.clamp(w.pose.landing / ride.FALL_LANDING, 0.0, 1.0)) }
+}
+
+/// Turns a minute at which the needle has gone all the way round.
+const DIAL_ENDS: f32 = 10500.0
+/// The level in the other bikes.
+const FULL: f32 = 0.62
+/// How far the fork sinks under a rider who sits still.
+const FORK_RESTS: f32 = 0.10
+
+fn from_saddle(w: World, between: f32) -> eye.Look { framed(w, w.was.toward(w.now, between), across(w)) }
+
+fn across(w: World) -> f32 { w.width.to_f32() / w.height.to_f32() }
+
+/// Puts everybody where he is seen from outside: the five, the ghost, and your own bike on its stand or in chase.
+pub fn muster(mut w: World, between: f32) {
+    w.crew.chasing = outside(w, between) > 0.0
+    // A picture brings its own riders.
+    if w.lens > 0.0 || w.apart && w.race.phase is .Waiting {
+        for i in 0..w.crew.all.len() {
+            if w.crew.all[i].stand > 0.5 { w.crew.all[i].flow = w.pulsed.mix(w.pulse.flow(), between) }
+        }
+        return
+    }
+    w.crew.all.clear()
+    if w.race.phase is .Waiting {
+        w.crew.all.push(parked(w, between))
+        return
+    }
+    if w.crew.chasing { w.crew.all.push(yours(w, between)) }
+    for i in 0..w.pack.all.len() { w.crew.all.push(bike_whole_ride.stance_of(w.pack.all[i].posed.mix(w.pack.all[i].pose, between), w.pack.all[i].sits, w.pack.all[i].fall, between, rivals.COLORS[i], FULL, false)) }
+    let .Some(g) = shade_of(w, between) else { return }
+    w.crew.all.push(bike_whole_ride.stance(g.pose(w.pose), 0, FULL, true))
+}
+
+/// Your best run, where it was at this time.
+fn shade_of(w: World, between: f32) -> Option<ghost.Seen> { if w.race.phase is .Riding { w.race.best.at(w.race.time.to_f32() - 1.0 + between) } else { .None } }
+
+/// Writes what is on the screen now.
+pub fn write(mut w: World, between: f32, s: light.Seen) -> Option<title.Line> {
+    w.ink.begin()
+    if !(w.race.phase is .Riding) { w.ink.gold = if w.choice.chosen() == place.UTAH { 1.0 } else { 0.0 } }
+    if seat(w, between) is .Some(it) {
+        let (at, turn) = bike.bars(it)
+        bike_timer.write(mut w.ink, it.shows, at, turn, place.title(w.land[0].place()))
+    }
+    if w.apart || w.flags & STILL != 0 { return .None }
+    if w.halt.on {
+        menu.write(mut w.ink, s.across, w.hands.touch, w.halt.board, w.set, w.fun.less)
+        return .None
+    }
+    let line = write_page(mut w, s)
+    on_trail(mut w, between)
+    write_for_thumbs(mut w)
+    line
+}
+
+fn write_page(mut w: World, s: light.Seen) -> Option<title.Line> {
+    let (a, kept) = (s.across, kept_clear(w))
+    match w.race.phase {
+        .Waiting => {
+            if chooses(w) { choose.write(mut w.ink, a, w.choice, w.race.clock, w.race.best.time, holds(w), kept) }
+            else { title.waiting(mut w.ink, a, w.race.clock, w.race.best.time, holds(w), kept) }
+            let .Some(gauge) = title.mouth(w.ink) else { return .None }
+            let cap = title.cap_from(w.crew.all[0], s.eye)
+            .Some(title.waiting_line(s, w.race.clock, gauge, cap, w.pulse.heart.at, kept))
+        },
+        .Counting => {
+            title.counting(mut w.ink, a, w.race, kept)
+            let .Some(gauge) = title.mouth(w.ink) else { return .None }
+            .Some(title.counting_line(s, w.race.clock, gauge, lead(w, s.eye)))
+        },
+        .Riding => .None,
+        .Done => {
+            let wide = title.done(mut w.ink, a, w.race, holds(w), kept, chooses(w))
+            .Some(title.done_line(a, w.race, wide, kept))
+        },
+    }
+}
+
+/// The bike under the eye, when somebody sits on it.
+pub fn seat(w: World, between: f32) -> Option<bike.Seat> {
+    if w.lens > 0.0 || w.race.phase is .Waiting && !w.apart { return .None }
+    let out = outside(w, between)
+    if out >= 0.22 { return .None }
+    let look = from_saddle(w, between)
+    if out > 0.0 { look.bars = look.bars.along(look.turn.apply(space.UP), -out * 4.5) }
+    let p = w.posed.mix(w.pose, between)
+    let flow = w.pulsed.mix(w.pulse.flow(), between)
+    let gulp = w.fun.since(.Gulp)
+    let twitch = flow.squeeze * 0.047 * (1.0 - std.f32.smoothstep(1600.0, 2400.0, p.revs))
+    .Some(bike.Seat {
+        flow, fun: w.fun, spill: if w.fun.less { w.pulse.spill } else { 10.0 },
+        bubbles: if w.fun.less && p.landing > 3.5 { p.landed } else if gulp < 0.31 { 10.0 } else { gulp - 0.31 },
+        at: look.bars, turn: look.bike, eye: space.ZERO.minus(eye.BARS), steer: -p.bars, dive: p.front.travel - FORK_RESTS, roll: -p.front.angle,
+        needle: std.f32.clamp(p.revs / DIAL_ENDS + twitch, 0.0, 1.0), hold: bike_hands.Hold { hangs: std.f32.max(if w.hands.glass { 1.0 - std.f32.smoothstep(0.6, 1.2, across(w)) } else { 0.0 }, std.f32.smoothstep(0.05, 0.28, std.f32.abs(p.lean))), ..w.hold }, blood: w.blood, full: tank(w), shows: bike_timer.shows(w.race),
+    })
+}
+
+pub fn seen(w: World, between: f32) -> light.Seen {
+    let across = across(w)
+    let far = w.race.phase is .Waiting && !w.apart
+    let look = if far { w.was.toward(w.now, between) } else { from_saddle(w, between) }
+    if !far && !w.apart { look = w.view.camera.look(look, between, across) }
+    light.Seen {
+        to_rider: toward_rider(w, look.at, between),
+        sun: place.day(w.land[0].place()).sun, eye: look.at, look: look.turn, high: if w.lens > 0.0 { w.lens } else if far { if w.flags & STILL != 0 { 2.0 * std.f32.atan(choose.REACHES) } else { title.lens(across) } } else { look.high(across) + wider(w) }, across, time: (w.steps.to_f32() + between) * STEP, cover: far, open: if far { 1.28 } else { 1.0 }, speed: look.going,
+        spin: look.spin, plain: std.num.min(w.pace.plain(), if w.ground.plain { pace.PLAINER } else { pace.PLAINER - 1 }),
+    }
+}

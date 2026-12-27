@@ -1,0 +1,177 @@
+// What the rider sees of the bike and of himself, as solids. Measured from the middle of the crossbar pad: x to the right, y up, z back to the rider, in meters.
+// Everything is the same left and right unless it says otherwise.
+namespace bike_saddle
+
+// What a surface is made of. bike_look.blood paints each.
+pub const BONE: u32 = 0
+pub const BLACK: u32 = 1
+pub const PAD: u32 = 2
+pub const SILVER: u32 = 3
+pub const GOLD: u32 = 4
+pub const RUBBER: u32 = 5
+pub const GLOVE: u32 = 6
+pub const DENIM: u32 = 7
+pub const DIAL: u32 = 8
+pub const NEEDLE: u32 = 9
+pub const PALM: u32 = 10
+pub const KNEE: u32 = 11
+
+// What a part moves with.
+pub const FRAME: u32 = 0
+pub const BARS: u32 = 1
+pub const NEEDLES: u32 = 2
+
+const X: space.V3 = space.RIGHT
+const Y: space.V3 = space.UP
+const Z: space.V3 = space.V3 { x: 0.0, y: 0.0, z: 1.0 }
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The way of the grips: out, a little down and back.
+const GRIP_IN: space.V3 = space.V3 { x: 0.322, y: 0.004, z: 0.034 }
+const GRIP_OUT: space.V3 = space.V3 { x: 0.472, y: -0.012, z: 0.080 }
+
+/// The bar itself: it comes up from the clamps, bends, and runs out to the grips.
+pub fn bar(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let a = shape.cone(q, v(0.0, -0.030, 0.004), v(0.105, -0.028, 0.004), 0.0160, 0.0160)
+    let b = shape.stick(q, v(0.105, -0.028, 0.004), v(0.165, 0.002, 0.008), 0.0157)
+    let c = shape.cone(q, v(0.165, 0.002, 0.008), GRIP_IN, 0.0152, 0.0125)
+    let d = shape.stick(q, GRIP_IN, GRIP_OUT, 0.0112)
+    let cross_ = shape.stick(q, v(0.0, 0.0, 0.0), v(0.150, 0.0, 0.004), 0.0075)
+    shape.join(shape.melt(shape.melt(a, b, 0.02), shape.melt(c, d, 0.015), 0.016), cross_)
+}
+
+/// The thick pad around the crossbar, with a shallow seam near each end.
+pub fn pad(p: space.V3) -> f32 {
+    let d = shape.disk(p, X, 0.0285, 0.1225, 0.007)
+    d + 0.0010 * std.f32.max(0.0, 1.0 - std.f32.abs(std.f32.abs(p.x) - 0.1145) / 0.0018)
+}
+
+/// Rubber under the glove, with its collar.
+pub fn grip(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let way = GRIP_OUT.minus(GRIP_IN).unit()
+    let at = q.minus(GRIP_IN)
+    let t = at.dot(way)
+    let body = shape.stick(q, GRIP_IN, GRIP_OUT, 0.0158) + 0.0006 * std.f32.sin(t * 900.0)
+    let collar = shape.disk(at.along(way, -0.004), way, 0.0260, 0.0030, 0.0020)
+    let ridge = shape.disk(at.along(way, -0.012), way, 0.0215, 0.0040, 0.0025)
+    shape.join(body, shape.join(collar, ridge))
+}
+
+/// Silver: clamps at both ends of the pad and on the bar, screws, and the bolt on the steering head.
+pub fn silver(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    // Around the crossbar.
+    let c = q.minus(v(0.137, 0.0, 0.004))
+    let clamp_ = shape.cut(shape.melt(shape.disk(c, X, 0.0185, 0.0085, 0.0025), shape.block(c.minus(v(0.0, -0.022, 0.002)), v(0.0085, 0.020, 0.011), 0.003), 0.006), shape.disk(c, X, 0.0080, 0.03, 0.0))
+    let screw_ = shape.cut(shape.disk(c.minus(v(0.0, 0.0165, 0.004)), Y, 0.0058, 0.0045, 0.0010), shape.disk(c.minus(v(0.0, 0.0215, 0.004)), Y, 0.0030, 0.0030, 0.0002))
+    // The perch of the lever, on the bar.
+    let way = GRIP_IN.minus(v(0.165, 0.002, 0.008)).unit()
+    let e = q.minus(v(0.272, 0.0035, 0.0252))
+    let perch = shape.melt(shape.disk(e, way, 0.0190, 0.0085, 0.0025), shape.block(e.minus(v(0.0, 0.004, -0.020)), v(0.0100, 0.0085, 0.0130), 0.0035), 0.006)
+    let bolts = shape.join(shape.disk(e.minus(v(0.0, 0.0185, 0.002)), Y, 0.0048, 0.0038, 0.0008), shape.disk(e.minus(v(0.0, -0.0190, 0.002)), Y, 0.0055, 0.0060, 0.0008))
+    // The big bolt in the middle, and the two holders of the bar behind the pad.
+    let head = p.minus(v(0.0, -0.058, 0.040))
+    let tilt = v(0.0, 0.93, 0.36)
+    let nut = shape.cut(shape.disk(head, tilt, 0.0165, 0.0060, 0.0025), shape.disk(head.along(tilt, -0.0065), tilt, 0.0095, 0.0035, 0.0010))
+    let holders = shape.cut(shape.disk(q.minus(v(0.064, -0.046, 0.030)), tilt, 0.0135, 0.0065, 0.0030), shape.disk(q.minus(v(0.064, -0.039, 0.0325)), tilt, 0.0065, 0.0045, 0.0010))
+    let a = shape.join(shape.join(clamp_, screw_), shape.join(perch, bolts))
+    shape.join(a, shape.join(nut, holders))
+}
+
+/// The right lever, out in front of the fingers, with a bend and a ball. It turns around `bike_hands.PIVOT`.
+pub fn lever(q: space.V3) -> f32 {
+    let from = bike_hands.PIVOT
+    shape.melt(shape.cone(q, from, v(0.356, 0.002, -0.034), 0.0066, 0.0054), shape.melt(shape.cone(q, v(0.356, 0.002, -0.034), v(0.442, -0.006, -0.018), 0.0054, 0.0048), shape.ball(q.minus(v(0.449, -0.0065, -0.015)), 0.0078), 0.006), 0.008)
+}
+
+/// The master cylinders on top of the bar, with their lids, and the switch on the right.
+pub fn boxes(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let t = space.turn(Y, -0.22)
+    let m = shape.seen_from(q, v(0.236, 0.0285, -0.014), t)
+    let body = shape.block(m, v(0.0265, 0.0105, 0.0165), 0.0040)
+    let lid = shape.block(m.minus(v(0.0, 0.0120, 0.0)), v(0.0285, 0.0030, 0.0185), 0.0020)
+    let neck = shape.stick(q, v(0.218, 0.024, -0.022), v(0.180, 0.018, -0.032), 0.0068)
+    let screws = shape.disk(shape.mirrored(m).minus(v(0.0220, 0.0155, 0.0)), Y, 0.0030, 0.0012, 0.0004)
+    // On the right hand the throttle's housing.
+    let way = GRIP_IN.minus(v(0.165, 0.002, 0.008)).unit()
+    let house = if p.x > 0.0 { shape.melt(shape.disk(q.minus(GRIP_IN.along(way, -0.012)), way, 0.0265, 0.0125, 0.0045), shape.block(q.minus(GRIP_IN.along(way, -0.012)).minus(v(0.0, 0.010, -0.020)), v(0.0110, 0.0120, 0.0140), 0.005), 0.01) } else { 1.0 }
+    shape.join(shape.join(shape.melt(body, neck, 0.008), lid), shape.join(screws - 0.0002, house))
+}
+
+/// Black hoses and cables, in wide arcs from the hands to the middle and down.
+pub fn hoses(p: space.V3) -> f32 {
+    let left = shape.join(
+        line(p, [v(-0.184, 0.019, -0.033), v(-0.134, 0.034, -0.052), v(-0.080, 0.012, -0.055), v(-0.055, -0.020, -0.048), v(-0.050, -0.090, -0.050)], 0.0046),
+        shape.join(line(p, [v(-0.200, 0.006, -0.026), v(-0.142, 0.010, -0.044), v(-0.090, -0.004, -0.040), v(-0.060, -0.030, -0.040), v(-0.040, -0.080, -0.050)], 0.0036),
+            line(p, [v(-0.105, -0.010, -0.045), v(-0.098, 0.036, -0.066), v(-0.062, 0.060, -0.078), v(-0.030, 0.045, -0.080), v(-0.018, 0.010, -0.075)], 0.0050)))
+    let right = shape.join(line(p, [v(0.184, 0.019, -0.033), v(0.126, 0.030, -0.060), v(0.060, 0.026, -0.074), v(0.010, 0.000, -0.072), v(-0.010, -0.060, -0.060)], 0.0044),
+        line(p, [v(0.304, -0.018, 0.022), v(0.230, -0.026, 0.014), v(0.150, -0.020, -0.004), v(0.110, -0.018, -0.030), v(0.070, -0.060, -0.040)], 0.0036))
+    let down = line(p, [v(-0.112, -0.022, 0.000), v(-0.142, -0.060, 0.030), v(-0.150, -0.130, 0.060), v(-0.128, -0.200, 0.080), v(-0.090, -0.260, 0.090)], 0.0054)
+    shape.join(shape.join(left, right), down)
+}
+
+/// A bent tube through five places.
+fn line(p: space.V3, at: [space.V3; 5], r: f32) -> f32 {
+    let best: f32 = 10.0
+    let before = at[0]
+    for i in 1..13 {
+        let t = i.to_f32() / 12.0 * 4.0
+        let k = std.num.min(t.to_u64(), 3)
+        let f = t - k.to_f32()
+        let (a, b, c, d) = (at[if k == 0 { 0 } else { k - 1 }], at[k], at[k + 1], at[std.num.min(k + 2, 4)])
+        let next = b.times(2.0).plus(c.minus(a).times(f)).plus(a.times(2.0).minus(b.times(5.0)).plus(c.times(4.0)).minus(d).times(f * f)).plus(b.times(3.0).minus(a).minus(c.times(3.0)).plus(d).times(f * f * f)).times(0.5)
+        best = std.f32.min(best, shape.stick(p, before, next, r))
+        before = next
+    }
+    best
+}
+
+/// The gauge: a deep round housing on two feet, tilted to the eye.
+const GAUGE: space.V3 = space.V3 { x: 0.034, y: 0.036, z: -0.064 }
+const GAUGE_WAY: space.V3 = space.V3 { x: 0.0, y: 0.74, z: 0.67 }
+
+pub fn gauge(p: space.V3) -> f32 {
+    let q = p.minus(GAUGE)
+    let house = shape.cut(shape.disk(q.along(GAUGE_WAY, 0.010), GAUGE_WAY, 0.0440, 0.0180, 0.0050), shape.disk(q.along(GAUGE_WAY, -0.0060), GAUGE_WAY, 0.0385, 0.0066, 0.0008))
+    let foot = shape.mirrored(p.minus(v(0.034, 0.0, 0.0)))
+    let feet = shape.melt(shape.stick(foot, v(0.0, 0.004, -0.050), v(0.036, 0.000, -0.034), 0.0080), shape.disk(foot.minus(v(0.037, 0.0, -0.033)), GAUGE_WAY, 0.0090, 0.0050, 0.002), 0.008)
+    shape.join(house, feet)
+}
+
+pub fn dial(p: space.V3) -> f32 { shape.disk(p.minus(GAUGE).along(GAUGE_WAY, -0.0014), GAUGE_WAY, 0.0386, 0.0014, 0.0004) }
+
+pub fn gauge_middle() -> (space.V3, space.V3) { (GAUGE, GAUGE_WAY) }
+
+/// The needle at rest points up; it is turned around the middle of the dial.
+pub fn needle(p: space.V3) -> f32 {
+    let q = shape.seen_from(p, GAUGE.along(GAUGE_WAY, 0.0044), space.facing(GAUGE_WAY.times(-1.0), Y))
+    shape.join(shape.cone(q, v(0.0, -0.006, 0.0), v(0.0, 0.0305, 0.0), 0.0012, 0.0005), shape.disk(q, Z, 0.0032, 0.0012, 0.0004))
+}
+
+/// The top of the fork: black clamp across, with the gold tubes and their caps.
+pub fn crown(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let up = v(0.0, 0.91, 0.41)
+    let plate = shape.melt(shape.block(p.minus(v(0.0, -0.070, 0.022)), v(0.080, 0.011, 0.028), 0.006), shape.disk(q.minus(v(0.103, -0.068, 0.020)), up, 0.0345, 0.0125, 0.0035), 0.014)
+    let ear = shape.melt(shape.disk(p.minus(v(0.0, -0.066, 0.040)), up, 0.0290, 0.0060, 0.003), shape.stick(q, v(0.0, -0.066, 0.040), v(0.040, -0.066, 0.036), 0.0090), 0.01)
+    let low = shape.disk(q.minus(v(0.103, -0.150, -0.017)), up, 0.0365, 0.0150, 0.0040)
+    shape.join(shape.join(plate, ear), shape.join(low, shape.block(p.minus(v(0.0, -0.150, -0.020)), v(0.090, 0.012, 0.026), 0.006)))
+}
+
+pub fn gold(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let up = v(0.0, 0.91, 0.41)
+    let tube = shape.disk(q.minus(v(0.103, -0.068, 0.020).along(up, -0.150)), up, 0.0270, 0.1640, 0.0030)
+    shape.join(tube, shape.ring(q.minus(v(0.103, -0.068, 0.020).along(up, 0.0135)), up, 0.0245, 0.0030))
+}
+
+pub fn caps(p: space.V3) -> f32 {
+    let up = v(0.0, 0.91, 0.41)
+    let q = shape.mirrored(p).minus(v(0.103, -0.068, 0.020).along(up, 0.0150))
+    shape.join(shape.cut(shape.disk(q, up, 0.0215, 0.0030, 0.0012), shape.disk(q.along(up, -0.003), up, 0.0100, 0.0025, 0.0005)), shape.disk(q.along(up, -0.0015), up, 0.0060, 0.0030, 0.0008))
+}

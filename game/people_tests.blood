@@ -1,0 +1,33 @@
+// These need the whole mountain.
+namespace people
+
+@tag("native")
+test "walkers wave at whoever passes, and step aside for whoever comes at them" {
+    let l = works.make(dolomites.all())
+    let c = make(l, dolomites.PARTIES, dolomites.sights(l.trail).family)
+    c.settle()
+    let at = c.all[0].home
+    let p = l.trail.find(at.x, at.z)
+    let s = l.trail.at(p.along)
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    // Past them, on the trail.
+    let waved: f32 = 0.0
+    for i in 0..480u32 {
+        let far = i.to_f32() * ride.STEP * 18.0 - 36.0
+        comers[0] = flock.Comer { at: space.v3(s.x + s.hx * far, at.y, s.z + s.hz * far), going: space.v3(s.hx * 18.0, 0.0, s.hz * 18.0), here: true }
+        c.step(l, comers)
+        for w in c.all { waved = std.f32.max(waved, w.wave) }
+    }
+    assert waved > 0.8
+    assert std.f32.hypot(c.all[0].at.x - at.x, c.all[0].at.z - at.z) < 0.5
+    // Straight at one of them, from far down the trail.
+    c.settle()
+    let nearest: f32 = 99.0
+    for i in 0..360u32 {
+        let far = 40.0 - i.to_f32() * ride.STEP * 20.0
+        comers[0] = flock.Comer { at: space.v3(at.x - s.hx * far, at.y, at.z - s.hz * far), going: space.v3(s.hx * 20.0, 0.0, s.hz * 20.0), here: true }
+        c.step(l, comers)
+        nearest = std.f32.min(nearest, std.f32.hypot(comers[0].at.x - c.all[0].at.x, comers[0].at.z - c.all[0].at.z))
+    }
+    assert nearest > 0.9
+}

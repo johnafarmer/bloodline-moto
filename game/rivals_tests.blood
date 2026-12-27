@@ -1,0 +1,283 @@
+// Tests marked `native` need the whole trail or the whole mountain.
+namespace rivals
+
+@tag("native")
+test "everybody's line stays on the trail and bends no more than a bike can" {
+    let t = trail.make(dolomites.line())
+    for c in PACK {
+        let w = way(t, c.inside, c.leaps)
+        for i in 0..t.length().to_u64() {
+            let s = i.to_f32()
+            let m = ride.Course.mark(w, s)
+            assert std.f32.abs(w.side(s)) < t.at(s).wide * 0.5
+            assert std.f32.abs(m.bend) < 0.2 && m.speed > 0.5
+        }
+    }
+}
+
+@tag("native")
+test "on the start line nobody stands in anybody" {
+    let t = trail.make(dolomites.line())
+    for i in 0..6u64 {
+        for j in i + 1..6u64 {
+            let (a, b) = (grid(t, i), grid(t, j))
+            assert std.f32.hypot(a.x - b.x, a.z - b.z) > 1.5
+        }
+    }
+}
+
+/// Lets everybody ride for so many seconds, with you standing beside the trail `along` meters from the start.
+fn after(l: land.Land, mut p: Pack, seconds: u32, along: f32) {
+    p.line_up(l, 3)
+    p.let_go()
+    for i in 0..seconds * 120 {
+        p.step(l, Other { along, side: 30.0, speed: 0.0, out: false }, i)
+        let far = ride.Ride.new(ground.Slope { top: 0.0, drop: 0.0 }, ride.Place { x: 500.0, z: 500.0, heading: 0.0, speed: 0.0 }, 1)
+        let _ = p.touch(mut far)
+    }
+}
+
+@tag("native")
+test "the pack gets away, and comes the same way twice" {
+    let l = works.make(dolomites.all())
+    let a = make(l)
+    let b = make(l)
+    after(l, mut a, 20, 5000.0)
+    after(l, mut b, 20, 5000.0)
+    for i in 0..MANY {
+        assert a.all[i].along > 200.0
+        assert a.all[i].along == b.all[i].along && a.all[i].pose.at.x == b.all[i].pose.at.x && a.all[i].pose.revs == b.all[i].pose.revs
+    }
+}
+
+/// Rides in front of the pack or behind it at an even share of the good speed for so many seconds, and answers how much of the time somebody was 8 to 60 meters ahead.
+fn chased(l: land.Land, share: f32, seconds: u32) -> f32 {
+    let p = make(l)
+    p.line_up(l, 9)
+    p.let_go()
+    let along: f32 = 0.0
+    let with: u32 = 0
+    for i in 0..seconds * 120 {
+        let speed = std.f32.min(l.trail.at(along).speed * share, i.to_f32() * ride.STEP * 5.0)
+        along += speed * ride.STEP
+        p.step(l, Other { along, side: 30.0, speed, out: false }, i)
+        let some = false
+        for r in p.all { if r.along > along + 8.0 && r.along < along + 60.0 { some = true } }
+        if some && i >= 3600 { with += 1 }
+    }
+    with.to_f32() / (seconds * 120 - 3600).to_f32()
+}
+
+@tag("native")
+test "somebody rides ahead of a slow rider and of a fast one" {
+    let l = works.make(dolomites.all())
+    for share in [0.72f32, 0.96f32] { assert chased(l, share, 90) > 0.6 }
+}
+
+@tag("native")
+test "a rider who boosts on the straights has company over the Rolls" {
+    let w = world.new(14, world.BLIND | world.AUTO | world.BOOST, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    let alone: u32 = 0
+    for _ in 0..36000 {
+        world.step(mut w)
+        if w.race.phase is .Done { break }
+        let close = false
+        for r in w.pack.all { if (r.along - w.near.along).abs() <= 60.0 { close = true } }
+        alone = if close { 0 } else { alone + 1 }
+        assert alone < 7 * 120
+    }
+    assert w.race.phase is .Done
+}
+
+@tag("native")
+test "a first ride braking at the pool gets home with the pack after a fall" {
+    let w = world.new(7, world.BLIND | world.AUTO | world.CRUDE | world.FOLLOW, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    for _ in 0..340u32 * 120 {
+        world.step(mut w)
+        if w.race.phase is .Done { break }
+    }
+    assert w.race.phase is .Done && w.race.time < 330 * 120
+}
+
+@tag("native")
+test "the pack sees where you rejoin the ridge as soon as the bike is back" {
+    let w = world.new(7, world.BLIND | world.AT_ONCE, .Dolomites)
+    while world.rise(mut w) < 1.0 {}
+    for _ in 0..650 { world.step(mut w) }
+    let s = w.land[0].trail.at(2500.0)
+    w.near = trail.Near { along: 2500.0, side: 0.0 }
+    w.pack.all[0].along = 2520.0
+    w.pack.all[0].ride.held = true
+    w.ride.at = space.v3(s.x - 7.0 * s.hz, s.y - 12.0, s.z + 7.0 * s.hx)
+    world.step(mut w)
+    assert w.pose.said & ride.SAID_BACK != 0
+    assert w.near.side.abs() < 0.1
+    let at = w.near.along
+    for _ in 0..20 { world.step(mut w) }
+    assert w.pose.phase is .Returning && w.near.along > at + 0.5
+}
+
+/// The same descent, a little quicker on the steps where the rider spends his reserve.
+fn finish(l: land.Land, tank: bool) -> f32 {
+    let p = make(l)
+    p.line_up(l, 4)
+    p.let_go()
+    p.chase.steady = 1.0
+    let along = l.trail.length() - LAST - 100.0
+    for i in 0..600 {
+        let boost = tank && i < 120
+        let speed = l.trail.at(along).speed * (if boost { 1.02 } else { 0.94 })
+        p.lead(l.trail, Other { along, side: 0.0, speed, out: false, boost })
+        along += speed * ride.STEP
+    }
+    p.lead(l.trail, Other { along: l.trail.length() - LAST + 1.0, side: 0.0, speed: 20.0, out: false })
+    p.all[SMOOTH].own
+}
+
+@tag("native")
+test "spending the tank on the way down gives the five no extra pace at the finish" {
+    let l = works.make(utah.all())
+    assert finish(l, true) <= finish(l, false)
+}
+
+@tag("native")
+test "over the last stretch nobody waits and nobody hurries because of you" {
+    let l = works.make(dolomites.all())
+    let p = make(l)
+    p.line_up(l, 3)
+    p.let_go()
+    let end = l.trail.length()
+    p.lead(l.trail, Other { along: end - LAST + 1.0, side: 0.0, speed: 20.0, out: false })
+    let own: [f32; 5] = [0.0; 5]
+    for i in 0..MANY { own[i] = p.all[i].own }
+    for along in [end - 300.0, end - 100.0] {
+        p.lead(l.trail, Other { along, side: 0.0, speed: 5.0, out: false })
+        for i in 0..MANY { assert p.all[i].own == own[i] }
+    }
+}
+
+@tag("native")
+test "somebody in the way is passed, not run into" {
+    let l = works.make(dolomites.all())
+    let p = make(l)
+    p.line_up(l, 5)
+    p.let_go()
+    let s = l.trail.at(90.0)
+    let you = ride.Ride.new(l, ride.Place { x: s.x, z: s.z, heading: std.f32.atan2(s.hx, -s.hz), speed: 0.0 }, 1)
+    you.held = true
+    for i in 0..12u32 * 120 {
+        p.step(l, Other { along: 90.0, side: 0.0, speed: 0.0, out: false }, i)
+        let _ = p.touch(mut you)
+    }
+    assert you.falls == 0
+    for i in 0..MANY { assert p.all[i].along > 100.0 }
+}
+
+@tag("native")
+test "whoever stands in a hole for two seconds asks to be put back" {
+    let l = works.make(dolomites.all())
+    let p = make(l)
+    p.line_up(l, 3)
+    p.let_go()
+    let you = Other { along: 5000.0, side: 30.0, speed: 0.0, out: false }
+    for i in 0..600u32 { p.step(l, you, i) }
+    // Something holds him: he gets no speed whatever he does.
+    let back = false
+    for i in 0..300u32 {
+        p.all[SMOOTH].ride.going = space.ZERO
+        p.step(l, you, 600 + i)
+        if p.all[SMOOTH].pose.said & ride.SAID_BACK != 0 {
+            back = true
+            assert i > 200
+            break
+        }
+    }
+    assert back
+}
+
+/// Two of the five beside each other, coming together or going apart, `first` and `second` in the pack.
+fn beside(l: land.Land, first: u64, second: u64, far: f32, nears: f32) -> (ride.Ride, ride.Ride) {
+    let p = make(l)
+    p.line_up(l, 3)
+    for i in 0..MANY { p.all[i].ride.at = space.v3(5000.0 + i.to_f32() * 50.0, 0.0, 0.0) }
+    for (i, side) in [(first, -1.0f32), (second, 1.0f32)] {
+        let r = ride.Ride.new(ground.Slope { top: 0.0, drop: 0.0 }, ride.Place { x: far * 0.5 * side, z: 0.0, heading: 0.0, speed: 15.0 }, 1)
+        r.going.x = -nears * side
+        p.all[i].ride = r
+    }
+    let you = ride.Ride.new(ground.Slope { top: 0.0, drop: 0.0 }, ride.Place { x: 9000.0, z: 0.0, heading: 0.0, speed: 0.0 }, 1)
+    let _ = p.touch(mut you)
+    (p.all[first].ride, p.all[second].ride)
+}
+
+@tag("native")
+test "whoever comes first in the pack, two who come too near give way alike" {
+    let l = works.make(dolomites.all())
+    // Slowing down before they meet, pushed apart while they already part, and a knock.
+    for (far, nears) in [(1.65f32, 1.0f32), (1.0f32, -0.5f32), (1.0f32, 1.5f32)] {
+        let (a, b) = beside(l, 0, 1, far, nears)
+        let (c, d) = beside(l, 1, 0, far, nears)
+        assert std.f32.abs(a.going.x + b.going.x) < 0.001 && std.f32.abs(a.at.x + b.at.x) < 0.001
+        assert std.f32.abs(a.going.x - c.going.x) < 0.001 && std.f32.abs(b.going.x - d.going.x) < 0.001
+        assert std.f32.abs(a.at.x - c.at.x) < 0.001 && std.f32.abs(b.at.x - d.at.x) < 0.001
+        // Something happened to both.
+        assert std.f32.abs(b.going.x + nears) > 0.001 || std.f32.abs(b.at.x - far * 0.5) > 0.001
+    }
+}
+
+/// You at 24 m/s behind somebody at 16, `side` meters to his left, for a second and a half. Answers how far you are ahead of him then and at the nearest.
+fn runs_up(side: f32) -> (f32, f32) {
+    let flat = ground.Slope { top: 0.0, drop: 0.0 }
+    let he = ride.Ride.new(flat, ride.Place { x: side, z: -9.0, heading: 0.0, speed: 16.0 }, 1)
+    let you = ride.Ride.new(flat, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 24.0 }, 1)
+    let least: f32 = 99.0
+    for _ in 0..180 {
+        he.step(flat, hands.Meaning { throttle: 0.2 })
+        you.step(flat, hands.Meaning { throttle: 0.2 })
+        he.holds_up(mut you)
+        least = std.f32.min(least, you.at.z - he.at.z)
+    }
+    (he.at.z - you.at.z, least)
+}
+
+test "nobody rides up a back wheel, and to the side of it one gets past" {
+    assert runs_up(0.0).1 > LENGTH - 0.25
+    assert runs_up(1.5).0 > 1.0
+}
+
+@tag("native")
+test "a rival knows how steep his line is" {
+    let t = trail.make(dolomites.line())
+    let w = way(t, 0.0, 0.0)
+    for i in 100..t.length().to_u64() { assert ride.Course.mark(w, i.to_f32()).fall == t.at(i.to_f32()).fall }
+}
+
+@tag("native")
+test "the five roll straight away with the front wheel down and stay up for ten seconds" {
+    let checked: u64 = 0
+    for name in [place.Name.Dolomites, place.Name.Utah] {
+        let w = world.new(1, world.BLIND | world.AUTO, name)
+        while world.rise(mut w) < 1.0 {}
+        for seed in 1..=8u32 {
+            w.seed = seed
+            w.race.begun = 0
+            world.count(mut w)
+            while w.race.time < 10 * 120 {
+                world.step(mut w)
+                if !(w.race.phase is .Riding) { continue }
+                for r in w.pack.all {
+                    assert r.ride.falls == 0
+                    if w.race.time > 4 * 120 { continue }
+                    let s = w.land[0].trail.at(r.along)
+                    let angle = ride.wrapped(r.pose.heading - std.f32.atan2(s.hx, -s.hz))
+                    assert angle.abs() < 25.0 * std.f32.PI / 180.0
+                    assert r.pose.front.touching
+                    checked += 1
+                }
+            }
+        }
+    }
+    assert checked == 2 * 8 * MANY * 4 * 120
+}

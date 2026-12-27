@@ -1,0 +1,50 @@
+// The day over a place: where the sun stands and what color it, the air and the open sky throw on things. Every place brings one of these.
+namespace sky
+
+@derive(Copy)
+pub struct Day {
+    /// Toward the sun, with length 1.
+    pub sun: space.V3
+    /// How bright the sun is on a surface that looks at it.
+    pub sunlight: [f32; 3]
+    /// Sun through a gap in the distant skyline. Its center in the world and half width in meters.
+    pub gap: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// How thick the air is for red, green and blue, a meter, at the height of the valley. Thicker than on Earth, so that kilometers turn blue.
+    pub air: [f32; 3]
+    /// How much of that there is over what is nearer than a few kilometers.
+    pub near: [f32; 3]
+    /// Haze that lies low, the same for all colors.
+    pub haze: f32
+    /// How high the valley lies, in meters.
+    pub valley: f32
+    /// The color of the air, and what is added to it toward the sun.
+    pub color: [f32; 3]
+    pub glow: [f32; 3]
+    /// Light from everywhere but the sun: from the ground, from the sky, and from the bright side of the sky.
+    pub below: [f32; 3]
+    pub above: [f32; 3]
+    pub sunward: [f32; 3]
+    /// The great clouds in the valley: the middle of each in meters, and half its width. They lay their shade on the fields.
+    pub clouds: [[f32; 4]; 8]
+    /// Above the stand: the color near the horizon and the four banks over the ridge.
+    pub horizon: [f32; 3]
+    pub high_clouds: [[f32; 4]; 4]
+}
+
+/// The numbers of the day for every program. `air` and `surface` have a gap for it.
+pub fn day(d: Day) -> shade.Piece {
+    shade.piece("day", [], shade.Glsl"""
+        const vec3 SUNLIGHT = ${d.sunlight}, DAY_AIR = ${d.air}, DAY_NEAR = ${d.near}, DAY_COLOR = ${d.color}, DAY_GLOW = ${d.glow};
+        const vec3 DAY_BELOW = ${d.below}, DAY_ABOVE = ${d.above}, DAY_SUNWARD = ${d.sunward};
+        const vec4 GAP = ${d.gap};
+        // Project the slot in the skyline down the sun rays. Closer things still cast shadows.
+        float shaft(vec3 p, vec3 sunward) {
+          if (GAP.w == 0.0) return 0.0;
+          vec3 q = p - GAP.xyz;
+          float span = dot(q.xz, normalize(vec2(-sunward.z, sunward.x)));
+          float reach = dot(q, vec3(0.53, 0.835, 0.0));
+          return (1.0 - smoothstep(GAP.w - 1.0, GAP.w + 1.0, abs(span))) * (1.0 - smoothstep(7.5, 11.0, abs(reach)));
+        }
+        const float DAY_HAZE = ${d.haze}, DAY_VALLEY = ${d.valley};
+        """)
+}

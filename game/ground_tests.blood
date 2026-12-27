@@ -1,0 +1,10 @@
+namespace ground
+
+fn under<G: Ground>(g: G, x: f32, z: f32) -> Spot { g.spot(x, z) }
+
+test "a slope falls toward -z and its normal leans that way" {
+    let s = under(Slope { top: 100.0, drop: 0.25 }, 3.0, -40.0)
+    assert s.height == 90.0
+    assert s.nz < 0.0
+    assert std.f32.abs(s.nx * s.nx + s.ny * s.ny + s.nz * s.nz - 1.0) < 0.0001
+}

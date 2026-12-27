@@ -1,0 +1,90 @@
+// From the ride to the picture: what a bike that is being ridden looks like, and how its rider sits, stands and leans, or falls.
+namespace bike_whole_ride
+
+/// The ride counts from the middle of the weight. This far below it the wheels stand on the ground, when the suspension rests.
+const BELOW: f32 = 0.805
+/// Drifting more than this, in radians, the rider puts a foot out, and at twice as much it is all the way out.
+const FOOT_OUT: f32 = 0.22
+/// Leaning this far, the rider has all of the weight to one side.
+const WEIGHT_OVER: f32 = 0.70
+/// In a turn this tight, as a lean in radians and a speed in meters a second, the inside foot comes off its peg.
+const TIGHT: f32 = 0.50
+const TIGHT_SLOW: f32 = 17.0
+
+/// How the bike of a ride is to be drawn. `livery` is a number of `bike_whole.LIVERIES`, `full` how much blood is left.
+pub fn stance(p: ride.Pose, livery: u32, full: f32, ghost: bool) -> bike_whole_move.Stance {
+    // Up on the pegs in the air and at speed on rough ground, and a moment longer after landing.
+    let soft = std.f32.max(0.0, 1.0 - p.landed * 1.8) * std.f32.min(p.last_air * 3.0, 1.0)
+    let shaken = std.f32.min(std.f32.abs(p.front.travel - bike_whole_move.RESTS) * 5.0, 0.4) * std.f32.min(p.speed * 0.06, 1.0)
+    let up = if p.airborne { std.f32.min(p.air_time * 3.5, 1.0) } else { std.f32.max(soft, shaken) }
+    let over = std.f32.clamp(p.lean / WEIGHT_OVER, -1.0, 1.0)
+    // Settle into the saddle on one wheel. A bump at the rear still straightens the legs.
+    if !ghost && p.lift > 0.0 {
+        let knees = std.f32.smoothstep(0.17, 0.28, p.rear.travel)
+        up = std.f32.lerp(up, knees, std.f32.smoothstep(0.0, 0.28, p.lift))
+    }
+    let hang = if ghost { 0.0 } else { p.hang }
+    let sliding = std.f32.smoothstep(FOOT_OUT, FOOT_OUT * 2.0, std.f32.abs(p.drift)) * (1.0 - up)
+    let tight = std.f32.smoothstep(TIGHT, TIGHT + 0.25, std.f32.abs(p.lean)) * (1.0 - std.f32.smoothstep(TIGHT_SLOW - 5.0, TIGHT_SLOW, p.speed)) * (1.0 - up)
+    let out = std.f32.max(sliding, tight)
+    // The blood stays level with what the bike feels: in a turn that is nearly its own floor.
+    let level = p.turn.back().apply(space.UP)
+    bike_whole_move.Stance {
+        at: p.at.plus(p.turn.apply(space.UP.times(-BELOW)))
+        turn: p.turn
+        steer: p.bars
+        fork: p.front.travel
+        shock: p.rear.travel
+        front_roll: p.front.angle
+        rear_roll: p.rear.angle
+        ahead: std.f32.clamp(p.body + p.braking * -0.35, -1.0, 1.0)
+        reach: if ghost { 0.0 } else { p.reach_ahead }
+        side: hang + over * (1.0 - 0.5 * up) * (1.0 - std.f32.abs(hang))
+        up
+        foot: if p.lean > 0.0 { out } else { -out }
+        look: std.f32.clamp(p.bars * 0.8 - p.drift + over * 0.60, -0.95, 0.95)
+        throttle: p.throttle
+        blood: space.v3(level.x * 0.3, level.y, level.z).unit()
+        full
+        flow: bike_heart.Flow { drive: bike_heart.driven(p.throttle, p.revs), gone: p.phase_time }
+        livery
+        ghost
+    }
+}
+
+/// How a rider sits just now. A body takes its time: what `stance` would have at once, a leg, a hip and a back do over several steps.
+@derive(Copy)
+pub struct Sits {
+    pub up: f32 = 0.0
+    side: f32 = 0.0
+    pub foot: f32 = 0.0
+    ahead: f32 = 0.0
+    look: f32 = 0.0
+    /// The heart of the machine under him.
+    pulse: bike_heart.Pulse = bike_heart.Pulse {}
+    pulsed: bike_heart.Flow = bike_heart.Flow {}
+}
+
+/// How quickly each follows, a second. Knees give way to a bump sooner than a leg swings out and back.
+const STANDS: f32 = 9.0
+const HANGS: f32 = 7.0
+const SWINGS: f32 = 5.0
+const TURNS: f32 = 8.0
+
+/// Goes by one step, after the step of the ride.
+pub fn Sits.step(mut s: Sits, p: ride.Pose) {
+    let to = stance(p, 0, 0.0, false)
+    s.up = ride.ease(s.up, to.up, STANDS)
+    s.side = ride.ease(s.side, to.side, HANGS)
+    s.foot = ride.ease(s.foot, to.foot, SWINGS)
+    s.ahead = ride.ease(s.ahead, to.ahead, HANGS)
+    s.look = ride.ease(s.look, to.look, TURNS)
+    s.pulsed = s.pulse.flow()
+    s.pulse.step(p)
+}
+
+/// The same for a rider who may have come off. Whoever keeps a ride keeps a `Sits` and a `rider_fall.Fall` beside it, begins with `Sits {}` and `rider_fall.SITS`, and calls the `step` of both after
+/// every step of the ride. `between` is how far between the last two steps the picture is.
+pub fn stance_of(p: ride.Pose, s: Sits, f: rider_fall.Fall, between: f32, livery: u32, full: f32, ghost: bool) -> bike_whole_move.Stance {
+    bike_whole_move.Stance { thrown: f.body(between), up: s.up, side: s.side, foot: s.foot, ahead: s.ahead, look: s.look, flow: s.pulsed.mix(s.pulse.flow(), between), ..stance(p, livery, full, ghost) }
+}

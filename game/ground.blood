@@ -1,0 +1,38 @@
+// What the wheels, the riders, the animals and the camera all ask of the mountain. There is one truth about the ground, and this is how it is asked.
+namespace ground
+
+pub const DIRT: u32 = 0
+pub const GRASS: u32 = 1
+pub const GRAVEL: u32 = 2
+pub const ROCK: u32 = 3
+/// Turf worn short by riders: green to look at, and it holds a wheel nearly as well as the earth beside it.
+pub const WORN: u32 = 4
+
+/// One place on the ground. The normal has length 1 and points out of the earth.
+@derive(Copy)
+pub struct Spot {
+    pub height: f32
+    pub nx: f32
+    pub ny: f32
+    pub nz: f32
+    pub kind: u32
+}
+
+/// Anything that can be ridden on: the mountain, or a plain slope made for a test. Answers without allocating.
+pub trait Ground {
+    fn spot(g: Self, x: f32, z: f32) -> Spot
+}
+
+/// An even slope that falls by `drop` meters for every meter toward -z.
+@derive(Copy)
+pub struct Slope {
+    pub top: f32
+    pub drop: f32
+}
+
+impl Ground for Slope {
+    fn spot(g: Slope, x: f32, z: f32) -> Spot {
+        let long = std.f32.sqrt(1.0 + g.drop * g.drop)
+        Spot { height: g.top + z * g.drop, nx: 0.0, ny: 1.0 / long, nz: -g.drop / long, kind: DIRT }
+    }
+}

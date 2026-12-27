@@ -1,0 +1,124 @@
+// The Dolomites mountain: its ridge, the towers and the scree below them, the crags by the trail, and where its trees end. `land_form.blood` and
+// `land_towers.blood` make a mountain of these numbers.
+namespace dolomites
+
+priv fn r(x: f32, z: f32, y: f32, lw: f32, lg: f32, lk: f32, rw: f32, rg: f32, rk: f32) -> form.Rib { form.Rib { x, z, y, lw, lg, lk, rw, rg, rk } }
+
+const RIBS: [form.Rib; 35] = [
+    r(120.0, 2600.0, 1700.0, 100.0, 0.1, 0.69, 100.0, 0.1, 0.69), r(80.0, 1500.0, 2250.0, 200.0, 0.1, 0.6, 200.0, 0.1, 0.69)
+    r(60.0, 800.0, 2440.0, 260.0, 0.05, 0.52, 160.0, 0.12, 0.69), r(30.0, 350.0, 2412.0, 380.0, 0.0, 0.43, 110.0, 0.12, 0.69)
+    r(0.0, 0.0, 2381.0, 460.0, -0.03, 0.43, 85.0, 0.1, 0.73), r(-70.0, -270.0, 2352.0, 460.0, -0.05, 0.43, 135.0, 0.08, 0.91)
+    r(-102.8, -391.2, 2334.0, 380.0, -0.03, 0.53, 60.0, 0.23, 0.91)
+    r(-95.7, -483.3, 2319.0, 16.0, 0.26, 0.88, 11.0, 0.21, 1.1), r(-59.0, -502.0, 2305.5, 11.0, 0.26, 1.0, 9.0, 0.3, 1.15), r(3.5, -521.6, 2283.0, 8.0, 0.25, 1.06, 7.0, 0.4, 1.23)
+    r(67.9, -560.7, 2254.0, 18.0, 0.18, 0.92, 12.0, 0.38, 1.18), r(81.3, -594.3, 2240.0, 90.0, 0.0, 0.44, 18.0, 0.25, 1.13)
+    r(30.0, -700.0, 2223.0, 340.0, -0.12, 0.43, 12.0, 0.36, 1.15)
+    r(-26.0, -880.0, 2200.0, 260.0, -0.1, 0.52, 12.0, 0.45, 1.08), r(-7.0, -1060.0, 2156.0, 170.0, -0.03, 0.69, 19.0, 0.24, 1.08)
+    r(5.0, -1190.0, 2136.0, 110.0, 0.06, 0.77, 54.0, 0.21, 0.98), r(30.0, -1330.0, 2068.0, 90.0, 0.1, 0.82, 58.0, 0.18, 1.08)
+    r(15.0, -1450.0, 2006.0, 50.0, 0.16, 0.86, 60.0, 0.18, 0.86)
+    r(1.6, -1580.8, 1971.0, 6.0, 0.32, 1.0, 4.0, 0.6, 0.84), r(31.8, -1641.1, 1945.0, 6.0, 0.38, 1.05, 3.0, 0.66, 0.91)
+    r(62.2, -1702.8, 1917.0, 6.0, 0.39, 1.0, 4.0, 0.62, 0.9), r(85.0, -1768.6, 1886.0, 5.0, 0.36, 1.06, 5.0, 0.36, 1.06)
+    r(91.5, -1838.0, 1853.0, 5.0, 0.36, 1.06, 5.0, 0.36, 1.06), r(84.4, -1906.8, 1823.0, 5.0, 0.36, 1.06, 5.0, 0.36, 1.04)
+    r(63.5, -1971.8, 1797.0, 5.0, 0.45, 1.1, 5.0, 0.45, 1.05), r(71.5, -2037.7, 1776.0, 9.0, 0.35, 1.0, 10.0, 0.35, 1.0)
+    r(90.2, -2098.8, 1758.0, 6.0, 0.4, 1.05, 7.0, 0.39, 1.12), r(150.0, -2200.0, 1749.0, 9.0, 0.38, 1.14, 11.0, 0.22, 0.95)
+    r(167.0, -2278.0, 1722.0, 6.0, 0.49, 1.15, 30.0, -0.07, 0.75), r(164.0, -2380.0, 1690.0, 7.0, 0.48, 1.05, 26.0, 0.04, 0.9)
+    r(98.0, -2600.0, 1652.0, 13.0, 0.38, 1.0, 14.0, 0.26, 1.16)
+    r(219.0, -2860.0, 1577.0, 23.0, 0.28, 1.0, 19.0, 0.31, 1.12), r(201.0, -3130.0, 1482.0, 22.0, 0.27, 1.08, 22.0, 0.26, 1.02)
+    r(280.0, -3400.0, 1390.0, 14.0, 0.24, 0.98, 15.0, 0.25, 1.03), r(340.0, -4600.0, 700.0, 120.0, 0.2, 0.52, 120.0, 0.2, 0.52)
+]
+
+/// The row the towers stand in, from the left one to the right one.
+pub const ROW: [f32; 4] = [-1206.0, -968.0, -604.0, -1398.0]
+/// Where the gullies between them end, high up in the row: scree has come down out of each and lies below it in a tongue.
+pub const GULLIES: [[f32; 2]; 4] = [[-1076.0, -1066.0], [-752.0, -1312.0], [-470.0, -1512.0], [-1384.0, -862.0]]
+
+/// How far a place is from the row of towers.
+pub fn from_row(x: f32, z: f32) -> f32 {
+    let (dx, dz) = off_row(x, z)
+    dx.hypot(dz)
+}
+
+priv fn off_row(x: f32, z: f32) -> (f32, f32) {
+    let bx = ROW[2] - ROW[0]
+    let bz = ROW[3] - ROW[1]
+    let t = (((x - ROW[0]) * bx + (z - ROW[1]) * bz) / (bx * bx + bz * bz)).clamp(0.0, 1.0)
+    (x - ROW[0] - bx * t, z - ROW[1] - bz * t)
+}
+
+/// How much of a tongue of scree a place lies on, 0 to 1: high and narrow in the gully, broad and flat far below it.
+pub fn tongue(x: f32, z: f32) -> f32 {
+    let bx = ROW[2] - ROW[0]
+    let bz = ROW[3] - ROW[1]
+    let n = bx.hypot(bz)
+    let most: f32 = 0.0
+    for g in GULLIES {
+        let dx = x - g[0]
+        let dz = z - g[1]
+        let down = (dx * bz - dz * bx).abs() / n
+        let side = (dx * bx + dz * bz) / n / (42.0 + 0.40 * down)
+        most = most.max((-down / 260.0 - side * side).exp())
+    }
+    most
+}
+
+/// Height of the scree and grass around the towers: steep at the walls, easing off toward the meadow, and steep all the way ahead, where a bowl opens.
+pub fn skirt(x: f32, z: f32) -> f32 {
+    let (dx, dz) = off_row(x, z)
+    let d = dx.hypot(dz)
+    let ahead = grain.step(-0.6, 0.45, -dz / d.max(1.0))
+    let behind = grain.step(0.1, 0.9, -dx / d.max(1.0))
+    let r = (d - 110.0).max(0.0)
+    // Fans of scree reach out below the gullies between the walls.
+    let fan = 1.0 + 0.22 * grain.at((x * 0.62 + z * 0.78) / 130.0, (x * 0.78 - z * 0.62) / 900.0, 56829428)
+    // The shoulder ends where the meadow begins, and from there it falls away like any flank.
+    let end = r - 520.0
+    let gentle = 240.0 * (1.0 - (-r * fan / 330.0).exp()) + 0.05 * r + 0.38 * (end + (end * end + 14400.0).sqrt())
+    let high = 2455.0 - gentle - (ahead * 0.86 + behind * 0.4) * r + if d < 900.0 { 34.0 * tongue(x, z) } else { 0.0 }
+    // The scree beneath the towers drops into a bowl to the left of the Knife.
+    high - 120.0 * grain.step(1550.0, 1810.0, -z) * grain.step(-410.0, -210.0, x)
+}
+
+/// Scree lies below the walls in fans, long below a gully and short below a buttress, thinning out into grass.
+pub fn scree(x: f32, z: f32) -> (f32, f32) {
+    let row = from_row(x, z)
+    let fan = 210.0 * grain.at((x * 0.76 - z * 0.65) / 105.0, (x * 0.65 + z * 0.76) / 800.0, 8118475) + 60.0 * grain.cloud(x / 34.0, z / 34.0, 2, 16)
+    (1.0 - grain.step(300.0, 390.0, row + fan - 240.0 * tongue(x, z)), 1.0 - grain.step(560.0, 700.0, row))
+}
+
+priv fn b(x: f32, z: f32, turn: f32, long: f32, deep: f32, foot: f32, top: f32, sharp: f32, lean: f32, bare: f32, seed: u32) -> towers.Block {
+    // The long side of the row runs along (0.83, -0.56); `turn` leans a block away from that.
+    let ax = 0.829 + 0.559 * turn
+    let az = -0.559 + 0.829 * turn
+    let n = (ax * ax + az * az).sqrt()
+    towers.Block { x, z, ax: ax / n, az: az / n, long, deep, foot, top, sharp, lean, bare, seed }
+}
+
+/// How many of `ROCKS`, from the first, are the towers themselves.
+pub const GREAT: u64 = 10
+
+/// Seen from the start: a broken group on the left, the great one, the sharp one on the right, and what is left of a fourth beside it.
+pub const ROCKS: [towers.Block; 19] = [
+    // Cima Piccola: one broad body, two pinnacles that rise from it, and a stump at its left.
+    b(-1206.0, -968.0, 0.05, 118.0, 104.0, 2340.0, 2722.0, 0.72, 0.10, 0.8, 1), b(-1158.0, -1002.0, 0.0, 66.0, 72.0, 2360.0, 2857.0, 0.80, 0.0, 0.0, 2)
+    b(-1226.0, -958.0, 0.1, 50.0, 60.0, 2360.0, 2806.0, 0.72, 0.0, 0.0, 3), b(-1304.0, -906.0, 0.1, 70.0, 66.0, 2300.0, 2640.0, 0.60, 0.15, 0.6, 4)
+    // Cima Grande and the pillar at its right side.
+    b(-892.0, -1180.0, 0.05, 204.0, 166.0, 2280.0, 2999.0, 1.0, 0.16, 1.0, 5), b(-738.0, -1282.0, 0.0, 52.0, 56.0, 2340.0, 2708.0, 0.72, 0.0, 0.0, 6)
+    // Cima Ovest.
+    b(-588.0, -1420.0, -0.05, 176.0, 146.0, 2270.0, 2973.0, 1.08, 0.10, 0.9, 10)
+    // The fourth, fallen to stumps that go down to the right.
+    b(-428.0, -1528.0, 0.1, 66.0, 66.0, 2130.0, 2640.0, 0.80, 0.0, 0.3, 14), b(-352.0, -1578.0, 0.0, 56.0, 58.0, 2040.0, 2508.0, 0.78, 0.1, 0.0, 15)
+    b(-292.0, -1616.0, 0.2, 44.0, 48.0, 1920.0, 2372.0, 0.70, 0.0, 0.0, 16)
+    // Crags by the trail, left lying where the ridge broke: one on each side of the meadow, the gate at the end of the Knife, the lookout above the Drop.
+    b(118.0, -262.0, 0.6, 26.0, 13.0, 2235.0, 2318.0, 0.7, 0.2, 0.4, 20), b(152.0, -306.0, 0.4, 18.0, 11.0, 2180.0, 2286.0, 0.8, 0.0, 0.0, 21)
+    b(-212.0, -246.0, 1.2, 15.0, 9.0, 2340.0, 2367.0, 0.7, 0.2, 0.0, 22), b(24.0, -388.0, 0.9, 22.0, 12.0, 2210.0, 2290.0, 0.7, 0.1, 0.0, 23)
+    b(168.0, -640.0, 0.5, 30.0, 16.0, 2090.0, 2215.0, 0.8, 0.2, 0.4, 24), b(116.0, -2060.0, 2.0, 17.0, 10.0, 1695.0, 1781.0, 0.8, 0.1, 0.4, 25)
+    b(42.0, -2086.0, 2.4, 13.0, 9.0, 1690.0, 1769.0, 0.85, 0.0, 0.0, 26), b(262.0, -2990.0, 1.0, 20.0, 13.0, 1460.0, 1565.0, 0.85, 0.1, 0.3, 27)
+    b(118.0, -3080.0, 1.4, 16.0, 11.0, 1390.0, 1490.0, 0.8, 0.0, 0.3, 28)
+]
+
+/// The mountain as the machinery takes it.
+pub fn strokes() -> form.Strokes {
+    form.Strokes {
+        name: .Dolomites, ribs: RIBS.to_vec(), floor: 250.0, rocks: ROCKS.to_vec(), great: GREAT
+        grows: life.Grows { trees: 2235.0, crest: 1990.0, pines: (1840.0, 1920.0, 2150.0, 2290.0), larches: 1750.0 }
+    }
+}

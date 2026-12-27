@@ -1,0 +1,157 @@
+// Numbers of the world by number, for tests, tools and pictures. The game itself never asks.
+namespace world
+
+fn yes(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }
+
+pub fn read(w: World, what: u32) -> f32 {
+    if what >= 100 { return read_rival(w, ((what - 100) / 10).to_u64(), what % 10) }
+    match what {
+        0 => w.pose.at.x,
+        1 => w.pose.at.y,
+        2 => w.pose.at.z,
+        3 => w.steps.to_f32(),
+        4 => w.near.along,
+        5 => w.near.side,
+        6 => w.pose.speed,
+        7 => yes(w.pose.phase is .Riding),
+        8 => w.pose.revs,
+        9 => w.pose.lean,
+        // 0 waiting, 1 counting, 2 riding, 3 done.
+        10 => match w.race.phase { .Waiting => 0.0, .Counting => 1.0, .Riding => 2.0, .Done => 3.0 },
+        11 => w.race.time.to_f32() * STEP,
+        12 => w.race.place.to_f32(),
+        13 => w.race.best.time.to_f32() * STEP,
+        14 => yes(w.race.record),
+        15 => w.ride.falls.to_f32(),
+        // Meters to the ghost, or -1 when there is none.
+        16 => match shade_of(w, 1.0) { .Some(g) => g.at.minus(w.pose.at).long(), .None => -1.0 },
+        // Meters along the trail to the great line of sheep.
+        17 => w.flock.great,
+        // How long the trail is, in meters.
+        18 => if w.land.len() > 0 { w.land[0].trail.length() } else { 0.0 },
+        // How hard the last stretch is, from -1 to 1.
+        19 => w.pack.chase.hard,
+        20 => print(w).to_f32(),
+        // How much of the full width and height is drawn, 0.5 to 1.
+        21 => w.pace.share(),
+        // What the picture does without besides, 0 to `pace.PLAINER`.
+        33 => w.pace.plain().to_f32(),
+        // 1 while the card still makes the paint of the last step.
+        34 => yes(w.pace.plain() >= pace.PLAINER && !w.ground.plain),
+        // What was asked of the lean, the gas, the brake and the slide.
+        35 => w.want.lean,
+        36 => w.want.throttle,
+        37 => w.want.front,
+        38 => w.want.slide,
+        // With thumbs made of rules, where both are in points, or -1 for one that is off the glass: left across and down, right across and down.
+        39 | 40 | 41 | 42 => {
+            let i = ((what - 39) / 2).to_u64()
+            if !w.player.on[i] { -1.0 } else if what % 2 == 1 { w.player.x[i] } else { w.player.y[i] }
+        },
+        // Whether hands hold the glass, and whether the race waits for them.
+        43 => yes(w.hands.glass),
+        44 => yes(w.halt.on),
+        // Meters off the line a good rider takes.
+        48 => w.auto.off,
+        // The number of the place where the game is, and of the one that is chosen. How far up the nose of the bike points, in radians.
+        45 => w.choice.here.to_f32(),
+        46 => w.choice.chosen().to_f32(),
+        47 => w.pose.pitch,
+        // Seconds since the last split, or -1 when there was none, and steps since this part of the race began.
+        22 => if w.race.has_split { w.race.split_age.to_f32() * STEP } else { -1.0 },
+        23 => w.race.clock.to_f32(),
+        // How much of the way ahead plate and timer hide, 0 to 1.
+        24 => hidden(w),
+        // How far out in the picture they reach: more than 1 is cut off.
+        25 => reaches(w),
+        // Meters from your bike and body to the nearest of the others', at most 4, and the same among the others. Whoever is off his bike does not count.
+        26 => nearest(w, true),
+        27 => nearest(w, false),
+        // How many sheep a bike has touched in this race.
+        28 => w.flock.hits.to_f32(),
+        // How many of the others are seen with trunk, helmet or pack between your hands and arms, in a wide picture and in a tall one.
+        29 => intrudes(w, WIDE, 25.0).to_f32(),
+        30 => intrudes(w, TALL, 25.0).to_f32(),
+        // The same in a wide one, only those beside you or just ahead.
+        32 => intrudes(w, WIDE, 5.0).to_f32(),
+        // How deep somebody is in the front wheel you see, in meters, in a wide picture and in a tall one.
+        49 => rammed(w, WIDE),
+        50 => rammed(w, TALL),
+        // How much the head glances into a bend past somebody, 0 to 1.
+        51 => std.f32.abs(w.head.glance),
+        // Which way the bike goes over the ground, in radians.
+        52 => ride.heading_of(w.ride.going),
+        // Seconds since both wheels left the ground, and how hard the last thing was that was hit.
+        53 => w.ride.air_time,
+        54 => w.ride.bump,
+        // How far up the rider looks, in radians, and how much of its standing load each wheel carries.
+        55 => std.f32.asin(std.f32.clamp(w.now.turn.apply(space.AHEAD).y, -1.0, 1.0)),
+        56 => w.pose.front.load,
+        57 => w.pose.rear.load,
+        // What the player has chosen: the line on the ground, speed help, the view, and how loud it is.
+        60 => match w.set.line { .Full => 0.0, .Braking => 1.0, .Off => 2.0 },
+        61 => yes(w.set.helps),
+        62 => match w.set.view { .Saddle => 0.0, .Chase => 1.0, .Far => 2.0 },
+        63 => w.set.sound.to_f32(),
+        64 => w.ride.boost.reserve(),
+        65 => yes(w.ride.boost.on && !w.halt.on),
+        66 => w.wipe.cover(),
+        67 => song(w).loud,
+        68 => song(w).track.number.to_f32(),
+        // How many sheep of the great line are on the trail or right beside it.
+        31 => w.flock.crossing().to_f32(),
+        _ => 0.0,
+    }
+}
+
+fn nearest(w: World, you: bool) -> f32 {
+    let least: f32 = 4.0
+    let n = w.pack.all.len()
+    for i in 0..n {
+        let a = w.pack.all[i].pose
+        for j in (if you { n } else { i + 1 })..(if you { n + 1 } else { n }) {
+            let b = if you { w.pose } else { w.pack.all[j].pose }
+            if a.phase is .Falling || b.phase is .Falling || a.at.minus(b.at).long() > 6.0 { continue }
+            least = std.f32.min(least, bike_whole_room.between(bike_whole_ride.stance(a, 0, 0.0, false), bike_whole_ride.stance(b, 0, 0.0, false)))
+        }
+    }
+    least
+}
+
+fn read_rival(w: World, i: u64, what: u32) -> f32 {
+    if i >= w.pack.all.len() { return 0.0 }
+    let r = w.pack.all[i]
+    match what {
+        0 => r.along,
+        1 => r.side,
+        2 => r.pose.speed,
+        3 => r.done.to_f32() * STEP,
+        4 => r.ride.falls.to_f32(),
+        5 => yes(r.pose.phase is .Riding),
+        // Seen between your arms in a wide picture, 2 more in a tall one, 4 more when he is in your front wheel in either.
+        6 => yes(intruder(w, i, WIDE, 25.0)) + 2.0 * yes(intruder(w, i, TALL, 25.0)) + 4.0 * yes(rams(w, i, WIDE) > 0.0 || rams(w, i, TALL) > 0.0),
+        _ => 0.0,
+    }
+}
+
+/// One number made of everything that moves. When a single bit anywhere is different, so is this. It has 24 bits, which is what fits.
+@overflow(wrap)
+fn print(w: World) -> u32 {
+    let h: u32 = 2166136261
+    h = bike_print(h, w.pose)
+    for i in 0..w.pack.all.len() { h = bike_print(h, w.pack.all[i].pose) }
+    for i in 0..w.flock.all.len() { h = (h ^ w.flock.all[i].at.x.to_bits() ^ w.flock.all[i].heading.to_bits() << 7) * 16777619 }
+    for i in 0..w.crowd.all.len() { h = (h ^ w.crowd.all[i].at.x.to_bits()) * 16777619 }
+    h ^= w.race.time * 31 + w.race.place
+    (h ^ h >> 24) & 0xffffff
+}
+
+@overflow(wrap)
+fn bike_print(from: u32, p: ride.Pose) -> u32 {
+    let h = from
+    for x in [p.at.x, p.at.y, p.at.z, p.turn.x, p.turn.y, p.turn.z, p.turn.w, p.going.x, p.going.y, p.going.z, p.front.angle, p.rear.angle, p.front.travel, p.rear.travel, p.revs, p.bars] {
+        h = (h ^ x.to_bits()) * 16777619
+        h ^= h >> 15
+    }
+    h
+}

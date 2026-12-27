@@ -1,0 +1,30 @@
+namespace utah
+
+/// Where the bike waits before a race: at the bend below the fins, with the town in the valley beyond the rim.
+const WAITS: ride.Place = ride.Place { x: 34.875, z: -1232.875, heading: 3.265, speed: 0.0 }
+
+pub fn stand() -> ride.Place { WAITS }
+
+pub fn shot(t: trail.Trail, name: str) -> Option<(f32, shots.Shot)> {
+    let (at, gap): (f32, f32) = match name {
+        "fins" => (t.mark(9) - 13.0, 9.0f32),
+        "arch-far" => (t.mark(ARCH) - 80.0, 9.0),
+        "arch-out" => (t.mark(ARCH) + 20.0, 14.0),
+        "rim" => (t.mark(26) - 43.0, 13.0),
+        "beam" => (t.mark(BEAM) - 183.0, 14.0),
+        "finish" => (t.length() - 24.0, 11.0),
+        _ => return .None,
+    }
+    .Some((at, shots.Shot { gap }))
+}
+
+/// On the far rim a stepped row of the pueblo catches the low sun.
+pub fn valley_street() -> city_plan.Plan {
+    let way = city_plan.level(-0.74)
+    let upper = city_plan.Solid {
+        at: space.v3(-1450.0, 1200.0, 1170.0), along: way, half: space.v3(1120.0, 1096.0, 109.0),
+        close: true, low: false, stands: true, unit: 1.0, fitted: true,
+    }
+    let lower = city_plan.Solid { at: upper.at.along(way.cross(space.UP), -208.0).along(space.UP, -78.0), half: space.v3(1120.0, 1096.0, 99.0), ..upper }
+    city_plan.make([upper, lower])
+}

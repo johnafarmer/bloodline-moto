@@ -1,0 +1,133 @@
+// Leaving the ground and coming back to it, well or badly, and what happens to the bike after it went badly.
+namespace ride
+
+/// A wall is ground that stands this much higher than the bottom of the wheel, right in front of it.
+const WALL: f32 = 0.46
+
+/// How much more than anybody else he can take.
+fn Ride.forgives(r: Ride) -> f32 { if r.nimble { CARVE_FORGIVES } else { 1.0 } }
+
+/// Ask where the leading edge of the tire will be at the end of this step. On a bank the blow is across its face, so the bike can slide along it.
+fn Ride.hits_wall<G: ground.Ground>(mut r: Ride, g: G, foot: Footing, wheel: space.V3, way: space.V3) -> bool {
+    let nose = wheel.along(way, WHEEL).along(r.going, STEP)
+    let bank = g.spot(nose.x, nose.z)
+    let step = foot.wall >= WALL * 0.8 && foot.at.y + foot.wall - wheel.y >= WALL
+    if !step && (bank.ny > 0.54 || bank.height - nose.y < 2.0 * WHEEL || bank.height - foot.at.y < 0.18) { return false }
+    let out = if step { way.times(-1.0) } else { space.v3(bank.nx, 0.0, bank.nz).unit() }
+    let into = -r.going.dot(out)
+    if into <= 0.0 { return false }
+    r.bump = into
+    if into > FALL_BUMP * r.forgives() && into > r.speed() * 0.45 {
+        r.fall()
+        if r.phase is .Falling {
+            r.going = r.going.along(out, 1.15 * into).along(space.UP, into * 0.08)
+            r.spin = r.spin.along(out.cross(space.UP), std.f32.min(6.0, into * 0.3))
+            r.move_on()
+            return true
+        }
+    }
+    r.said |= SAID_BUMP
+    r.going = r.going.along(out, 1.1 * into)
+    false
+}
+
+/// Leaving the ground: the legs give, and a small wave throws the bike less.
+fn Ride.soak(mut r: Ride) {
+    let thrown = r.going.y - r.climb * r.going.long()
+    if thrown <= 0.0 { return }
+    let small = 1.0 - std.f32.smoothstep(HELP_LEGS_MOST * 0.7, HELP_LEGS_MOST, thrown)
+    r.going.y -= thrown * small * std.f32.clamp(HELP_LEGS * (1.0 + r.body), 0.0, 0.9)
+}
+
+/// Keeps the time in the air, and judges the landing.
+fn Ride.fly(mut r: Ride, f: Frame, normal: space.V3) {
+    if !r.front.touching && !r.rear.touching {
+        if r.air_time == 0.0 { r.soak() }
+        if r.air_time < 0.1 && r.air_time + STEP >= 0.1 { r.said |= SAID_JUMP }
+        r.air_time += STEP
+        if std.f32.abs(f.ahead.y) > (if r.nimble { FALL_STANDS } else { std.f32.sin(FALL_LOOP) }) || f.up.y < (if r.nimble { -0.2 } else { 0.1 }) { r.fall() }
+        return
+    }
+    let over = std.f32.asin(std.f32.clamp(-f.right.dot(normal), -1.0, 1.0))
+    let nose = std.f32.asin(std.f32.clamp(f.ahead.dot(normal), -1.0, 1.0))
+    if r.air_time >= 0.1 {
+        r.last_air = r.air_time
+        r.landing = std.f32.max(0.0, -r.going.dot(normal))
+        r.landed = 0.0
+        r.said |= SAID_LAND
+        let much = r.forgives()
+        let quick = r.going.long() > 5.0 && r.landing > 1.5 && r.air_time > 0.25
+        let sideways = std.f32.abs(r.drift) > FALL_SIDEWAYS * much
+        let crossed = r.trick && std.f32.max(std.f32.abs(over), std.f32.abs(nose)) > BODY_LANDING
+        if r.landing > FALL_LANDING * much || quick && (crossed || std.f32.abs(over) > FALL_LEAN * much || std.f32.abs(nose) > FALL_NOSE * much || sideways) { r.fall() }
+    }
+    r.trick = false
+    r.air_time = 0.0
+    // From steering alone a nimble bike never goes over, however the ground lies under it.
+    if (if r.nimble { std.f32.abs(r.lean) > FALL_OVER } else { std.f32.abs(over) > FALL_OVER || f.up.dot(normal) < 0.2 }) || std.f32.abs(nose) > 1.25 { r.fall() }
+}
+
+/// A part of the bike or the rider that can hit the ground.
+@derive(Copy)
+struct Knob {
+    right: f32
+    up: f32
+    ahead: f32
+    round: f32
+}
+
+const KNOBS: [Knob; 7] = [
+    Knob { right: 0.0, up: -0.47, ahead: 0.74, round: 0.33 },
+    Knob { right: 0.0, up: -0.47, ahead: -0.74, round: 0.33 },
+    Knob { right: -0.42, up: 0.28, ahead: 0.42, round: 0.08 },
+    Knob { right: 0.42, up: 0.28, ahead: 0.42, round: 0.08 },
+    Knob { right: 0.0, up: 0.16, ahead: -0.85, round: 0.12 },
+    Knob { right: 0.0, up: 0.85, ahead: 0.05, round: 0.16 },
+    Knob { right: 0.0, up: -0.40, ahead: 0.0, round: 0.12 },
+]
+
+/// Falling: a loose body that tumbles and slides to a stop.
+fn Ride.tumble<G: ground.Ground>(mut r: Ride, g: G) {
+    let f = frame(r.turn)
+    let force = space.v3(0.0, -MASS * GRAVITY, 0.0)
+    let twist = space.ZERO
+    let hardest: f32 = 0.0
+    for i in 0..KNOBS.len() {
+        let k = KNOBS[i]
+        let at = f.at(r.at, k.right, k.up, k.ahead)
+        let s = g.spot(at.x, at.z)
+        let n = space.v3(s.nx, s.ny, s.nz)
+        let deep = (s.height - at.y) * s.ny + k.round
+        if deep <= 0.0 { continue }
+        let arm = at.minus(r.at).along(n, -k.round)
+        let speed = r.going.plus(r.spin.cross(arm))
+        let into = -speed.dot(n)
+        hardest = std.f32.max(hardest, into)
+        let push = std.f32.clamp(deep * 14000.0 + into * 900.0, 0.0, 9000.0)
+        let slides = speed.flat(n)
+        let rub = 0.62 * push * std.f32.min(1.0, slides.long() * 0.8)
+        let whole = n.times(push).along(slides.unit(), -rub)
+        force = force.plus(whole)
+        twist = twist.plus(arm.cross(whole))
+    }
+    if hardest > 2.5 { r.said |= SAID_THUD }
+    r.bump = hardest
+    r.going = r.going.along(force, STEP / MASS)
+    // Somebody lying down is easier to turn over than somebody riding is, and stops sooner.
+    r.spin = capped(r.spin.along(twist, STEP / PITCH_WEIGHT).times(1.0 - 1.2 * STEP), 9.0)
+    r.move_on()
+    let under = g.spot(r.at.x, r.at.z)
+    if r.at.y < under.height + 0.2 {
+        r.at.y = under.height + 0.2
+        r.going.y = std.f32.max(0.0, r.going.y)
+    }
+    r.front.touching = false
+    r.rear.touching = false
+    r.front.load = 0.0
+    r.rear.load = 0.0
+    r.front.spin = ease(r.front.spin, 0.0, 0.8)
+    r.rear.spin = ease(r.rear.spin, 0.0, 1.5)
+    let drive = r.motor.drive(0.0, r.rear.spin, 0.0, true, mut r.said)
+    r.motor.settle(drive, r.rear.spin, r.rear.spin)
+    if !is_sound(r.at) || !is_sound(r.going) || !is_sound(r.spin) { r.put_back(g) }
+}

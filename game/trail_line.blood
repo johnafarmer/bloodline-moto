@@ -1,0 +1,99 @@
+// Two honest ways down the same trail, and how fast a good rider goes. The fast line swings wide and carries speed. The short line cuts to the inside,
+// where it is rougher. Both are worked out once, when the trail is made.
+namespace lines
+
+/// How many meters lie between two points of a line.
+pub const GAP: f32 = 4.0
+
+/// One place across the trail: its middle, which way is right, and how far a wheel may go to each side.
+@derive(Copy)
+pub struct Rung {
+    pub x: f32
+    pub z: f32
+    pub rx: f32
+    pub rz: f32
+    pub left: f32
+    pub right: f32
+}
+
+@derive(Copy)
+priv struct Spot {
+    x: f32
+    z: f32
+}
+
+priv fn at(r: [Rung], side: [f32], i: u64) -> Spot { Spot { x: r[i].x + r[i].rx * side[i], z: r[i].z + r[i].rz * side[i] } }
+
+/// Pulls a line through the rungs until it bends as little as it can. `tight` pulls it short instead, like a string.
+pub fn pull(r: [Rung], tight: bool, rounds: u64) -> Vec<f32> {
+    let n = r.len()
+    let side: Vec<f32> = Vec.with_capacity(n)
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    let zs: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let s = (r[i].left + r[i].right) * 0.5
+        side.push(s)
+        xs.push(r[i].x + r[i].rx * s)
+        zs.push(r[i].z + r[i].rz * s)
+    }
+    for _ in 0..rounds {
+        for i in 2..n - 2 {
+            let x = (xs[i - 1] + xs[i + 1]) * 0.5
+            let z = (zs[i - 1] + zs[i + 1]) * 0.5
+            if !tight {
+                x = (8.0 * x - xs[i - 2] - xs[i + 2]) / 6.0
+                z = (8.0 * z - zs[i - 2] - zs[i + 2]) / 6.0
+            }
+            let s = ((x - r[i].x) * r[i].rx + (z - r[i].z) * r[i].rz).max(r[i].left).min(r[i].right)
+            side[i] = s
+            xs[i] = r[i].x + r[i].rx * s
+            zs[i] = r[i].z + r[i].rz * s
+        }
+    }
+    side
+}
+
+/// How sharply a line bends at a rung, in radians for every meter.
+pub fn bend(r: [Rung], side: [f32], i: u64) -> f32 {
+    if i < 2 || i + 2 >= r.len() { return 0.0 }
+    let a = at(r, side, i - 2)
+    let b = at(r, side, i)
+    let c = at(r, side, i + 2)
+    let ux = b.x - a.x
+    let uz = b.z - a.z
+    let vx = c.x - b.x
+    let vz = c.z - b.z
+    let wx = c.x - a.x
+    let wz = c.z - a.z
+    2.0 * (ux * vz - uz * vx) / ((ux * ux + uz * uz) * (vx * vx + vz * vz) * (wx * wx + wz * wz)).sqrt().max(0.001)
+}
+
+/// What holds a rider back at one meter of the trail.
+@derive(Copy)
+pub struct Hold {
+    /// The most speed the place itself allows.
+    pub most: f32
+    /// Meters down for every meter along.
+    pub fall: f32
+}
+
+/// The speed of a good rider at every meter, starting from rest at `from`: as much as each place allows, braking in time and pulling away after.
+pub fn ride(h: [Hold], from: u64) -> Vec<f32> {
+    let n = h.len()
+    let v: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { v.push(h[i].most) }
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        // Brakes help less the steeper it gets.
+        let brake = (5.5 - 7.0 * h[i].fall).max(1.6)
+        v[i] = v[i].min((v[i + 1] * v[i + 1] + 2.0 * brake).sqrt())
+    }
+    for k in 0..n - 1 {
+        if k < from { v[k] = 3.0 }
+        if k == from { v[k] = 1.0 }
+        let push = (5.5 * (1.0 - v[k] / 34.0) + 6.0 * h[k].fall).max(0.3)
+        v[k + 1] = v[k + 1].min((v[k] * v[k] + 2.0 * push).sqrt())
+    }
+    v
+}

@@ -1,0 +1,118 @@
+// What light goes through on the whole machine: the tank with blood in it, the clear line to the engine, and the lamp.
+namespace bike_whole_glass
+
+fn drawing() -> str {
+    let s = ""
+    for i in 0..bike_whole_body.WINDOW.len() {
+        if i > 0 { s.push(", ") }
+        let p = bike_whole_body.WINDOW[i]
+        s.push("vec2(")
+        shade.number(p[0], mut s)
+        s.push(", ")
+        shade.number(p[1], mut s)
+        s.push(")")
+    }
+    s
+}
+
+pub fn piece() -> shade.Piece {
+    shade.piece("whole_glass", [bike_whole_look.light_on(), bike_blood.piece()], shade.Glsl"""
+        const vec2 window[7] = vec2[7](${drawing()});
+        // `p` on the window and `eye_` in the bike's frame. `level` is the way up out of the blood, and how high it stands in the middle.
+        vec3 tank_seen(vec3 from, vec3 p, vec3 m, vec3 toward, vec3 sees, float open, float sunny, vec3 eye_, vec4 level, vec3 flow) {
+          vec3 way = normalize(p - eye_), side = vec3(sign(p.x), 0.0, 0.0);
+          float size = max(length(fwidth(p)), 0.00001);
+          // Glass bends the look toward straight in, and as painted it always falls a little from above, onto the blood.
+          vec3 in_ = normalize(way - side * 0.55); in_.y = min(in_.y, -0.115 * abs(in_.x)); in_ = normalize(in_);
+          float t = (-side.x * 0.112 - p.x) / in_.x, far = t > 0.0 ? t : 1.0, rim_ = 1.0; bool through = t > 0.0;
+          for (int i = 0; i < 7; i++) {
+            vec2 a = window[i], b = window[(i + 1) % 7], e = normalize(b - a), q = vec2(e.y, -e.x);
+            // How far inside the frame this is: the glass has thick round edges that gather light.
+            float in_side = dot(a - p.zy, q), d = dot(in_.zy, q), u = in_side / max(d, 0.0001);
+            rim_ = rim_ == 1.0 ? in_side : -log(exp(-in_side * 160.0) + exp(-rim_ * 160.0)) / 160.0;
+            if (d > 0.0 && u < far) { far = max(u, 0.0); through = false; }
+          }
+          const vec3 middle = vec3(0.0, 0.85, -0.13);
+          vec3 e = p + in_ * far;
+          float wave = 0.0010 * sin(p.z * 55.0 + eye.w * 5.0), h0 = dot(p - middle, level.xyz) - level.w + wave, h1 = dot(e - middle, level.xyz) - level.w, soft = max(size, 0.0002);
+          float falls = sunny * 0.85, light_ = 0.25 * open + 0.75 * sunny, band = smoothstep(0.0125, 0.0095, rim_), down = max(-h0, 0.0);
+          vec3 seen;
+          if (h0 < 0.0) {
+            vec2 g = p.zy - middle.zy;
+            // Light comes in through the glass: a tall pane of it in front, slanting streaks behind, and along the bottom where it gathers.
+            float pane = smoothstep(0.030, 0.022, abs(g.x + 0.128 + g.y * 0.22)) * smoothstep(-0.092, -0.070, g.y) * smoothstep(0.004, 0.016, down);
+            float low = exp(-max(rim_ - 0.012, 0.0) * 75.0) * smoothstep(-0.030, -0.060, g.y);
+            float ruby = 0.03 + 0.12 * exp(-down * 160.0) + 0.46 * pane + 0.36 * veils(vec2(g.x, g.y) * 0.55, 0.0) * smoothstep(-0.05, 0.14, g.x) + 0.55 * band * (0.6 + 0.4 * sin(g.x * 40.0 + g.y * 25.0)) + 0.45 * low;
+            vec2 spot = g - vec2(0.152, -0.052);
+            ruby += 1.5 * exp(-dot(spot * vec2(28.0, 105.0), spot * vec2(28.0, 105.0))) + 0.7 * exp(-dot((g + vec2(0.120, 0.068)) * vec2(45.0, 120.0), (g + vec2(0.120, 0.068)) * vec2(45.0, 120.0)));
+            // An edge of the thick glass, dark.
+            ruby *= 1.0 - 0.75 * smoothstep(0.0014 + soft, 0.0, abs(rim_ - 0.0115));
+            ruby = ruby * (0.80 + 0.45 * flow.x) + 0.30 * flow.x + 0.16 * flow.y;
+            seen = blood_deep(ruby, falls, open);
+            vec2 b = beads(g + vec2(0.0, -eye.w * 0.004), 90.0, 0.07, size);
+            seen += (vec3(0.22, 0.008, 0.008) * b.x + vec3(0.7, 0.15, 0.11) * b.y) * (0.06 + 0.94 * sunny);
+          } else {
+            // Air: through both panes the world, softened, else the pale inside of the tank.
+            vec3 world = mix(vec3(0.30, 0.36, 0.43), vec3(0.46, 0.54, 0.64), smoothstep(0.86, 0.95, p.y)), wall = vec3(0.30, 0.285, 0.26) * (0.5 + 0.5 * smoothstep(0.80, 0.93, e.y));
+            seen = mix(wall, world, through ? 0.85 : 0.35) * light_ * (1.0 - 0.45 * band);
+            if (h1 < 0.0) {
+              // Its surface from above: garnet you can see a little into, with the sky on it.
+              vec3 r = reflect(normalize(from), vec3(0.0, 1.0, 0.0));
+              float f = pow(1.0 - clamp(-in_.y, 0.0, 1.0), 6.0);
+              seen = blood_deep(0.18, falls, open) + glass_sky(vec3(r.x, abs(r.y), r.z)) * vec3(0.80, 0.42, 0.46) * (0.035 + 0.22 * f) * light_;
+            }
+          }
+          // Where it touches the near pane, and the far one.
+          seen += vec3(1.00, 0.16, 0.12) * smoothstep(0.0011 + soft, 0.0002, abs(h0 - 0.0004)) * (0.05 * open + 0.80 * sunny);
+          seen += vec3(0.75, 0.085, 0.070) * smoothstep(0.0009 + soft, 0.0, abs(h1)) * step(0.0, h0) * (0.05 * open + 0.95 * sunny) * (through ? 1.0 : 0.5);
+          // The pane bulges, so the sky lies on its upper half and the earth on its lower.
+          vec3 g_ = normalize(m + (p.y - 0.86) * vec3(0.0, 4.2, 0.0) + vec3(0.0, 0.0, (p.z + 0.12) * 1.4)), r = reflect(-toward, g_), s = normalize(sun.xyz + toward);
+          float edge = 0.05 + 0.95 * pow(1.0 - clamp(dot(g_, toward), 0.0, 1.0), 5.0);
+          seen = seen * (1.0 - edge) + glass_sky(r) * edge * reaches(r, sees, open, 0.05) * (h0 > 0.0 ? 1.7 : 0.30) * (0.35 + 0.65 * sunny);
+          // A window of sky in its upper corners.
+          vec2 k = p.zy - vec2(-0.215, 0.905); float shine_ = smoothstep(0.016, 0.0, length(k * vec2(0.8, 1.0))) * 0.55 + smoothstep(0.0045, 0.0, abs(rim_ - 0.0075)) * smoothstep(0.86, 0.93, p.y) * 0.35;
+          seen += vec3(0.80, 0.86, 0.92) * shine_ * light_ * step(0.0, h0);
+          return seen + SUNLIGHT * (pow(max(dot(g_, s), 0.0), 2600.0) * 5.0 + pow(max(dot(g_, s), 0.0), 120.0) * 0.03) * sunny;
+        }
+        vec3 hose_seen(vec3 p, vec3 m, vec3 toward, vec3 sees, float open, float sunny, vec3 flow, float bubbles) {
+          vec3 c = vein(m, toward, sun.xyz, -(p.y + p.z * 0.45), flow, sunny, max(open, 0.48), bubbles), s = normalize(sun.xyz + toward);
+          return c + SUNLIGHT * pow(max(dot(m, s), 0.0), 500.0) * 4.0 * sunny * open;
+        }
+        // Blood in a small round glass. With every beat it lights up from its middle.
+        vec3 bowl_seen(vec3 p, vec3 m, vec3 toward, vec3 sees, float open, float sunny, vec3 flow) {
+          float face = clamp(dot(m, toward), 0.0, 1.0), up = (p.y - ${bike_whole_body.BOWL.y}) / ${bike_whole_body.BOWL_HALF}, o = max(open, 0.5);
+          float middle = exp(-(1.0 - face) * 3.2 - up * up * 1.4), low = smoothstep(0.1, -0.9, up), rise = 0.62 + 0.10 * flow.y;
+          float swirl = veils(vec2(atan(m.x, m.z) * 0.10 + flow.z * 0.05, up * 0.05 + flow.z * 0.02), eye.w);
+          float ruby = 0.06 + 0.30 * low + 0.24 * swirl + middle * (0.95 * flow.y + 0.75 * flow.x) + 0.45 * flow.x + 0.45 * pow(max(dot(normalize(m - toward * 0.3), -sun.xyz) * 0.5 + 0.5, 0.0), 4.0);
+          vec3 c = blood_deep(ruby, 0.12 * o + 0.95 * sunny * o, o);
+          // Over it a little air.
+          float air_ = smoothstep(rise - 0.02, rise + 0.02, up);
+          c = mix(c, vec3(0.16, 0.17, 0.18) * (0.3 * o + 0.7 * sunny) + blood_deep(0.5, sunny, o) * 0.3, air_) + vec3(0.9, 0.16, 0.12) * smoothstep(0.045, 0.0, abs(up - rise)) * (0.06 * o + 0.7 * sunny);
+          c *= mix(0.35, 1.0, smoothstep(0.10, 0.34, face));
+          vec3 r = reflect(-toward, m), s = normalize(sun.xyz + toward);
+          float edge = 0.05 + 0.95 * pow(1.0 - face, 5.0);
+          return c + surroundings(r, 0.05) * edge * reaches(r, sees, open, 0.05) + SUNLIGHT * (pow(max(dot(m, s), 0.0), 900.0) * 7.0 + pow(max(dot(m, s), 0.0), 60.0) * 0.03) * sunny;
+        }
+        // The glass under the tail. Whoever rides behind sees by it how hard this one is driven: nearly black while he waits, and lit from inside at full throttle.
+        vec3 tail_seen(vec3 p, vec3 m, vec3 toward, vec3 sees, float open, float sunny, vec3 flow) {
+          float face = clamp(dot(m, toward), 0.0, 1.0), push_ = pow(0.5 + 0.5 * sin((abs(p.x) * 26.0 - flow.z) * 6.2831853), 2.0);
+          float ruby = 0.04 + flow.x * (0.75 + 0.35 * push_) + flow.y * 0.4 + 0.25 * (1.0 - face);
+          // The sun seldom reaches in here, so most of what is seen came in through the blood itself.
+          vec3 c = blood_deep(ruby, 0.16 + 0.25 * flow.x + 0.75 * sunny, max(open, 0.6)), r = reflect(-toward, m), s = normalize(sun.xyz + toward);
+          return c + surroundings(r, 0.06) * (0.04 + 0.90 * pow(1.0 - face, 5.0)) * reaches(r, sees, open, 0.05) + SUNLIGHT * pow(max(dot(m, s), 0.0), 500.0) * 4.0 * sunny;
+        }
+        // Four eyes of cut glass behind a clear pane.
+        vec3 lamp_seen(vec3 p, vec3 m, vec3 toward, vec3 sees, float open, float sunny) {
+          vec3 up_ = vec3(0.0, 0.88699, 0.46178), q = p - vec3(0.0, 0.35, -0.70);
+          vec2 g = vec2(p.x, dot(q, up_) - 0.6155); float i = clamp(floor(g.x / 0.0335 + 2.0), 0.0, 3.0); vec2 e = g - vec2((i - 1.5) * 0.0335, 0.0);
+          float r = length(e * vec2(1.0, 0.86)), a = atan(e.y, e.x), cup = smoothstep(0.0166, 0.0150, r);
+          float facets = 0.5 + 0.5 * sin(a * 12.0 + floor(r * 420.0) * 2.0), rings = 0.5 + 0.5 * cos(r * 1500.0);
+          vec3 n_ = normalize(m + vec3(e.x, e.y * 0.9, 0.0) * -38.0 * cup + vec3(cos(a * 6.0), sin(a * 6.0), 0.0) * 0.22 * cup), back = reflect(-toward, n_);
+          vec3 c = mix(vec3(0.030, 0.031, 0.034), (surroundings(back, 0.35) * 0.45 + dot(surroundings(back, 0.12), vec3(0.30)) * 0.75) * (0.75 + 1.3 * facets) * (0.8 + 0.4 * rings), cup);
+          c = mix(c, vec3(0.62, 0.55, 0.40) * (0.4 + 0.6 * sunny), smoothstep(0.0048, 0.0036, r) * 0.65);
+          c *= mix(0.45, 1.0, open);
+          vec3 w = reflect(-toward, m), s = normalize(sun.xyz + toward);
+          return c + surroundings(w, 0.05) * (0.05 + 0.95 * pow(1.0 - clamp(dot(m, toward), 0.0, 1.0), 5.0)) + SUNLIGHT * pow(max(dot(m, s), 0.0), 600.0) * 5.0 * sunny;
+        }
+        """)
+}

@@ -1,0 +1,126 @@
+// Where every part of the machine is, from the plain numbers of the ride.
+namespace bike_whole_move
+
+/// A bike with or without its rider, as the ride tells it. All angles are radians, all lengths meters.
+@derive(Copy)
+pub struct Stance {
+    /// The place on the ground between the wheels, and how the whole bike is turned: its heading, nose up, and over.
+    pub at: space.V3 = space.ZERO
+    pub turn: space.Turn = space.STILL
+    /// The bars, to the right more than 0.
+    pub steer: f32 = 0.0
+    /// How far fork and shock are pushed in. `RESTS` when standing still.
+    pub fork: f32 = 0.10
+    pub shock: f32 = 0.10
+    /// How far the wheels have turned, rolling ahead, and how fast they turn, in radians a second.
+    pub front_roll: f32 = 0.0
+    pub rear_roll: f32 = 0.0
+    pub front_spin: f32 = 0.0
+    pub rear_spin: f32 = 0.0
+    /// The rider's weight: back to ahead and left to right, from -1 to 1. Sitting is 0, standing on the pegs 1.
+    pub ahead: f32 = 0.0
+    /// How far he slides himself along the saddle, besides the shifts of braking and climbing.
+    pub reach: f32 = 0.0
+    pub side: f32 = 0.0
+    pub up: f32 = 0.0
+    /// A foot held out over the ground: -1 the left one, 1 the right one.
+    pub foot: f32 = 0.0
+    /// Where the rider looks, to the right more than 0, and the right wrist, 0 to 1.
+    pub look: f32 = 0.0
+    pub throttle: f32 = 0.0
+    /// The way up out of the blood in the bike's own frame, and how full the tank is.
+    pub blood: space.V3 = space.UP
+    pub full: f32 = 0.6
+    /// How it goes through the lines.
+    pub flow: bike_heart.Flow = bike_heart.Flow {}
+    pub livery: u32 = 0
+    pub rider: bool = true
+    pub ghost: bool = false
+    /// Only its shade is drawn.
+    pub unseen: bool = false
+    /// Down on its stand, 0 to 1.
+    pub stand: f32 = 0.0
+    /// A rider who has come off lies or tumbles here, and not on the bike.
+    pub thrown: Option<rider_fall.Body> = .None
+}
+
+/// How far the suspension is in when the bike stands still.
+pub const RESTS: f32 = 0.10
+
+/// Moves places: three ways and a place. The ways may be longer or shorter than 1.
+@derive(Copy)
+pub struct Bone {
+    pub x: space.V3
+    pub y: space.V3
+    pub z: space.V3
+    pub at: space.V3
+}
+
+pub const STILL: Bone = Bone { x: space.RIGHT, y: space.UP, z: space.V3 { x: 0.0, y: 0.0, z: 1.0 }, at: space.ZERO }
+
+pub fn Bone.way(b: Bone, p: space.V3) -> space.V3 { b.x.times(p.x).along(b.y, p.y).along(b.z, p.z) }
+
+pub fn Bone.apply(b: Bone, p: space.V3) -> space.V3 { b.way(p).plus(b.at) }
+
+/// First `b`, then `a`.
+pub fn Bone.after(a: Bone, b: Bone) -> Bone { Bone { x: a.way(b.x), y: a.way(b.y), z: a.way(b.z), at: a.apply(b.at) } }
+
+/// The other way round, for a bone whose ways are square and of length 1.
+pub fn Bone.back(b: Bone) -> Bone {
+    let r = Bone { x: space.v3(b.x.x, b.y.x, b.z.x), y: space.v3(b.x.y, b.y.y, b.z.y), z: space.v3(b.x.z, b.y.z, b.z.z), at: space.ZERO }
+    Bone { at: r.way(b.at).times(-1.0), ..r }
+}
+
+pub fn placed(t: space.Turn, at: space.V3) -> Bone { Bone { x: t.apply(space.RIGHT), y: t.apply(space.UP), z: t.apply(space.v3(0.0, 0.0, 1.0)), at } }
+
+/// Turned around a place that stays where it is.
+pub fn around(t: space.Turn, middle: space.V3) -> Bone { placed(t, middle.minus(t.apply(middle))) }
+
+pub fn moved(by: space.V3) -> Bone { Bone { at: by, ..STILL } }
+
+const PIVOT: space.V3 = space.V3 { x: 0.0, y: 0.455, z: 0.120 }
+
+/// How far the swingarm has turned up from where it stands still.
+fn swung(shock: f32) -> f32 {
+    let axle = bike_whole_wheels.REAR.minus(PIVOT)
+    let long = std.f32.hypot(axle.y, axle.z)
+    std.f32.asin(std.f32.clamp((axle.y + shock - RESTS) / long, -0.9, 0.9)) - std.f32.asin(axle.y / long)
+}
+
+pub fn steering(s: Stance) -> Bone { around(space.turn(bike_whole_front.UPWARD, -s.steer), bike_whole_front.HEAD) }
+
+/// The first parts, in the bike's own frame: see the numbers in bike_whole_build.
+pub fn parts(s: Stance, mut all: Vec<Bone>) {
+    let steer = steering(s)
+    let fork = steer.after(moved(bike_whole_front.UPWARD.times(s.fork - RESTS)))
+    let swing = around(space.turn(space.RIGHT, -swung(s.shock)), PIVOT)
+    all.push(STILL)
+    all.push(steer)
+    all.push(fork)
+    all.push(fork.after(placed(space.turn(space.RIGHT, -s.front_roll), bike_whole_front.AXLE)))
+    all.push(swing)
+    all.push(swing.after(placed(space.turn(space.RIGHT, -s.rear_roll), bike_whole_wheels.REAR)))
+    all.push(pressed(bike_whole_body.SHOCK_TOP, bike_whole_body.SHOCK_FOOT, swing.apply(bike_whole_body.SHOCK_FOOT)))
+    let folded = space.turn(space.RIGHT, -1.42 * (1.0 - s.stand)).after(space.turn(space.v3(0.0, 0.0, 1.0), 0.40 * (1.0 - s.stand)))
+    all.push(around(folded, bike_whole_body.STAND_TOP))
+    all.push(swing)
+}
+
+/// Keeps `top` where it is, brings `foot` to `now`, and presses what is between together.
+fn pressed(top: space.V3, foot: space.V3, now: space.V3) -> Bone {
+    let (a, b) = (foot.minus(top), now.minus(top))
+    let (was, is) = (a.unit(), b.unit())
+    let k = b.long() / a.long()
+    let axis = was.cross(is)
+    let l = axis.long()
+    let t = if l < 0.000001 { space.STILL } else { space.turn(axis.times(1.0 / l), std.f32.asin(std.f32.min(l, 1.0))) }
+    // Shorter along its own way and nowhere else.
+    let shrunk = Bone { x: space.RIGHT.along(was, (k - 1.0) * was.x), y: space.UP.along(was, (k - 1.0) * was.y), z: space.v3(0.0, 0.0, 1.0).along(was, (k - 1.0) * was.z), at: space.ZERO }
+    moved(top).after(placed(t, space.ZERO)).after(shrunk).after(moved(top.times(-1.0)))
+}
+
+/// Where a wheel touches the ground, for whoever throws the dust.
+pub fn touches(s: Stance, rear: bool) -> space.V3 {
+    let axle = if rear { around(space.turn(space.RIGHT, -swung(s.shock)), PIVOT).apply(bike_whole_wheels.REAR) } else { steering(s).apply(bike_whole_front.AXLE.along(bike_whole_front.UPWARD, s.fork - RESTS)) }
+    s.at.plus(s.turn.apply(axle.along(space.UP, -bike_whole_wheels.RADIUS)))
+}

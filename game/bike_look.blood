@@ -1,0 +1,265 @@
+// How the bike and the rider's own body are painted, close up.
+namespace bike_look
+
+fn stuff() -> shade.Piece {
+    shade.piece("bike_stuff", [sky.surface(), sky.chance()], shade.Glsl"""
+        // Threads over and under each other, as height and shade.
+        float weave(vec2 p) { vec2 i = floor(p), f = fract(p) - 0.5; float over = mod(i.x + i.y, 2.0); return over > 0.5 ? cos(f.x * 3.1) * (0.75 + 0.25 * cos(f.y * 6.28)) : cos(f.y * 3.1) * (0.75 + 0.25 * cos(f.x * 6.28)); }
+        // How much of a pattern can still be seen when a point of the picture covers `wide` of its cells.
+        float clear_(vec2 wide) { return 1.0 - smoothstep(0.16, 0.50, length(wide)); }
+        // The pressed pattern of foam: a maze of grooves, 0 in a groove and 1 beside it. Every square turns its two bends one way or the other, and all of them meet.
+        float pressed(vec2 p, vec2 wide) {
+          vec2 f = fract(p); if (chance(ivec2(floor(p))) > 0.5) f.x = 1.0 - f.x;
+          float d = min(abs(length(f) - 0.5), abs(length(f - 1.0) - 0.5)), soft = length(wide);
+          return mix(0.76, smoothstep(0.07 - soft * 0.5, 0.17 + soft * 0.7, d), clear_(wide));
+        }
+        // Leather that has been bent many times: fine creases that run into each other. 0 in a crease.
+        float creased(vec3 p, float wide) {
+          float a = abs(noise(p) - 0.5), b = abs(noise(p * 2.1 + 9.0) - 0.5), soft = wide * 0.5;
+          return mix(0.80, min(0.15 + 0.85 * smoothstep(0.0, 0.12 + soft, a), 0.45 + 0.55 * smoothstep(0.0, 0.15 + soft, b)), 1.0 - smoothstep(0.25, 0.8, wide));
+        }
+        // A surface is bent by what lies on it. `h` is that height, in meters. A step in it is no slope, and nothing is steeper than this.
+        vec3 bent(vec3 n, vec3 at, float h) {
+          vec3 dx = dFdx(at), dy = dFdy(at), r1 = cross(dy, n), r2 = cross(n, dx);
+          float d = dot(dx, r1);
+          vec3 g = (dFdx(h) * r1 + dFdy(h) * r2) / (abs(d) + 1.0e-14) * sign(d);
+          return normalize(n - g * min(1.0, 0.8 / (length(g) + 1.0e-6)));
+        }
+        // Two rows of thread beside a line at `d`, `along` it, in meters.
+        float sewn(float d, float along, float wide) { return smoothstep(0.00075 + wide * 0.5, 0.0002, abs(abs(d) - 0.0019)) * smoothstep(0.30, 0.42, fract(along * 215.0)) * (1.0 - smoothstep(0.0012, 0.0030, wide)); }
+        """)
+}
+
+/// Places on the right hand, as the card reads them.
+fn at(p: space.V3) -> [f32; 3] { [p.x, p.y, p.z] }
+
+/// The line over the tank, as text for the card.
+fn line(path: [space.V3]) -> str {
+    let s = ""
+    for p in path {
+        if s.len() > 0 { s.push(", ") }
+        s.push("vec3(")
+        for (i, x) in [(0u32, p.x), (1u32, p.y), (2u32, p.z)] {
+            if i > 0 { s.push(", ") }
+            shade.number(x, mut s)
+        }
+        s.push(")")
+    }
+    s
+}
+
+fn points() -> shade.Piece {
+    let path = bike.shadow()
+    let arm = bike_hands.ELBOW.minus(bike_hands.WRIST).unit()
+    shade.piece("saddle_points", [stuff(), bike_blood.piece()], shade.Glsl"""
+        in vec3 from, n, here;
+        in float open, along, swell;
+        // How the blood goes: how hard it is driven, how hard the heart presses, and how much has gone by. And the way to the sun in the bike's frame.
+        flat in vec3 flow, sun_way;
+        flat in float bubbles;
+        flat in int is;
+        out vec4 color;
+        const vec3 HAND = ${at(bike_hands.HAND)}, OUT_ = ${at(bike_hands.OUT)}, BACK_ = ${at(bike_hands.BACK)}, WRIST = ${at(bike_hands.WRIST)}, ARM = ${at(arm)}, TIMER_X = ${at(bike_timer.timer_turn().apply(space.RIGHT))}, TIMER_Y = ${at(bike_timer.timer_turn().apply(space.UP))};
+        const vec3 LINE[${path.len().to_i32()}] = vec3[${path.len().to_i32()}](${line(path)});
+        // How much of the sun reaches a place on the tank through the line that lies over it: x is how much of it is red, y how much is gathered into its middle.
+        vec2 stained(vec3 p) {
+          float near_ = 1.0;
+          for (int i = 0; i < ${path.len().to_i32() - 1}; i++) {
+            vec3 a = LINE[i] - p, b = LINE[i + 1] - p; a -= sun_way * dot(a, sun_way); b -= sun_way * dot(b, sun_way);
+            vec3 e = b - a; near_ = min(near_, length(a - e * clamp(dot(a, e) / max(dot(e, e), 1.0e-8), -1.0, 0.0)));
+          }
+          return vec2(smoothstep(0.0090, 0.0058, near_), exp(-near_ * near_ * 160000.0));
+        }
+        void main() {
+          vec3 m = normalize(n), toward = -normalize(from), c = vec3(0.5), metal = vec3(0.04), p = here, side = vec3(abs(p.x), p.y, p.z);
+          float rough = 0.5, h = 0.0, coat = 0.0, soft = 0.0, size = max(length(fwidth(p)), 0.00001);
+          if (is == 0) {
+            // Bone white plastic under clear coat, with fine speckles, scuffs and dust.
+            float spots = smoothstep(0.80, 0.86, noise(p * 900.0)) * 0.5 + smoothstep(0.86, 0.90, noise(p * 340.0)) * 0.6;
+            float dust = smoothstep(0.45, 0.85, layers(p * 14.0)) * (0.35 + 0.65 * max(n.y, 0.0));
+            c = mix(vec3(0.64, 0.58, 0.46), vec3(0.24, 0.17, 0.10), spots * 0.55);
+            c = mix(c, vec3(0.40, 0.27, 0.17), dust * 0.16);
+            rough = 0.42 + 0.15 * dust; coat = 0.6;
+          } else if (is == 1) { c = vec3(0.012); metal = vec3(0.05); rough = 0.34 + 0.16 * noise(p * 60.0); coat = 0.25; c += 0.03 * smoothstep(0.75, 0.95, noise(p * 180.0)); }
+          else if (is == 2) {
+            // The pad: a sleeve of pressed foam, sewn at both ends.
+            bool seat_ = p.y < -0.10; float a = atan(p.y, p.z); vec2 q = (seat_ ? p.xz * 0.7 : vec2(p.x, a * 0.0285)) * 190.0, w = vec2(size * 190.0);
+            float g = pressed(q, w);
+            h = g * 0.00034 * clear_(w); c = vec3(0.0175) * (0.55 + 0.62 * g) * (0.88 + 0.24 * noise(p * 45.0)); rough = 0.72; soft = 0.40;
+            float line = seat_ ? 1.0 : abs(p.x) - 0.1145, thread = smoothstep(0.0008 + size * 0.5, 0.0002, abs(line)) * smoothstep(0.30, 0.42, fract(a * 9.0)) * (1.0 - smoothstep(0.0012, 0.003, size));
+            c = mix(c, vec3(0.26, 0.20, 0.12), thread);
+          } else if (is == 3) { metal = vec3(0.67, 0.665, 0.655); c = vec3(0.105, 0.103, 0.10); rough = 0.30 + 0.12 * noise(p * vec3(40.0, 700.0, 700.0));
+            // The frame of the window is brushed darker.
+            if (p.y < 0.0 && p.z > 0.05 && abs(p.x) < 0.13) { metal = vec3(0.40, 0.405, 0.41) * (0.85 + 0.3 * noise(vec2(p.x * 60.0, p.z * 2600.0))); c = vec3(0.05); rough = 0.38; } }
+          else if (is == 4) { metal = vec3(0.86, 0.50, 0.14); c = vec3(0.0); rough = 0.22 + 0.10 * noise(p * vec3(700.0, 30.0, 30.0)); }
+          else if (is == 5) { c = vec3(0.014, 0.0135, 0.013); rough = 0.70; float d = smoothstep(0.35, 0.8, layers(p * 22.0)) * step(0.15, length(p.yz)) * step(abs(p.x), 0.1); c = mix(c, vec3(0.20, 0.115, 0.07), d * 0.5); }
+          else if (is == 6 || is == 10) {
+            // Black leather, creased where the hand bends, sewn with pale thread. `out_` along the grip, `up` over it, `back` toward the arm.
+            vec3 r = side - HAND; float out_ = dot(r, OUT_), up = r.y, back = dot(r, BACK_), arm = dot(side - WRIST, ARM);
+            float g = creased(vec3(out_ * 105.0, up * 210.0, back * 200.0) + 1.6 * noise(p * 55.0), size * 180.0), worn = smoothstep(0.40, 0.85, layers(p * 30.0));
+            c = vec3(0.0185, 0.0180, 0.0180) * (0.42 + 0.72 * g) * (0.85 + 0.5 * worn); h = g * 0.00042 + noise(p * 700.0) * 0.00005 * clear_(vec2(size * 700.0)); rough = 0.62 - 0.14 * worn; soft = 0.32;
+            if (is == 10) { c = vec3(0.030, 0.031, 0.034) * (0.85 + 0.3 * noise(p * 80.0)); h = 0.00006 * noise(p * 500.0); rough = 0.42; soft = 0.1; coat = 0.12; }
+            else {
+              // One seam goes over the back around the slab, one down beside the thumb, one round the cuff.
+              float d1 = length(vec2(out_ * 0.92, back - 0.052)) - 0.0425, on_top = step(0.006, up) * step(arm, -0.026), d2 = out_ + 0.034 - 0.55 * (back - 0.030), d3 = arm + 0.0215;
+              float t = max(sewn(d1, atan(out_, back - 0.052) * 0.0425, size) * on_top * step(back, 0.044), max(sewn(d2, back, size) * step(0.034, back) * on_top, sewn(d3, atan(p.y - WRIST.y, dot(side - WRIST, OUT_)) * 0.036, size)));
+              h -= 0.0006 * max(smoothstep(0.0016, 0.0, abs(d1)) * on_top * step(back, 0.044), smoothstep(0.0016, 0.0, abs(d3)));
+              c = mix(c, vec3(0.34, 0.25, 0.14), t);
+            }
+          } else if (is == 7 || is == 11) {
+            // Denim: slanted threads, pale where it rubs, seams with yellow thread. `q` goes around the limb and along it, in meters.
+            float arm = is == 7 ? dot(side - WRIST, ARM) - 0.014 : 1.0, ang = is == 7 ? atan(p.y - WRIST.y - arm * ARM.y, dot(side - WRIST, normalize(cross(ARM, vec3(0.0, 1.0, 0.0))))) : 0.0;
+            vec2 q = is == 7 ? vec2(ang * 0.050, arm) : vec2(side.x - 0.25 * p.y, p.z * 0.9 - p.y * 0.45);
+            float fine = clear_(vec2(size * 1500.0)), twill = mix(0.5, 0.5 + 0.5 * sin((q.x + q.y * 1.7) * 5200.0), clear_(vec2(size * 1650.0))), far_ = clear_(vec2(size * 420.0));
+            float slub = mix(0.5, noise(vec2(q.x * 1300.0, q.y * 85.0)) * 0.62 + noise(vec2(q.x * 95.0, q.y * 1100.0)) * 0.38, far_);
+            float worn = smoothstep(0.30, 0.80, layers(p * 13.0)) * 0.5 + 0.5 * smoothstep(0.75, 1.0, open);
+            h = twill * 0.00004 * fine + slub * 0.00010 * far_;
+            if (is == 7) {
+              // Its hem is folded and sewn, and white where it has rubbed.
+              worn = max(worn, 0.95 * smoothstep(0.0030, 0.0, abs(arm - 0.0005)) + 0.75 * smoothstep(0.0024, 0.0, abs(arm - 0.0192)));
+              float ripple = noise(vec2(ang * 9.0, arm * 60.0)); worn += 0.25 * (ripple - 0.5) * step(arm, 0.021);
+            }
+            c = mix(vec3(0.050, 0.084, 0.132), vec3(0.235, 0.315, 0.395), clamp(worn, 0.0, 1.0) * 0.82) * (0.70 + 0.16 * twill + 0.46 * slub);
+            rough = 0.92; soft = 0.45;
+            if (is == 7) { float t = smoothstep(0.0009 + size * 0.5, 0.0002, abs(arm - 0.0165)) * smoothstep(0.30, 0.42, fract(ang * 10.5)) * (1.0 - smoothstep(0.0012, 0.0030, size)); c = mix(c, vec3(0.44, 0.31, 0.13), t); h -= 0.0004 * smoothstep(0.0014, 0.0, abs(arm - 0.0165)); }
+            else {
+              vec3 g = side - vec3(0.236, -0.118, 0.112);
+              float t = dot(g, normalize(vec3(-0.073, -0.202, 0.455))) - 0.036 - 0.10 * abs(g.x), end_ = 0.205 - t, patch_ = smoothstep(-0.0006, 0.0006, min(t, end_));
+              vec2 k = vec2(g.x, g.z - g.y * 0.4) * 175.0; float l = pressed(k, vec2(size * 175.0));
+              c = mix(c, vec3(0.022) * (0.55 + 0.62 * l), patch_); h = mix(h, l * 0.00040, patch_);
+              float two = max(sewn(t + 0.0062, p.x, size), sewn(end_ + 0.0062, p.x, size));
+              c = mix(c, vec3(0.42, 0.30, 0.13), two);
+            }
+          } else if (is == 8) {
+            // The dial: marks around, thicker for every fifth.
+            vec3 way = vec3(0.0, 0.74, 0.67), q = p - vec3(0.014, 0.036, -0.064);
+            vec2 d = vec2(q.x, dot(q, vec3(0.0, 0.67, -0.74)));
+            float r = length(d), a = atan(d.x, d.y) / 6.2831 * 40.0, far_ = abs(a) < 15.5 ? 1.0 : 0.0, big = step(abs(mod(a + 2.5, 5.0) - 2.5), 0.5);
+            float mark = smoothstep(0.10, 0.06, abs(fract(a + 0.5) - 0.5) * r / 0.034 / (1.0 + big)) * step(mix(0.0325, 0.0292, big), r) * step(r, 0.0356) * far_;
+            c = mix(vec3(0.010), vec3(0.62), mark * (0.45 + 0.4 * big)); rough = 0.35; coat = 0.8;
+          } else if (is == 12) {
+            // Yellow paint on tin: a black line inside the bead, dents, scratches down to the metal, and mud from below.
+            vec2 q = p.xy, e = abs(q) - vec2(${bike_timer.PLATE_HALF.0}, ${bike_timer.PLATE_HALF.1}) + 0.022;
+            float d = -(length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - 0.022);
+            c = mix(vec3(0.80, 0.47, 0.035), vec3(0.62, 0.36, 0.035), 0.55 * layers(p * 26.0)); rough = 0.30; coat = 0.35;
+            c = mix(c, vec3(0.016), smoothstep(size, -size, abs(d - 0.0110) - 0.0010));
+            h = 0.00055 * noise(p * 42.0) + 0.0011 * smoothstep(0.016, 0.0, length(q - vec2(0.044, -0.026)));
+            float bare = noise(p * 150.0) * 0.55 + noise(p * 420.0) * 0.45 - 0.60 - max(d - 0.0004, 0.0) * 85.0, line = noise(vec2(dot(q, vec2(0.93, 0.36)) * 34.0, dot(q, vec2(-0.36, 0.93)) * 1500.0));
+            bare = max(bare, (line - 0.93) * step(0.62, noise(q * 38.0 + 4.0)));
+            float worn = smoothstep(-0.01, 0.03, bare); c = mix(c, vec3(0.085, 0.066, 0.050), worn); metal = mix(metal, vec3(0.40, 0.37, 0.33), worn); coat *= 1.0 - worn;
+            float eyelet = smoothstep(0.0058 + size * 0.5, 0.0054 - size * 0.5, length(vec2(abs(q.x) - ${bike_timer.RINGS}, q.y - ${bike_timer.HOLES}))); c = mix(c, vec3(0.10, 0.07, 0.03), eyelet); metal = mix(metal, vec3(0.62, 0.47, 0.24), eyelet); coat *= 1.0 - eyelet;
+            float mud = smoothstep(0.76, 0.82, noise(p * 330.0) * 0.6 + noise(p * 120.0 + 5.0) * 0.4 + 0.12 * smoothstep(0.0, -0.07, q.y)); c = mix(c, vec3(0.19, 0.105, 0.058), mud * 0.85); rough = mix(rough, 0.9, mud); coat *= 1.0 - mud;
+          } else if (is == 13) {
+            // Crackled black lacquer, worn to a shine on its corners.
+            float g = noise(p * 620.0) * 0.6 + noise(p * 1250.0) * 0.4, far_ = clear_(vec2(size * 700.0));
+            c = vec3(0.016) * (0.7 + 0.6 * mix(0.5, g, far_)); h = g * 0.00022 * far_; rough = 0.46; metal = vec3(0.05);
+            // At corners and edges the paint has gone, first where two of them meet.
+            vec3 r = p - ${at(bike_timer.TIMER)}, e = vec3(${bike_timer.HALF.x}, ${bike_timer.HALF.y}, ${bike_timer.HALF.z}) - abs(vec3(dot(r, TIMER_X), dot(r, TIMER_Y), dot(r, cross(TIMER_X, TIMER_Y))));
+            float two = e.x + e.y + e.z - max(e.x, max(e.y, e.z)), all_ = max(e.x, e.y), worn = smoothstep(0.0, 0.10, noise(p * 260.0) * 0.5 + noise(p * 700.0) * 0.5 - 0.42 - max(two - 0.0036, 0.0) * 55.0 - max(all_ - 0.012, 0.0) * 9.0);
+            c = mix(c, vec3(0.13, 0.115, 0.095), worn); metal = mix(metal, vec3(0.42, 0.39, 0.34), worn); rough = mix(rough, 0.38, worn);
+          } else if (is == 14 || is == 15) {
+            // Drums: black with a satin shine, the last one white. The flag has three sides: dark enamel for most of the race, white and red.
+            float x = dot(p - ${at(bike_timer.TIMER)}, TIMER_X); c = is == 14 && x > ${bike_timer.TENTHS} ? vec3(0.72, 0.68, 0.59) : vec3(0.014); rough = 0.36;
+            if (is == 15) { float a = atan(p.y, p.z); c = a > 0.0 ? vec3(0.50, 0.018, 0.016) : vec3(0.74, 0.70, 0.61); rough = 0.5;
+              if (abs(a) < 1.0472) {
+                // Old enamel, dull and rubbed, with a short line cut on each side of the name. Scratches run across it, and at its ends the iron shows.
+                vec2 q = vec2(p.x, a * ${bike_timer.SMALL}), k = vec2(${bike_timer.SPLIT.1}, ${bike_timer.SPLIT.2});
+                float fine = max(0.00045, size * 0.6), side = max(abs(q.y), abs(abs(q.x) - 0.0640) - 0.0120), thin = max(0.00022, size * 0.45);
+                float cut_ = smoothstep(fine + size * 0.5, fine - size * 0.5, side) * (0.6 + 0.4 * noise(q * 190.0));
+                float dull = smoothstep(0.25, 0.75, layers(vec3(q * vec2(34.0, 70.0), 3.0))), hair = 0.0;
+                // Each scratch: a point on it, which way it goes, and how long it is.
+                const vec4 across[5] = vec4[5](vec4(-0.052, 0.006, 0.94, -0.34), vec4(0.030, -0.009, 0.80, 0.60), vec4(0.058, 0.007, 0.97, 0.24), vec4(-0.016, 0.0105, 0.995, 0.10), vec4(-0.071, -0.007, 0.70, 0.71));
+                for (int i = 0; i < 5; i++) {
+                  vec2 r = q - across[i].xy; float on = dot(r, across[i].zw), off = abs(dot(r, vec2(-across[i].w, across[i].z)) + 0.0006 * sin(on * 170.0 + float(i)));
+                  hair = max(hair, smoothstep(thin + size * 0.5, thin - size * 0.5, off) * smoothstep(0.016 + 0.004 * float(i % 3), 0.006, abs(on)) * (0.5 + 0.5 * noise(on * vec2(900.0, 1.0))));
+                }
+                float bare = smoothstep(0.0, 0.08, noise(q * 260.0) * 0.6 + noise(q * 700.0) * 0.4 - 0.47 - max(min(k.x - abs(q.x), (k.y - abs(q.y)) * 1.6), 0.0) * 30.0);
+                c = mix(vec3(0.0075, 0.0190, 0.0205), vec3(0.0260, 0.0370, 0.0350), dull) + vec3(0.075, 0.080, 0.072) * hair * min(1.0, 0.00022 / thin + 0.35);
+                rough = 0.38 + 0.36 * dull; coat = 0.16 * (1.0 - dull); c = mix(c, ${bike_timer.BRASS}, cut_ * 0.85);
+                c = mix(c, vec3(0.060, 0.034, 0.021), bare); coat *= 1.0 - bare; h = -0.00012 * cut_;
+              }
+            }
+          } else { c = vec3(0.80, 0.78, 0.74); rough = 0.4; }
+          m = bent(m, from, h);
+          float sunny = sunlit(from, m), o = clamp(open, 0.0, 1.0); // At an edge it may be read from outside the triangle.
+          vec3 l = lit(c, m, sunny, o);
+          // Cloth glows at its edge, where its hairs stand against the light.
+          l += c * soft * pow(1.0 - clamp(dot(m, toward), 0.0, 1.0), 3.0) * (around_light(m, o) * 2.0 + vec3(1.2) * sunny);
+          l += shine(m, toward, metal, rough, sunny, o * o) * (is == 7 || is == 11 ? 0.20 : is == 6 || is == 2 ? 0.45 : 1.0);
+          if (coat > 0.0) l += shine(normalize(n), toward, vec3(0.04), 0.09, sunny, o * o) * coat;
+          if (is == 0 && p.z > 0.09 && bubbles >= 0.0) {
+            // A low sun spreads the same light over more paint.
+            vec2 s = stained(p);
+            float light_ = sunny * max(dot(m, sun.xyz), 0.0);
+            l = mix(l, l * vec3(0.95, 0.045, 0.050) * (0.38 + (0.45 + 0.75 * flow.x + 0.5 * flow.y) * s.y), s.x * light_ * 0.73);
+          }
+          if (is == ${bike.VEIN.to_i32()}) {
+            vec3 h_ = normalize(sun.xyz + toward);
+            l = vein(normalize(n), toward, sun.xyz, along, flow, sunny, max(o, 0.48), bubbles) + SUNLIGHT * (pow(max(dot(normalize(n), h_), 0.0), 700.0) * 5.0 + pow(max(dot(normalize(n), h_), 0.0), 60.0) * 0.02) * sunny;
+          }
+          if (swell > 0.0) {
+            float rim = 1.0 - max(0.0, dot(normalize(n), toward));
+            l += swell * (vec3(0.82, 0.009, 0.016) * (1.0 - rim) + vec3(1.4, 0.56, 0.37) * exp(-115.0 * (rim - 0.46) * (rim - 0.46)));
+          }
+          color = vec4(l, 0.0);
+        }
+        """)
+}
+
+/// `solid` draws what is stiff, `hands` what has bones, and `glass` the window.
+pub fn make(mut book: shade.Book, solid: u32, glass: u32, hands: u32) needs { stage.Card } {
+    parts.program(mut book, solid, "saddle", shade.piece("saddle_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        layout(location = 1) in vec4 normal;
+        layout(location = 2) in uvec4 stuff;
+        // Where the part is and how it is turned, for the eye, then the same for what follows the hands half way. 4: how the blood goes. 5: time since a gulp.
+        uniform vec4 push[6];
+        out vec3 from, n, here;
+        out float open, along, swell;
+        flat out vec3 flow, sun_way;
+        flat out float bubbles;
+        flat out int is;
+        vec3 turn_by(vec4 q, vec3 p) { vec3 t = cross(q.xyz, p) * 2.0; return p + t * q.w + cross(q.xyz, t); }
+        void main() {
+          here = place.xyz * push[0].w;
+          float with_bars = float(stuff.y) / 255.0;
+          swell = 0.0;
+          vec3 axis = normal.xyz;
+          if (int(stuff.x) == ${bike.VEIN.to_i32()} && stuff.w > 0u && push[5].x < 0.90) {
+            // A mouthful rounds the hose out, squeezes through the clamp, then disappears under the tank.
+            float loose = float(stuff.w) / 255.0, delta = (float(stuff.z) * 0.002 - (push[5].x - 0.085) * 0.34) / 0.028;
+            swell = exp(-delta * delta * (0.36 + 0.48 * delta * delta)) * loose;
+            here += axis * (0.020 * swell) + vec3(0.0, 0.020, 0.011) * swell * (1.5 - 0.5 * swell);
+            axis = normalize(axis + vec3(1.0, 0.0, 0.0) * (1.2 * delta * swell));
+          }
+          vec3 a = turn_by(push[1], here) + push[0].xyz, b = turn_by(push[3], here) + push[2].xyz;
+          from = mix(a, b, with_bars);
+          n = mix(turn_by(push[1], axis), turn_by(push[3], axis), with_bars);
+          open = place.w; is = int(stuff.x); along = float(stuff.z) * 0.002; flow = push[4].xyz; bubbles = push[4].w; sun_way = turn_by(vec4(-push[1].xyz, push[1].w), sun.xyz);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), points())
+    parts.program(mut book, hands, "hands", shade.piece("hand_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        layout(location = 1) in vec4 normal;
+        layout(location = 2) in uvec4 stuff;
+        // Three rows for each bone, for the eye.
+        layout(std140) uniform B1_bones { vec4 bone[${bike_hands.BONES * 3}]; };
+        uniform vec4 push[1];
+        out vec3 from, n, here;
+        out float open, along, swell;
+        flat out vec3 flow, sun_way;
+        flat out float bubbles;
+        flat out int is;
+        vec3 by(uint at, vec4 p) { int i = int(at) * 3; return vec3(dot(bone[i], p), dot(bone[i + 1], p), dot(bone[i + 2], p)); }
+        void main() {
+          here = place.xyz * push[0].w;
+          float w = float(stuff.w) / 255.0;
+          from = mix(by(stuff.z, vec4(here, 1.0)), by(stuff.y, vec4(here, 1.0)), w);
+          n = mix(by(stuff.z, vec4(normal.xyz, 0.0)), by(stuff.y, vec4(normal.xyz, 0.0)), w);
+          open = place.w; is = int(stuff.x); along = 0.0; swell = 0.0; flow = vec3(0.0); bubbles = -1.0; sun_way = vec3(0.0, 1.0, 0.0);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), points())
+    bike_glass.make(mut book, glass)
+}

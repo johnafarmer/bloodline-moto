@@ -1,0 +1,268 @@
+// The solids of a sheep: a barrel of a body, a neck, a long face, thin legs with knees, and a fleece of locks that hang over one another. Four builds share all of it and differ in their numbers.
+namespace beasts
+
+/// What makes one build of sheep. Lengths are in meters for a sheep of size 1.
+@derive(Copy)
+pub struct Breed {
+    /// Half as wide as the body, how high its back and its belly are, and half as long.
+    pub wide: f32
+    pub back: f32
+    pub belly: f32
+    pub long: f32
+    /// Where the neck leaves the body and where it meets the head, how thick it is at both, and how big the head is.
+    pub root: space.V3
+    pub poll: space.V3
+    pub neck: f32
+    pub nape: f32
+    pub head: f32
+    /// How far apart the legs stand, and how thick they are.
+    pub apart: f32
+    pub legs: f32
+    /// How long a lock is, how wide, and how far apart they grow.
+    pub lock: f32
+    pub lock_wide: f32
+    pub grows: f32
+    pub horns: bool
+    pub bell: bool
+    pub wild: bool = false
+    pub spikes: bool = false
+}
+
+const WOOLLY: Breed = Breed {
+    wide: 0.205, back: 0.775, belly: 0.405, long: 0.47, root: space.V3 { x: 0.0, y: 0.64, z: -0.34 }, poll: space.V3 { x: 0.0, y: 0.945, z: -0.585 }, neck: 0.150, nape: 0.082, head: 1.0, apart: 0.105, legs: 1.0, lock: 0.074, lock_wide: 0.046,
+    grows: 0.040, horns: false, bell: true,
+}
+const SHORN: Breed = Breed {
+    wide: 0.172, back: 0.745, belly: 0.425, long: 0.46, root: space.V3 { x: 0.0, y: 0.62, z: -0.35 }, poll: space.V3 { x: 0.0, y: 0.940, z: -0.600 }, neck: 0.116, nape: 0.062, head: 1.03, apart: 0.100, legs: 1.0, lock: 0.040, lock_wide: 0.030,
+    grows: 0.034, horns: false, bell: false,
+}
+/// Drawn smaller than the others: long legs, a short body, and a big head with big ears.
+const LAMB: Breed = Breed {
+    wide: 0.140, back: 0.690, belly: 0.435, long: 0.335, root: space.V3 { x: 0.0, y: 0.60, z: -0.235 }, poll: space.V3 { x: 0.0, y: 0.930, z: -0.400 }, neck: 0.100, nape: 0.070, head: 1.25, apart: 0.088, legs: 1.28, lock: 0.046, lock_wide: 0.034,
+    grows: 0.036, horns: false, bell: false,
+}
+const OLD: Breed = Breed {
+    wide: 0.225, back: 0.800, belly: 0.375, long: 0.50, root: space.V3 { x: 0.0, y: 0.64, z: -0.36 }, poll: space.V3 { x: 0.0, y: 0.935, z: -0.625 }, neck: 0.175, nape: 0.094, head: 1.14, apart: 0.115, legs: 1.15, lock: 0.098, lock_wide: 0.052,
+    grows: 0.043, horns: true, bell: false,
+}
+/// The sheep of the Dolomites. Whoever brings others keeps their order: most of a flock, the shorn, the young, and the old with horns. `flock.Sheep.build` counts them.
+pub const BREEDS: [Breed; 4] = [WOOLLY, SHORN, LAMB, OLD]
+
+/// How long the legs are up to the hip, and how high the knee is.
+const HIP: f32 = 0.42
+const KNEE: f32 = 0.215
+
+/// Which z the front and the hind legs have.
+fn Breed.stands(b: Breed, hind: bool) -> f32 { if hind { b.long * 0.62 } else { -b.long * 0.62 } }
+
+/// Where every part hangs.
+fn Breed.joints(b: Breed) -> [[f32; 4]; 10] {
+    let (f, h) = (b.stands(false), b.stands(true))
+    let (x, y, z, k) = (b.poll.x, b.poll.y, b.poll.z, b.head)
+    [
+        PLAIN, [0.0, b.root.y, b.root.z, NODS], [-b.apart, HIP, f, STRIDE], [b.apart, HIP, f, OTHER_STRIDE], [-b.apart, HIP, h, OTHER_STRIDE], [b.apart, HIP, h, STRIDE], [0.0, b.back - 0.07, b.long - 0.01, WAGS], [x - 0.046 * k, y + 0.004 * k, z + 0.004 * k, FLICKS],
+        [x + 0.046 * k, y + 0.004 * k, z + 0.004 * k, FLICKS], PLAIN,
+    ]
+}
+
+/// The body under the wool: flat along the back, round below, with shoulders and haunches.
+fn Breed.body(b: Breed, p: space.V3) -> f32 {
+    let half = (b.back - b.belly) * 0.5
+    let mid = b.belly + half
+    let barrel = shape.block(p.minus(v(0.0, mid + 0.01 * std.f32.cos(p.z * 5.0), 0.02)), v(b.wide, half, b.long), std.f32.min(b.wide, half) * 0.86)
+    let q = shape.mirrored(p)
+    let shoulder = shape.egg(q.minus(v(b.wide * 0.52, mid - 0.015, b.stands(false) - 0.01)), v(b.wide * 0.62, half * 0.94, b.long * 0.36))
+    let haunch = shape.egg(q.minus(v(b.wide * 0.50, mid - 0.005, b.stands(true) + 0.02)), v(b.wide * 0.68, half * 0.98, b.long * 0.40))
+    let sag = shape.egg(p.minus(v(0.0, b.belly + half * 0.55, 0.03)), v(b.wide * 0.86, half * 0.68, b.long * 0.72))
+    shape.melt(shape.melt(shape.melt(barrel, shoulder, 0.05), haunch, 0.05), sag, 0.05)
+}
+
+fn Breed.throat(b: Breed, p: space.V3) -> f32 {
+    // A little arched, and thickest at the chest.
+    let bend = b.root.toward(b.poll, 0.55).plus(v(0.0, -0.012, -0.020))
+    shape.melt(shape.cone(p, b.root.plus(v(0.0, -0.02, 0.05)), bend, b.neck, (b.neck + b.nape) * 0.5), shape.cone(p, bend, b.poll.plus(v(0.0, -0.018, 0.034)), (b.neck + b.nape) * 0.5, b.nape), 0.04)
+}
+
+/// The head, measured from the poll at size 1: a narrow face with a brow, an arched nose, a jaw and a soft muzzle. The paint finds eyes, nose and mouth by the same places.
+fn sheep_skull(p: space.V3) -> f32 {
+    let q = v(std.f32.abs(p.x) * NARROW, p.y, p.z)
+    let cranium = shape.egg(q.minus(v(0.0, -0.008, -0.012)), v(0.056, 0.052, 0.074))
+    let nose = shape.cone(q, v(0.0, -0.022, -0.060), v(0.0, -0.124, -0.200), 0.046, 0.030)
+    let arch = shape.ball(q.minus(v(0.0, -0.062, -0.128)), 0.041)
+    let jaw = shape.cone(q, v(0.018, -0.072, -0.028), v(0.0, -0.150, -0.176), 0.034, 0.023)
+    let muzzle = shape.egg(q.minus(v(0.0, -0.138, -0.203)), v(0.037, 0.034, 0.036))
+    let brow = shape.cone(q, v(0.040, -0.004, -0.062), v(0.036, -0.026, -0.108), 0.018, 0.011)
+    let all = shape.melt(shape.melt(shape.melt(shape.melt(cranium, nose, 0.03), arch, 0.03), jaw, 0.022), muzzle, 0.024)
+    all = shape.melt(all, brow, 0.014)
+    // The hollow the eye lies in, the eye, a nostril, and the line of the mouth.
+    all = shape.carve(all, shape.ball(q.minus(v(0.060, -0.046, -0.094)), 0.017), 0.012)
+    all = shape.join(all, shape.ball(q.minus(v(EYE.x, EYE.y, EYE.z)), 0.0145))
+    shape.carve(all, shape.ball(q.minus(v(0.016, -0.124, -0.236)), 0.007), 0.007)
+}
+
+/// How much narrower a face is than its numbers, and where its right eye is.
+const NARROW: f32 = 1.14
+const EYE: space.V3 = space.V3 { x: 0.0475, y: -0.043, z: -0.090 }
+
+/// A leg around its own middle: forearm, knee, a thin cannon bone, the joint above the hoof, and a hoof that points ahead. A hind leg goes back to the hock.
+fn sheep_leg(p: space.V3, hind: bool, fat: f32) -> f32 {
+    let back = if hind { 0.042f32 } else { 0.0f32 }
+    let foot = if hind { 0.014f32 } else { 0.0f32 }
+    let k = 0.5 + 0.5 * fat
+    let upper = if hind { shape.cone(p, v(0.0, 0.47, -0.012), v(0.0, KNEE + 0.03, back - 0.004), 0.068 * k, 0.021 * k) } else { shape.cone(p, v(0.0, 0.45, 0.0), v(0.0, KNEE, 0.0), 0.044 * k, 0.0215 * k) }
+    let knee = shape.egg(p.minus(v(0.0, KNEE + 0.004, back - 0.004)), v(0.025 * k, 0.036, 0.029 * k))
+    let shin = shape.cone(p, v(0.0, KNEE, back), v(0.0, 0.070, foot), 0.0195 * k, 0.0155 * k)
+    let ankle = shape.egg(p.minus(v(0.0, 0.066, foot + 0.003)), v(0.0205 * k, 0.022, 0.024 * k))
+    let hoof = shape.both(shape.cone(p, v(0.0, 0.050, foot - 0.006), v(0.0, 0.006, foot - 0.026), 0.0190 * k, 0.0275 * k), 0.002 - p.y)
+    // Two toes.
+    let toes = shape.carve(hoof, shape.block(p.minus(v(0.0, 0.0, foot - 0.052)), v(0.003, 0.030, 0.024), 0.002), 0.004)
+    shape.melt(shape.melt(shape.melt(shape.melt(upper, knee, 0.02), shin, 0.012), ankle, 0.012), toes, 0.010)
+}
+
+/// An ear: a leaf that stands out to the side, a little ahead and down, hollow in front.
+fn ear(side: f32, b: Breed) -> shape.Skin {
+    let s = shape.Skin.new()
+    let k = b.head * (if b.head > 1.2 { 1.12 } else { 1.0 })
+    let base = b.poll.plus(v(0.044 * side * b.head, 0.004 * b.head, 0.004 * b.head))
+    shape.sheet(mut s, 4, 7, 0.006, { u, t =>
+        let a = (if side > 0.0 { u } else { 1.0 - u }) * 2.0 - 1.0
+        let w = 0.030 * std.f32.sqrt(std.f32.max(std.f32.sin(std.f32.PI * (0.10 + 0.88 * t)), 0.0)) * (1.0 - 0.35 * t)
+        base.plus(v(side * (0.118 * t - 0.010 * a * a * t), -0.030 * t * t + a * w * 0.80 + 0.006, a * w * 0.62 + 0.012 * (1.0 - a * a) - 0.014 * t).times(k))
+    })
+    s
+}
+
+/// A horn that winds once around beside the ear.
+fn horn(side: f32, b: Breed) -> shape.Skin {
+    let s = shape.Skin.new()
+    let path: Vec<space.V3> = []
+    for i in 0..=26 {
+        let t = i.to_f32() / 26.0
+        let a = 1.9 - t * 5.6
+        let r = 0.094 - 0.040 * t
+        path.push(b.poll.plus(v(side * (0.030 + 0.030 * std.f32.min(t * 5.0, 1.0) + 0.075 * t * t), 0.036 - 0.060 + r * std.f32.sin(a), 0.052 - r * std.f32.cos(a)).times(b.head)))
+    }
+    shape.flat_tube(mut s, path, 0.027 * b.head, 0.004, 0.82, v(1.0, 0.0, 0.0), 9)
+    s
+}
+
+/// A lock of wool: where it grows, which way is out there, and which joint it hangs on.
+@derive(Copy)
+struct Root {
+    at: space.V3
+    out: space.V3
+    joint: u32
+}
+
+/// Face numbers of one lock.
+const LOCK_FACES: u64 = 33
+
+/// One lock: a tongue with a ridge that lies along the body, lifts off it and ends round. Its corners all lie at its root, and the last word says how far off they are, so it can shrink into the
+/// body. `rank` from 0 to 1 says which locks go first.
+fn curl(mut m: Making, r: Root, b: Breed, rank: f32, mut luck: u32) {
+    // It hangs down and back. Along the spine the fleece parts, and neighbors lean the same way.
+    let (u, w) = shape.across(r.out)
+    let p = r.at.along(u, (parts.next(mut luck) - 0.5) * b.grows * 1.1).along(w, (parts.next(mut luck) - 0.5) * b.grows * 1.1)
+    let lean = std.f32.sin(p.z * 21.0 + p.y * 13.0 + std.f32.sin(p.x * 17.0) * 2.0)
+    let brow = r.joint == 1 && p.z < b.poll.z + 0.05 * b.head && p.y > b.poll.y - 0.01
+    let way = v((if p.x < 0.0 { -0.55 } else { 0.55 }) + (parts.next(mut luck) - 0.5) * 0.9, if brow { 0.2 } else { -1.0 }, (if brow { 1.2 } else { 0.38 }) + 0.60 * lean + (parts.next(mut luck) - 0.5) * 0.9).flat(r.out).unit()
+    let right = way.cross(r.out).unit()
+    let size = 0.78 + 0.40 * parts.next(mut luck)
+    // Longer where it is matted, low on the body.
+    let long = b.lock * size * (if brow { 0.55 } else { 1.0 }) * (1.0 + 0.25 * std.f32.smoothstep(b.belly + 0.16, b.belly, p.y))
+    let half = b.lock_wide * 0.5 * (0.65 + 0.70 * parts.next(mut luck))
+    let bend = (parts.next(mut luck) - 0.5) * 0.9
+    let lift = 0.30 + 0.35 * parts.next(mut luck)
+    let first = (m.corners.len() / WORDS).to_u32()
+    let rings: [[f32; 3]; 3] = [[0.0, 0.70, 0.02], [0.38, 1.05, 0.30], [0.76, 0.72, 0.36]]
+    for ring in rings {
+        let t = ring[0]
+        let middle = way.times(long * t).along(right, bend * long * t * t).along(r.out, long * ring[2] * lift - 0.004)
+        for k in 0..3u32 {
+            let a = k.to_f32() - 1.0
+            let off = middle.along(right, a * half * ring[1]).along(r.out, if k == 1 { half * 0.62 * ring[1] } else { 0.0 })
+            let n = r.out.along(right, a * 0.85).along(way, 0.75 * t - 0.30)
+            m.corner(p, n, LOCK | k << 4, r.joint, t, rank, off)
+        }
+    }
+    // A round end, a little longer on one side.
+    for a in [-0.50f32, 0.50f32] {
+        let far = long * (0.94 + 0.12 * parts.next(mut luck))
+        m.corner(p, r.out.along(way, 0.55).along(right, a), LOCK | (if a < 0.0 { 0u32 } else { 2u32 }) << 4, r.joint, 1.0, rank, way.times(far).along(right, bend * far + half * a * 0.9).along(r.out, long * 0.20 * lift))
+    }
+    for i in [0u32, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7, 6, 7, 9, 7, 10, 9, 7, 8, 10] { m.faces.push(first + i) }
+}
+
+/// Lays a woolly part, and lets locks grow on it.
+fn fleece(mut m: Making, mut roots: Vec<Root>, joint: u32, low: space.V3, high: space.V3, step: f32, f: space.V3 -> f32 from { f }) {
+    let s = shape.Skin.new()
+    let by = step * m.rough
+    let room = v(by * 1.5, by * 1.5, by * 1.5)
+    shape.lay(mut s, mut m.bench, low.minus(room), high.plus(room), by, f)
+    for i in 0..s.places.len() { roots.push(Root { at: s.places[i], out: s.ways[i], joint }) }
+    m.skin(WOOL, joint, s)
+}
+
+/// Whether wool grows here: not on the face, and not inside the body.
+fn Breed.woolly(b: Breed, r: Root) -> bool {
+    let from = r.at.minus(b.poll)
+    // Under the belly nobody ever looks.
+    if r.joint == 0 && r.out.y < -0.62 { return false }
+    // Nor through a horn.
+    if b.horns && r.joint == 1 && std.f32.abs(r.at.x) > 0.022 && from.minus(v(0.0, 0.0, 0.030)).long() < 0.105 { return false }
+    if r.joint == 1 { b.body(r.at) > 0.0 && (from.z > -0.030 * b.head || from.y > 0.030 * b.head) } else if r.joint == 0 { b.throat(r.at) > -0.02 } else { true }
+}
+
+/// One sheep. The fleece comes last and in the order in which its locks go, so that a farther one is the same mesh with fewer faces. Answers how many face numbers belong to everything else.
+fn sheep(mut m: Making, b: Breed) -> u32 {
+    if b.wild { return buck(mut m, b) }
+    let roots: Vec<Root> = []
+    let grows = b.grows
+    fleece(mut m, mut roots, 0, v(-b.wide - 0.04, b.belly - 0.06, -b.long - 0.04), v(b.wide + 0.04, b.back + 0.03, b.long + 0.06), grows, { p => b.body(p) })
+    fleece(mut m, mut roots, 1, v(-b.neck - 0.01, b.root.y - b.neck - 0.03, b.poll.z - b.nape), v(b.neck + 0.01, b.poll.y + b.nape, b.root.z + b.neck + 0.06), grows, { p => b.throat(p) })
+    let tail = b.back - 0.07
+    fleece(mut m, mut roots, 6, v(-0.05, 0.36, b.long - 0.05), v(0.05, tail + 0.05, b.long + 0.09), std.f32.min(grows, 0.034), { p => shape.cone(p, v(0.0, tail, b.long), v(0.0, tail - 0.25, b.long + 0.035), 0.036, 0.020) })
+    let k = b.head
+    let (low, high) = (b.poll.plus(v(-0.060, -0.180, -0.245).times(k)), b.poll.plus(v(0.060, 0.050, 0.068).times(k)))
+    lay(mut m, FACE, 1, low, high, 0.0125, { p => sheep_skull(p.minus(b.poll).times(1.0 / k)) * k })
+    for hind in [false, true] {
+        for side in [-1.0f32, 1.0f32] {
+            let (x, z) = (side * b.apart, b.stands(hind))
+            let joint = (if hind { 4u32 } else { 2u32 }) + (if side > 0.0 { 1u32 } else { 0u32 })
+            lay(mut m, HOOF, joint, v(x - 0.075, 0.0, z - 0.085), v(x + 0.075, 0.46, z + 0.090), 0.0145, { p => sheep_leg(v(p.x - x, p.y, p.z - z), hind, b.legs) })
+        }
+    }
+    if m.rough < 1.5 {
+        m.skin(FACE, 7, ear(-1.0, b))
+        m.skin(FACE, 8, ear(1.0, b))
+        if b.bell { bell(mut m, b) }
+    } else { for (joint, side) in [(7u32, -1.0f32), (8u32, 1.0f32)] { lay(mut m, FACE, joint, b.poll.plus(v(-0.17, -0.05, -0.04)), b.poll.plus(v(0.17, 0.05, 0.04)), 0.02, { p => shape.cone(p, b.poll.plus(v(0.04 * side, 0.0, 0.0)), b.poll.plus(v(0.14 * side, -0.02, 0.0)), 0.026, 0.014) }) } }
+    if b.horns { for side in [-1.0f32, 1.0f32] { m.skin(HORN, 1, horn(side, b)) } }
+    let plain = m.faces.len().to_u32()
+    if m.rough > 1.5 { return plain }
+    let all: Vec<Root> = []
+    for r in roots { if b.woolly(r) { all.push(r) } }
+    let luck: u32 = 77
+    let many = all.len()
+    // A walk through all of them that never treads on one twice and never on two neighbors in a row.
+    let stride: u64 = 7919
+    for i in 0..many { curl(mut m, all[i * stride % many], b, (i.to_f32() + 0.5) / many.to_f32(), mut luck) }
+    plain
+}
+
+/// A strap round the neck and the bell on it. Only who wears one shows it.
+fn bell(mut m: Making, b: Breed) {
+    let way = b.poll.minus(b.root).unit()
+    let at = b.root.toward(b.poll, 0.60)
+    let s = shape.Skin.new()
+    let (u, w) = (v(1.0, 0.0, 0.0), way.cross(v(1.0, 0.0, 0.0)).unit())
+    let path: Vec<space.V3> = []
+    for i in 0..=18 {
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / 18.0)
+        path.push(at.along(u, sn * 0.140).along(w, cs * 0.145))
+    }
+    shape.flat_tube(mut s, path, 0.018, 0.018, 0.25, u, 6)
+    let front = if w.y < 0.0 { w } else { w.times(-1.0) }
+    shape.turned(mut s, at.along(front, 0.150), v(0.0, -1.0, 0.0), [[0.0, 0.004], [0.010, 0.024], [0.020, 0.030], [0.075, 0.040], [0.080, 0.043], [0.078, 0.034]], 12)
+    m.skin(BELL, 1, s)
+}

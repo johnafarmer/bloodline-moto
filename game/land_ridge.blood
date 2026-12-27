@@ -1,0 +1,69 @@
+// What hides behind the hills. For every picture the ground is asked how high it stands along rays from the eye, and whatever lies lower than what is in front of it need not be drawn.
+// It only ever says that something is hidden when it is: the ground counts for a little less than it is, and a thing for as big as it can be.
+namespace land_ridge
+
+const RAYS: u64 = 56
+const STEPS: u64 = 36
+/// Where the first step is, in meters, and how much farther each next one is than the one before.
+const FIRST: f32 = 14.0
+const FARTHER: f32 = 1.175
+/// The ground may be drawn a little lower than it is asked here: so much, and so much more for every meter it is away.
+const LESS: f32 = 1.6
+const LESS_FAR: f32 = 0.004
+
+pub struct Ridge {
+    /// How steep the way up over all that stands on a ray up to a step is, at least.
+    up: [f32; 2016]
+    eye: space.V3
+    /// The way ahead on the map, the half of the angle that is known, and whether anything is.
+    x: f32
+    z: f32
+    half: f32
+    on: bool
+}
+
+pub fn blank() -> Ridge { Ridge { up: [0.0; 2016], eye: space.ZERO, x: 0.0, z: -1.0, half: 1.0, on: false } }
+
+/// Asks the ground for this eye. `wide` is how much is seen to each side of the middle, as an angle. Looking steeply up or down nothing is known.
+pub fn Ridge.look(mut r: Ridge, l: land.Land, eye: space.V3, ahead: space.V3, wide: f32) {
+    r.eye = eye
+    r.on = ahead.y.abs() < 0.75
+    if !r.on { return }
+    let long = ahead.x.hypot(ahead.z)
+    r.x = ahead.x / long
+    r.z = ahead.z / long
+    // The more one looks down, the wider the lower corners of the picture reach.
+    r.half = std.f32.min(wide / long * 1.12 + 0.10, 1.5)
+    for a in 0..RAYS {
+        let turn = (a.to_f32() / (RAYS - 1).to_f32() * 2.0 - 1.0) * r.half
+        let (s, c) = std.f32.sin_cos(turn)
+        let (x, z) = (r.x * c - r.z * s, r.z * c + r.x * s)
+        let most: f32 = -9.0
+        let far = FIRST
+        for k in 0..STEPS {
+            most = most.max((l.wide(eye.x + x * far, eye.z + z * far) - LESS - far * LESS_FAR - eye.y) / far)
+            r.up[a * STEPS + k] = most
+            far *= FARTHER
+        }
+    }
+}
+
+/// Whether everything within `round` meters of a place on the map, up to the height `top`, is behind the ground.
+pub fn Ridge.hides(r: Ridge, x: f32, z: f32, top: f32, round: f32) -> bool {
+    if !r.on { return false }
+    let (dx, dz) = (x - r.eye.x, z - r.eye.z)
+    let far = dx.hypot(dz)
+    let near = far - round
+    if near < FIRST { return false }
+    let high = top - r.eye.y
+    let steep = high / if high > 0.0 { near } else { far + round }
+    let turn = std.f32.atan2(dz * r.x - dx * r.z, dx * r.x + dz * r.z)
+    let aside = std.f32.asin(std.f32.min(round / far, 1.0))
+    let one = 2.0 * r.half / (RAYS - 1).to_f32()
+    let (a, b) = ((turn - aside + r.half) / one, (turn + aside + r.half) / one)
+    // What reaches out of the known part may be seen there.
+    if a < 0.0 || b > (RAYS - 1).to_f32() { return false }
+    let k = std.num.min((std.f32.ln(near / FIRST) / std.f32.ln(FARTHER)).to_u64(), STEPS - 1)
+    for i in a.to_u64()..=std.num.min(b.to_u64() + 1, RAYS - 1) { if r.up[i * STEPS + k] <= steep { return false } }
+    true
+}

@@ -1,0 +1,33 @@
+namespace ride
+
+test "side by side two bikes shove each other apart and both ride on" {
+    let a = at_place(0.0, 0.0, 0.12, 18.0)
+    let b = at_place(1.0, 0.0, -0.12, 18.0)
+    let hard = a.jostle(mut b, 0.5)
+    assert hard > 2.0
+    assert a.going.x < b.going.x
+    assert a.spin.dot(frame(a.turn).ahead) < 0.0
+    for _ in 0..240 {
+        let _ = a.jostle(mut b, 0.5)
+        a.step(PLAIN, hands.Meaning { throttle: 0.4 })
+        b.step(PLAIN, hands.Meaning { throttle: 0.4 })
+    }
+    assert a.falls + b.falls == 0
+    assert !(beside(a, b) is .Some((_, gap)) && gap < ELBOW - 0.05)
+}
+
+test "whoever stands in somebody else goes out to the side" {
+    let a = at_place(0.1, 0.0, 0.0, 15.0)
+    let b = at_place(0.0, 0.3, 0.0, 15.0)
+    for _ in 0..20 { let _ = a.jostle(mut b, 0.5) }
+    assert a.at.x - b.at.x > 1.0
+    assert std.f32.abs(a.at.z - b.at.z) < 0.6
+}
+
+test "leaning into a turn takes more room on the inside" {
+    let r = at_place(0.0, 0.0, 0.0, 15.0)
+    let up = r.hull()[4].b.x
+    r.lean = 0.7
+    r.turn = turned(0.0, 0.0, 0.7)
+    assert r.hull()[4].b.x > up + 0.6
+}

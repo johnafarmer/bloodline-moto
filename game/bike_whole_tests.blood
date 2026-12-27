@@ -1,0 +1,36 @@
+namespace bike_whole
+
+fn whole(plain: u32) -> bike_whole_build.Maker {
+    let m = bike_whole_build.Maker.new(plain)
+    for piece in 0u32..3u32 { bike_whole_body.skins(mut m, piece) }
+    bike_whole_engine.skins(mut m)
+    bike_whole_engine.parts(mut m)
+    bike_whole_body.frame(mut m)
+    bike_whole_front.high(mut m)
+    bike_whole_front.low(mut m)
+    bike_whole_bars.make(mut m)
+    bike_whole_body.swing(mut m)
+    bike_whole_body.shock(mut m)
+    bike_whole_wheels.front(mut m)
+    bike_whole_wheels.rear(mut m)
+    for piece in 0u32..3u32 { rider_build.make(mut m, piece) }
+    m
+}
+
+/// How many triangles there may be from near to far. Five riders share one millisecond of the card.
+const MOST: [u64; 3] = [205000, 68000, 26000]
+
+@tag("native")
+test "a machine with its rider is light enough, and every corner knows what it is made of" {
+    for plain in 0u32..3u32 {
+        let m = whole(plain)
+        assert m.s.faces.len() / 3 < MOST[plain.to_u64()]
+        assert m.stuff.len() == m.s.places.len()
+        for i in 0..m.s.places.len() {
+            let p = m.s.places[i]
+            assert std.f32.abs(p.x) < 0.75 && std.f32.abs(p.y) < bike_whole_build.WIDEST && std.f32.abs(p.z) < 1.2
+            assert std.f32.abs(m.s.ways[i].long() - 1.0) < 0.01
+            assert (m.stuff[i] >> 8 & 255) < bike_whole_look.PARTS
+        }
+    }
+}

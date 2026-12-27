@@ -1,0 +1,74 @@
+// The heart of a machine. The ride never reads it.
+namespace bike_heart
+
+@derive(Copy)
+pub struct Pulse {
+    pub heart: heart.Heart = heart.Heart {}
+    drive: f32 = 0.0
+    rush: f32 = 0.0
+    down: bool = false
+    /// Pressure in the lines, and the last dip at empty or extra beat at full.
+    pub surge: f32 = 0.0
+    pub signal: f32 = 0.0
+    pub cough: bool = false
+    reserve: f32 = 1.0
+    /// Seconds since the fall. The drop is still on the glass when the bars come back into view.
+    pub spill: f32 = 3.0
+}
+
+/// What a painted machine is told of it.
+@derive(Copy)
+pub struct Flow {
+    pub drive: f32 = 0.0
+    pub squeeze: f32 = 0.0
+    pub gone: f32 = 0.0
+}
+
+/// Beats a second, from idle to the limiter.
+fn high(revs: f32) -> f32 { std.f32.clamp((revs - 1500.0) / 8000.0, 0.0, 1.0) }
+pub fn rate(revs: f32) -> f32 { 1.0 + 5.0 * high(revs) }
+
+pub fn driven(throttle: f32, revs: f32) -> f32 { std.f32.clamp(throttle, 0.0, 1.0) * (0.35 + 0.65 * std.f32.sqrt(high(revs))) }
+
+/// The heart misses a beat when the rider comes off. In the air the blood hangs back. On the brakes it rushes ahead.
+pub fn Pulse.step(mut p: Pulse, now: ride.Pose, boost: bool = false, level: f32 = 1.0) {
+    p.signal = ride.ease(p.signal, 0.0, 6.0)
+    if level == 0.0 && p.reserve > 0.0 {
+        p.cough = true
+        p.signal = -1.0
+    }
+    if level == 1.0 && p.reserve < 1.0 {
+        p.heart.strike()
+        p.signal = 1.0
+    }
+    p.reserve = level
+    p.surge = if boost { ride.ease(p.surge, 1.0, 16.0) } else { ride.ease(p.surge, 0.0, 6.0) }
+
+    let falls = now.phase is .Falling
+    let braking = std.f32.smoothstep(0.35, 0.95, now.braking) * std.f32.smoothstep(1.0, 6.0, now.speed)
+    let rush = if now.airborne { -0.84 } else { 2.0 * braking }
+    p.rush = ride.ease(p.rush, rush, 14.0)
+    if !falls && p.down { p.heart.strike() }
+    p.down = falls
+    p.spill = if falls { now.phase_time } else { std.f32.min(p.spill + ride.STEP, 3.0) }
+    let beats = if falls { 0.0 } else { rate(now.revs) + 2.4 * p.surge }
+    let hard = if falls { 0.0 } else { driven(now.throttle, now.revs) }
+    p.drive = ride.ease(p.drive, hard, if hard > p.drive { 5.5 } else { 1.6 })
+    p.heart.step(beats, ride.STEP, if falls { 0.0 } else { 1.0 + p.rush })
+}
+
+/// The clock advances before the bike is drawn. Each number begins a beat on its first step, even on a restart.
+pub fn Pulse.count(mut p: Pulse, clock: u32) {
+    if clock == 1 || clock % race.BEAT == 0 { p.heart.strike() }
+    p.heart.step(1.0, ride.STEP)
+}
+
+pub fn Pulse.flow(p: Pulse) -> Flow {
+    let drive = std.f32.max(0.0, std.f32.lerp(p.drive, 1.93, p.surge) + p.signal * (if p.signal < 0.0 { 2.0 } else { 0.95 }))
+    Flow { drive, squeeze: p.heart.squeeze, gone: p.heart.gone }
+}
+
+pub fn Flow.mix(a: Flow, b: Flow, t: f32) -> Flow {
+    let gone = std.f32.lerp(a.gone, if b.gone < a.gone { b.gone + heart.ROUND } else { b.gone }, t)
+    Flow { drive: std.f32.lerp(a.drive, b.drive, t), squeeze: std.f32.lerp(a.squeeze, b.squeeze, t), gone }
+}

@@ -1,0 +1,87 @@
+// Choosing a trail while the bike waits on its stand. Two places are seen at once, the first on the left and the second on the right, and a line of blood runs down between them behind the
+// bike. It moves over for the one that is chosen. It answers to keys, a controller and thumbs. Without a second place there is nothing to choose, and nobody is asked.
+namespace choose
+
+@derive(Copy)
+pub struct Choice {
+    /// The two places by number. The game is in one of them now.
+    pub left: u32
+    pub right: u32
+    pub here: u32
+    pub right_is_chosen: bool
+    /// How far the line has gone over to give the right place its room, from 0 to 1, and how far a thumb holds it away from there.
+    pub at: f32
+    pub pull: f32
+    pub line: liquid.Strand
+    /// Your best in the place where the game is not, in steps, 0 for none, and whether its picture is there.
+    pub other_best: u32
+    pub pictured: bool
+    priv stick: bool
+}
+
+const STEP: f32 = ride.STEP
+/// A finger that goes no farther than this, in points, has tapped, and one that goes this far to the side has pushed the line over.
+const TAPS: f32 = 14.0
+const PUSHES: f32 = 44.0
+
+/// The places `left` and `right`, with the game in `here`, which is chosen.
+pub fn between(left: u32, right: u32, here: u32) -> Choice {
+    let over = here == right
+    Choice { left, right, here, right_is_chosen: over, at: if over { 1.0 } else { 0.0 }, pull: 0.0, line: liquid.hung(), other_best: 0, pictured: false, stick: false }
+}
+
+pub fn Choice.chosen(c: Choice) -> u32 { if c.right_is_chosen { c.right } else { c.left } }
+
+/// The place where the game is not.
+pub fn Choice.other(c: Choice) -> u32 { if c.here == c.right { c.left } else { c.right } }
+
+/// One step of waiting. `start` is Enter, or Start on a controller, `across` how much wider than high the picture is. Answers whether somebody wants to ride where the line has made room.
+pub fn Choice.step(mut c: Choice, mut raw: stage.Raw, start: bool, across: f32) -> bool {
+    let was = c.seam(across)
+    let begins = start
+    let pushed = raw.pad[stage.STICK_X] + raw.pad[stage.PAD_RIGHT] - raw.pad[stage.PAD_LEFT]
+    let over = std.f32.abs(pushed) > 0.5
+    let right = raw.pressed(stage.RIGHT) || raw.pressed(stage.key('D')) || over && !c.stick && pushed > 0.0
+    let left = raw.pressed(stage.LEFT) || raw.pressed(stage.key('A')) || over && !c.stick && pushed < 0.0
+    c.stick = over
+    if right { c.right_is_chosen = true } else if left { c.right_is_chosen = false }
+    let (held, at) = (0.0f32, -1.0f32)
+    let f = raw.touch
+    for a in f.all {
+        if a.id < 0.0 { continue }
+        let dx = a.x - a.from_x
+        if a.down {
+            if a.gone() > TAPS {
+                held = dx / f.wide
+                at = 1.0 - a.y / f.high
+            }
+            continue
+        }
+        if a.gone() > TAPS {
+            if std.f32.abs(dx) > PUSHES { c.right_is_chosen = dx < 0.0 }
+            continue
+        }
+        // A tap on the place that has little room chooses it, on the other it rides.
+        let there = a.x / f.wide > c.seam(across)
+        if there == c.right_is_chosen { begins = true } else { c.right_is_chosen = there }
+    }
+    // The line goes where the thumb goes. A push to the left takes it to the left, and the right place gets the room.
+    let goal: f32 = if c.right_is_chosen { 1.0 } else { 0.0 }
+    c.pull = ride.ease(c.pull, -held / (2.0 * aside(across)), if held != 0.0 { 40.0 } else { 9.0 })
+    c.at = ride.ease(c.at, goal, 6.5)
+    if std.f32.abs(c.at - goal) < 0.002 { c.at = goal }
+    c.line.step((c.seam(across) - was) * across, at, STEP)
+    begins
+}
+
+/// How far from the middle the line stands. A tall picture gives the chosen place more, because there is less of it.
+fn aside(across: f32) -> f32 { if across < 1.0 { 0.29 } else { 0.24 } }
+
+/// How much of the right place is chosen now, 0 to 1.
+pub fn Choice.over(c: Choice) -> f32 { std.f32.clamp(c.at + c.pull, 0.0, 1.0) }
+
+/// Where the line stands at half the height of the picture, from 0 at the left to 1.
+pub fn Choice.seam(c: Choice, across: f32) -> f32 { std.f32.lerp(0.5 + aside(across), 0.5 - aside(across), std.f32.clamp(c.at + c.pull, -0.12, 1.12)) }
+
+/// How far the bike steps aside for the words, as an angle: toward the place with little room, where little is written.
+pub fn Choice.steps_aside(c: Choice, usual: f32) -> f32 { usual * std.f32.lerp(1.0, -title.BACK, c.over()) }

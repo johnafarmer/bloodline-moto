@@ -1,0 +1,264 @@
+// A run, written down small while it is ridden, and ridden again as a ghost. Twelve times a second: where the bike was, how it was turned, and what its engine did.
+namespace ghost
+
+/// Steps from one note to the next.
+pub const EVERY: u32 = 10
+/// Ten minutes. A longer run is not kept.
+const MOST: u64 = 7200
+/// How many splits a run has on its way.
+pub const SPLITS: u64 = 5
+
+/// One moment of a run, in whole numbers, so that what is kept and what was ridden are the same: hundredths of a meter, and parts of a half turn.
+@derive(Copy)
+struct Note {
+    x: i32
+    y: i32
+    z: i32
+    heading: i32
+    pitch: i32
+    lean: i32
+    bars: i32
+    revs: u32
+    throttle: u32
+    /// 1 while the rider is down, and 2 when he was put back since the note before.
+    how: u32
+}
+
+pub struct Run {
+    notes: Vec<Note>
+    /// Steps from the start to the finish, 0 for a run that has none.
+    pub time: u32
+    pub splits: [u32; 5]
+    /// More happened than there was room for.
+    over: bool
+    lifted: bool
+}
+
+/// An empty run, with all the room it will ever need.
+pub fn blank() -> Run { Run { notes: Vec.with_capacity<Note>(MOST), time: 0, splits: [0; 5], over: false, lifted: false } }
+
+pub fn Run.clear(mut r: Run) {
+    r.notes.clear()
+    r.time = 0
+    r.splits = [0; 5]
+    r.over = false
+    r.lifted = false
+}
+
+pub fn Run.whole(r: Run) -> bool { r.time > 0 && !r.over && r.notes.len() > 1 }
+
+fn part(x: f32, of: f32, most: f32) -> i32 { std.f32.round(std.f32.clamp(x / of, -1.0, 1.0) * most).to_i32() }
+
+/// Called in every step of a run, `step` counting from 0.
+pub fn Run.write(mut r: Run, p: ride.Pose, step: u32) {
+    if p.said & ride.SAID_BACK != 0 { r.lifted = true }
+    if step % EVERY != 0 { return }
+    if r.notes.len() >= MOST {
+        r.over = true
+        return
+    }
+    let how: u32 = if p.phase is .Falling { 1 } else { 0 }
+    r.notes.push(Note {
+        x: std.f32.round(p.at.x * 100.0).to_i32(), y: std.f32.round(p.at.y * 100.0).to_i32(), z: std.f32.round(p.at.z * 100.0).to_i32(),
+        heading: part(ride.wrapped(p.heading), std.f32.PI, 32767.0), pitch: part(p.pitch, std.f32.PI, 127.0), lean: part(ride.wrapped(p.lean), std.f32.PI, 127.0), bars: part(p.bars, 1.0, 127.0),
+        revs: std.f32.round(std.f32.clamp(p.revs / 50.0, 0.0, 255.0)).to_u32(), throttle: std.f32.round(std.f32.clamp(p.throttle, 0.0, 1.0) * 255.0).to_u32(), how: how + (if r.lifted { 2 } else { 0 }),
+    })
+    r.lifted = false
+}
+
+/// Takes over what another run holds, without asking for memory.
+pub fn Run.become(mut r: Run, from: Run) {
+    r.notes.clear()
+    for i in 0..from.notes.len() { r.notes.push(from.notes[i]) }
+    r.time = from.time
+    r.splits = from.splits
+    r.over = from.over
+}
+
+/// What there is to see and hear of a ghost.
+@derive(Copy)
+pub struct Seen {
+    pub at: space.V3
+    pub turn: space.Turn
+    pub speed: f32
+    /// How far the wheels have turned, about.
+    pub rolled: f32
+    pub bars: f32
+    pub revs: f32
+    pub throttle: f32
+}
+
+/// The same as a ride tells it, for whoever draws bikes. `like` is any pose, for what a ghost has no numbers for.
+pub fn Seen.pose(s: Seen, like: ride.Pose) -> ride.Pose {
+    let f = ride.frame(s.turn)
+    let front = ride.WheelPose { travel: 0.1, angle: s.rolled, ..like.front }
+    let rear = ride.WheelPose { travel: 0.1, angle: s.rolled, ..like.rear }
+    ride.Pose {
+        at: s.at, turn: s.turn, going: f.ahead.times(s.speed), speed: s.speed, heading: ride.heading_of(f.ahead), lean: std.f32.atan2(-f.right.y, f.up.y), drift: 0.0, bars: s.bars, front, rear, body: 0.0,
+        braking: 0.0, airborne: false, landed: 100.0, throttle: s.throttle, ..like
+    }
+}
+
+fn Note.place(n: Note) -> space.V3 { space.v3(n.x.to_f32(), n.y.to_f32(), n.z.to_f32()).times(0.01) }
+
+fn Note.turn(n: Note) -> space.Turn { ride.turned(n.heading.to_f32() / 32767.0 * std.f32.PI, n.pitch.to_f32() / 127.0 * std.f32.PI, n.lean.to_f32() / 127.0 * std.f32.PI) }
+
+/// Wheels that go round with the way: how far along its own heading a place lies, in turns of a wheel.
+fn rolled(at: space.V3, turn: space.Turn) -> f32 { ride.wrapped(at.dot(turn.apply(space.AHEAD)) / ride.WHEEL) }
+
+/// The run so many steps after its start, smooth between its notes. Nothing before the start or after the end.
+pub fn Run.at(r: Run, step: f32) -> Option<Seen> {
+    if !r.whole() || step < 0.0 { return .None }
+    let s = step / EVERY.to_f32()
+    let i = s.to_u64()
+    let last = r.notes.len() - 1
+    if i >= last { return .None }
+    let a = r.notes[i]
+    let b = r.notes[i + 1]
+    if b.how >= 2 {
+        // He was picked up and put back in between: he waits where he is put.
+        return .Some(Seen { at: b.place(), turn: b.turn(), speed: 0.0, rolled: 0.0, bars: 0.0, revs: b.revs.to_f32() * 50.0, throttle: 0.0 })
+    }
+    let t = s - i.to_f32()
+    let before = if i > 0 && a.how < 2 { r.notes[i - 1].place() } else { a.place().along(b.place().minus(a.place()), -1.0) }
+    let after = if i + 1 < last && r.notes[i + 2].how < 2 { r.notes[i + 2].place() } else { b.place().along(b.place().minus(a.place()), 1.0) }
+    let p = a.place()
+    let q = b.place()
+    let k = q.minus(before).times(0.5)
+    let m = after.minus(p).times(0.5)
+    // A smooth curve through the four notes around this moment.
+    let (t2, t3) = (t * t, t * t * t)
+    let at = p.times(2.0 * t3 - 3.0 * t2 + 1.0).along(k, t3 - 2.0 * t2 + t).along(q, 3.0 * t2 - 2.0 * t3).along(m, t3 - t2)
+    .Some(Seen {
+        at, turn: a.turn().toward(b.turn(), t), speed: q.minus(p).long() / (EVERY.to_f32() * ride.STEP), rolled: rolled(at, b.turn()), bars: std.f32.lerp(a.bars.to_f32(), b.bars.to_f32(), t) / 127.0,
+        revs: std.f32.lerp(a.revs.to_f32(), b.revs.to_f32(), t) * 50.0, throttle: std.f32.lerp(a.throttle.to_f32(), b.throttle.to_f32(), t) / 255.0,
+    })
+}
+
+@overflow(wrap)
+fn mixed(h: u32, x: u32) -> u32 {
+    let k = (h ^ x) * 16777619
+    k ^ k >> 15
+}
+
+/// A number that is another one as soon as the trail or the ground on it has changed.
+pub fn print(l: land.Land) -> u32 {
+    let h: u32 = 2166136261
+    let s: f32 = 0.0
+    while s < l.trail.length() {
+        let t = l.trail.at(s)
+        for x in [t.x, t.z, t.wide, ground.Ground.spot(l, t.x, t.z).height] { h = mixed(h, x.to_bits()) }
+        s += 13.0
+    }
+    h
+}
+
+// What is kept: "BL", a number for the way it is written, the trail's print, time, splits, how many notes, the notes, and a sum over all of it.
+const FORM: u8 = 1
+const HEAD: u64 = 3 + 4 + 4 + SPLITS * 4 + 4
+const EACH: u64 = 14
+/// The most bytes there can be.
+pub const ROOM: u64 = HEAD + MOST * EACH + 4
+
+fn sum(b: [u8]) -> u32 {
+    let h: u32 = 2166136261
+    for x in b { h = mixed(h, x.to_u32()) }
+    h
+}
+
+/// Writes a whole run into `to`, which has `ROOM`.
+pub fn Run.pack(r: Run, print: u32, mut to: std.bytes.Bytes) {
+    to.clear()
+    to.push_str("BL")
+    to.push_byte(FORM)
+    to.push_u32_le(print)
+    to.push_u32_le(r.time)
+    for i in 0..SPLITS { to.push_u32_le(r.splits[i]) }
+    to.push_u32_le(r.notes.len().to_u32())
+    let (x, y, z) = (0i32, 0i32, 0i32)
+    for i in 0..r.notes.len() {
+        let n = r.notes[i]
+        for d in [n.x - x, n.y - y, n.z - z] {
+            // The first one is far from 0 and gets there in the big half of its number.
+            to.push_u16_le((d & 65535).to_u16())
+        }
+        if i == 0 { to.push_u32_le((n.y >> 16).to_u32()) }
+        x = n.x
+        y = n.y
+        z = n.z
+        to.push_u16_le((n.heading & 65535).to_u16())
+        for b in [n.pitch, n.lean, n.bars] { to.push_byte((b & 255).to_u8()) }
+        to.push_byte(n.revs.to_u8())
+        to.push_byte(n.throttle.to_u8())
+        to.push_byte(n.how.to_u8())
+    }
+    let all = sum(to.view_of())
+    to.push_u32_le(all)
+}
+
+fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+/// Two bytes with a sign, and one.
+fn two(b: [u8], at: u64) -> i32 { (b[at].to_u32() | b[at + 1].to_u32() << 8).to_i32() << 16 >> 16 }
+
+fn one(b: [u8], at: u64) -> i32 { b[at].to_u32().to_i32() << 24 >> 24 }
+
+/// No trail comes this near to the end of the land, in hundredths of a meter: 100 km.
+const FAR: i64 = 10000000
+
+/// Note `i` of a run that was kept, with its place counted from the note before, or from nowhere for the first.
+fn note(b: [u8], i: u64) -> Note {
+    let at = HEAD + i * EACH + if i == 0 { 0 } else { 4 }
+    let y = two(b, at + 2)
+    let on = if i == 0 {
+        y = (word(b, at + 6) << 16).to_i32() | y & 65535
+        at + 10
+    } else { at + 6 }
+    Note {
+        x: two(b, at), y, z: two(b, at + 4), heading: two(b, on), pitch: one(b, on + 2), lean: one(b, on + 3), bars: one(b, on + 4), revs: b[on + 5].to_u32(), throttle: b[on + 6].to_u32(), how: b[on + 7].to_u32(),
+    }
+}
+
+/// Whether these bytes are a run this game could have written. Anybody can change what a browser keeps, so nothing in it is believed before all of it is known to be true.
+pub fn true_run(b: [u8]) -> bool {
+    if b.len() < HEAD + 8 || b[0] != 'B' || b[1] != 'L' || b[2] != FORM || word(b, b.len() - 4) != sum(b[0..b.len() - 4]) { return false }
+    let (time, many) = (word(b, 7), word(b, HEAD - 4).to_u64())
+    // A note at the start and one after every `EVERY` steps, until the finish.
+    if many < 2 || many > MOST || b.len() != HEAD + many * EACH + 8 || time > MOST.to_u32() * EVERY || (time + EVERY - 1) / EVERY != many.to_u32() { return false }
+    // One gate after the other. Those that a trail does not have stay 0.
+    let last: u32 = 0
+    let ended = false
+    for i in 0..SPLITS {
+        let split = word(b, 11 + i * 4)
+        if split == 0 { ended = true } else if ended || split <= last || split > time { return false }
+        last = std.num.max(last, split)
+    }
+    let (x, y, z) = (0i64, 0i64, 0i64)
+    for i in 0..many {
+        let n = note(b, i)
+        x += n.x.to_i64()
+        y += n.y.to_i64()
+        z += n.z.to_i64()
+        if x < -FAR || x > FAR || y < -FAR || y > FAR || z < -FAR || z > FAR || n.how > 3 || n.heading < -32767 || n.pitch < -127 || n.lean < -127 || n.bars < -127 { return false }
+    }
+    true
+}
+
+/// The time of a run that was kept, in steps, or 0 when it is no true run. Whether its trail is still the same only that trail can say.
+pub fn time_of(b: [u8]) -> u32 { if true_run(b) { word(b, 7) } else { 0 } }
+
+/// Reads a run that was kept. When it is no true run, or from another trail, the run stays empty.
+pub fn Run.unpack(mut r: Run, print: u32, b: [u8]) {
+    r.clear()
+    if !true_run(b) || word(b, 3) != print { return }
+    let (x, y, z) = (0i32, 0i32, 0i32)
+    for i in 0..word(b, HEAD - 4).to_u64() {
+        let n = note(b, i)
+        x += n.x
+        y += n.y
+        z += n.z
+        r.notes.push(Note { x, y, z, ..n })
+    }
+    for i in 0..SPLITS { r.splits[i] = word(b, 11 + i * 4) }
+    r.time = word(b, 7)
+}

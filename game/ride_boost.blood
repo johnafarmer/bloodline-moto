@@ -1,0 +1,48 @@
+// The glass tank is the reserve. In whole measures, five seconds out and twelve back at 120 steps a second.
+namespace ride
+
+const TANK: u32 = 7200
+const SPEND: u32 = 12
+const FILL: u32 = 5
+const CATCH: u32 = 864
+
+@derive(Copy)
+pub struct Boost {
+    priv left: u32 = TANK
+    priv dry: bool = false
+    pub on: bool = false
+}
+
+pub fn Boost.reserve(b: Boost) -> f32 { b.left.to_f32() / TANK.to_f32() }
+
+/// After the last drop the line needs twelve percent to prime again, even if the hand never let go.
+fn Boost.step(mut b: Boost, asks: bool) {
+    b.on = asks && !b.dry
+    if b.on {
+        b.left -= std.num.min(b.left, SPEND)
+        b.dry = b.left == 0
+    } else {
+        b.left = std.num.min(TANK, b.left + FILL)
+        b.dry = b.dry && b.left < CATCH
+    }
+}
+
+/// Speed the reserve can add before the rider can react.
+pub fn Boost.gain(b: Boost, asks: bool, speed: f32, seconds: f32) -> f32 {
+    if !asks { return 0.0 }
+    // A held boost catches again the instant the tube fills to the mark.
+    let wait = if b.dry { (CATCH - b.left).to_f32() * STEP / FILL.to_f32() } else { 0.0 }
+    let left = (if b.dry { CATCH } else { b.left }).to_f32() * STEP / SPEND.to_f32()
+    push(speed) * left.min((seconds - wait).max(0.0))
+}
+
+fn push(speed: f32) -> f32 {
+    let top = (LIMIT + FIFTH) * WHEEL / GEARS[4]
+    6.5 * (1.0 - std.f32.smoothstep(top + 3.0, top + 9.0, speed))
+}
+
+/// Push along the ground through the middle of the weight. Neither wheel gets a turning moment.
+/// The push rolls off above the last gear, where the engine itself can no longer pull.
+fn boosted(force: space.V3, way: space.V3, normal: space.V3, speed: f32) -> space.V3 {
+    force.along(way.flat(normal).unit(), MASS * push(speed))
+}

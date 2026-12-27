@@ -1,0 +1,110 @@
+// Everything the picture and the sound need to know about a bike, in one small value that is copied.
+namespace ride
+
+@derive(Copy)
+pub struct WheelPose {
+    /// How far the suspension is pushed in, in meters, and how far the wheel has turned.
+    pub travel: f32
+    pub angle: f32
+    pub touching: bool
+    pub at: space.V3
+    pub kind: u32
+    /// In shares of what it carries standing still.
+    pub load: f32
+    /// In shares of the best slip: past 1 it slides. Then how fast it rubs, along and to the side, in meters a second.
+    pub slip: f32
+    pub rub_along: f32
+    pub rub_side: f32
+    /// From 0 to about 1.
+    pub dust: f32
+}
+
+@derive(Copy)
+pub struct Pose {
+    /// The middle of the weight. The axles are at `FRONT_AHEAD`, `REAR_AHEAD` and `AXLE_UP` from it, before the suspension is pushed in.
+    pub at: space.V3
+    pub turn: space.Turn
+    pub going: space.V3
+    pub speed: f32
+    pub heading: f32
+    /// Nose up, and over to the right.
+    pub pitch: f32
+    pub lean: f32
+    pub drift: f32
+    pub bars: f32
+    pub front: WheelPose
+    pub rear: WheelPose
+    pub body: f32
+    pub reach_ahead: f32 = 0.0
+    pub hang: f32 = 0.0
+    /// How far the rider has raised the nose above the ground.
+    pub lift: f32 = 0.0
+    pub braking: f32
+    pub locking: f32
+    pub airborne: bool
+    pub air_time: f32
+    pub last_air: f32
+    pub landing: f32
+    pub landed: f32
+    pub bump: f32
+    pub spit: f32
+    /// Turns a minute, and the gear as a rider counts it, from 1.
+    pub revs: f32
+    pub gear: u32
+    pub throttle: f32
+    pub load: f32
+    pub clutch: f32
+    pub shifting: bool
+    pub limited: bool
+    /// Meters a second the rear wheel runs ahead of the ground.
+    pub wheelspin: f32
+    pub phase: Phase
+    pub phase_time: f32
+    pub said: u32
+}
+
+const STANDING: f32 = MASS * GRAVITY * 0.5
+
+fn Wheel.pose(w: Wheel) -> WheelPose {
+    let rubs = std.f32.sqrt(w.rub_along * w.rub_along + w.rub_side * w.rub_side)
+    let carried = std.f32.min(w.load / STANDING, 3.0)
+    let rolls = std.f32.abs(w.spin) * WHEEL
+    let thrown = if w.touching { earth(w.kind).dust * (rubs * 0.11 * std.f32.min(carried, 1.5) + rolls * 0.010) } else { 0.0 }
+    WheelPose {
+        travel: std.f32.min(w.travel, TRAVEL + 0.02), angle: w.angle, touching: w.touching, at: w.at, kind: w.kind, load: carried, slip: w.slip, rub_along: w.rub_along,
+        rub_side: w.rub_side, dust: std.f32.min(thrown, 1.2),
+    }
+}
+
+pub fn Ride.pose(r: Ride) -> Pose {
+    let f = frame(r.turn)
+    let falling = r.phase is .Falling
+    Pose {
+        at: r.at, turn: r.turn, going: r.going, speed: r.going.long(), heading: heading_of(f.ahead),
+        pitch: std.f32.asin(std.f32.clamp(f.ahead.y, -1.0, 1.0)), lean: r.lean, drift: r.drift, bars: r.bars, front: r.front.pose(),
+        rear: r.rear.pose(), body: r.body, hang: r.hang, reach_ahead: r.reach_ahead,
+        lift: if r.balancing { std.f32.asin(std.f32.clamp(f.ahead.dot(r.lies), 0.0, 1.0)) } else { 0.0 },
+        braking: r.braking, locking: r.locking, airborne: !falling && r.air_time > 0.1, air_time: r.air_time,
+        last_air: r.last_air, landing: r.landing, landed: r.landed, bump: r.bump, spit: r.spit, revs: r.motor.per_minute(), gear: r.motor.gear + 1,
+        throttle: r.motor.throttle, load: r.motor.load, clutch: r.motor.clutch, shifting: r.motor.shifting > 0.0, limited: r.motor.limited,
+        wheelspin: std.f32.max(0.0, r.rear.rub_along), phase: r.phase, phase_time: r.phase_time, said: r.said,
+    }
+}
+
+fn round(a: f32, b: f32, t: f32) -> f32 { a + wrapped(b - a) * t }
+
+fn WheelPose.mix(a: WheelPose, b: WheelPose, t: f32) -> WheelPose {
+    WheelPose { travel: std.f32.lerp(a.travel, b.travel, t), angle: round(a.angle, b.angle, t), at: a.at.toward(b.at, t), ..b }
+}
+
+/// The bike between two steps, for a picture drawn at `t` from 0 to 1. A bike that was put back in between is not smeared across the mountain.
+pub fn Pose.mix(a: Pose, b: Pose, t: f32) -> Pose {
+    if b.said & SAID_BACK != 0 { return b }
+    Pose {
+        at: a.at.toward(b.at, t), turn: a.turn.toward(b.turn, t), going: a.going.toward(b.going, t), speed: std.f32.lerp(a.speed, b.speed, t),
+        heading: round(a.heading, b.heading, t), pitch: std.f32.lerp(a.pitch, b.pitch, t), lean: round(a.lean, b.lean, t),
+        bars: std.f32.lerp(a.bars, b.bars, t), front: a.front.mix(b.front, t), rear: a.rear.mix(b.rear, t), body: std.f32.lerp(a.body, b.body, t),
+        reach_ahead: std.f32.lerp(a.reach_ahead, b.reach_ahead, t), lift: std.f32.lerp(a.lift, b.lift, t),
+        hang: std.f32.lerp(a.hang, b.hang, t), revs: std.f32.lerp(a.revs, b.revs, t), ..b
+    }
+}

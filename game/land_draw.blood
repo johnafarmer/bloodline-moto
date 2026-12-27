@@ -1,0 +1,264 @@
+// The mountain on the graphics card: what it reads is made here, and every pass is drawn.
+namespace land_draw
+
+const GROUND: u32 = 200
+const GROUND_DARK: u32 = 201
+pub const GROUND_PLAIN: u32 = 202
+const SQUARE: u32 = 200
+const CORNERS: u32 = 2000
+const FACES: u32 = 2001
+const EACH: u32 = 2002
+/// So many squares in one drawing. A card cannot always be interrupted in the middle of one, and the ground is the dearest thing there is: all of it at once took an Intel UHD 630 0.06 s, and
+/// when the processor beside it is busy that chip gets twelve times slower. A driver that has to wait longer than 0.64 s for its card takes it for dead.
+const AT_ONCE: u32 = 6
+const NEAREST: u32 = 24
+/// The far ones are small in the picture.
+const FAR_AT_ONCE: u32 = 24
+/// The most squares in one frame, of all passes together.
+const MOST: u32 = 4096
+
+pub struct Drawn {
+    pub tiles: land_tiles.Tiles
+    pub ridge: land_ridge.Ridge
+    pub rocks: land_rock.Rocks
+    pub things: land_things.Things
+    pub loose: land_loose.Loose
+    pub lawns: land_grass.Lawns
+    /// The solids of the place's own.
+    pub bodies: body.Drawn
+    /// The place draws its ground as bodies, and none of the rest is made.
+    alone: bool
+    pub wall: land_wall.Wall
+    pub fallen: land_fallen.Fallen
+    /// Where the squares of each pass begin.
+    from: [u32; 7]
+    /// Whether the programs of the last step were asked for, and whether the card has made them.
+    pub asked: bool
+    pub plain: bool
+    /// Whether there is a plain paint for this ground at all.
+    pub thrifty: bool
+    /// All programs come from this one, so that a mistake in any of them finds its way home.
+    pub book: shade.Book
+}
+
+pub fn blank() -> Drawn { Drawn { tiles: land_tiles.Tiles.new(), ridge: land_ridge.blank(), rocks: land_rock.blank(), things: land_things.blank(), loose: land_loose.blank(), lawns: land_grass.blank(), bodies: body.blank(), alone: false, wall: land_wall.blank(), fallen: land_fallen.blank(), from: [0, 0, 0, 0, 0, 0, 0], asked: false, plain: false, thrifty: false, book: shade.Book.new() } }
+
+pub fn programs(mut book: shade.Book, l: land.Land) needs { stage.Card } {
+    if place.ground(l.place(), l) is .Some(paint) { shared(mut book, l, paint) }
+    if place.skin(l.place()) is .Some(paint) { body.programs(mut book, paint) }
+}
+
+fn shared(mut book: shade.Book, l: land.Land, paint: shade.Piece) needs { stage.Card } {
+    parts.program(mut book, GROUND, "land", land_paint.corners(l), paint)
+    // Only what this place has.
+    if place.turf(l.place()) { land_grass.programs(mut book, l) }
+    if rocky(l) { land_rock.programs(mut book) }
+    land_things.programs(mut book)
+    land_loose.programs(mut book)
+    if l.trail.walled() {
+        land_wall.programs(mut book)
+        land_fallen.programs(mut book)
+    }
+    parts.program(mut book, GROUND_DARK, "land dark", land_paint.corners(l), light.dark())
+}
+
+/// The paint for machines that cannot keep up, made when it is needed and not before. It is the light side of `land_paint.points` alone: a place that paints its ground another way keeps its
+/// own paint to the last step. Answers whether there is one.
+pub fn thrift(mut book: shade.Book, l: land.Land) -> bool needs { stage.Card } {
+    let .Some(paint) = place.ground(l.place(), l) else { return false }
+    if paint.name != "land_points" { return false }
+    parts.program(mut book, GROUND_PLAIN, "land plain", land_plain.corners(l), land_plain.points(l))
+    true
+}
+
+/// Whether blades of grass and flowers are drawn.
+pub fn Drawn.turfed(d: Drawn, m: land.Land) -> bool { !d.alone && place.turf(m.place()) }
+
+/// Whether any tower, crag or rock stands there.
+fn rocky(l: land.Land) -> bool { l.form.of.rocks.len() + l.trail.teeth.len() > 0 }
+
+/// Hands over what the programs read, in four parts. The mountain must be finished.
+pub fn make(mut d: Drawn, l: land.Land, part: u32) needs { stage.Card } {
+    if part == 0 {
+        body.make(mut d.bodies, place.drawing(l), place.picture(l.place()))
+        d.alone = place.ground(l.place(), l) is .None
+    }
+    if d.alone { return }
+    match part {
+        0 => maps(l),
+        1 => if rocky(l) { land_rock.make(mut d.rocks, l.form.of.rocks, l.form.of.great, l.trail.teeth, l.trail.course.elbow) },
+        2 => land_things.make(mut d.things, l),
+        _ => {
+            land_loose.make(mut d.loose, l)
+            if l.trail.walled() {
+                land_wall.make(mut d.wall, l)
+                land_fallen.make(mut d.fallen, l, d.wall)
+            }
+        },
+    }
+}
+
+fn maps(l: land.Land) needs { stage.Card } {
+    let n = land.WIDE * land.DEEP
+    let wide = land.WIDE.to_u32()
+    let deep = land.DEEP.to_u32()
+    let words: Vec<u32> = Vec.with_capacity(n)
+    for h in l.high { words.push(h.to_bits()) }
+    picture(land_field.HIGH, stage.R32F, 0, wide, deep, words)
+    words.clear()
+    for h in l.hint { words.push(h.to_f32().to_bits()) }
+    picture(land_field.HINT, stage.R32F, 0, wide, deep, words)
+    words.clear()
+    let i: u64 = 0
+    while i < n {
+        let w: u32 = 0
+        for k in 0..4 { if i + k < n { w |= l.loose[i + k].to_u32() << (k * 8).to_u32() } }
+        words.push(w)
+        i += 4
+    }
+    picture(land_field.LOOSE, stage.R8, stage.SMOOTH, wide, deep, words)
+    trail_picture(l.trail)
+    far_picture(l.form)
+    square()
+    if place.turf(l.place()) { land_grass.make() }
+}
+
+fn picture(id: u32, kind: u32, how: u32, wide: u32, deep: u32, words: [u32]) needs { stage.Card } {
+    stage.Card.picture(id, kind, how, wide, deep, 0, 1)
+    stage.Card.texels(id, 0, 0, wide, deep, words)
+}
+
+fn trail_picture(t: trail.Trail) needs { stage.Card } {
+    let wide = land_field.ROW
+    let all: Vec<u32> = [0 for _ in 0..wide * land_field.ROWS * 4]
+    for i in 0..t.meters() {
+        let k = t.kept(i)
+        for r in 0..4 { for c in 0..4 { all[((i / wide * 4 + r) * wide + i % wide) * 4 + c] = k[r * 4 + c].to_bits() } }
+    }
+    // Hops are kept by their place on the whole line.
+    let (behind, _) = t.ends()
+    for i in 0..t.hops() {
+        let h = t.hop(i)
+        let numbers: [f32; 8] = [h.from - behind, h.up, h.flat, h.down, h.high, h.kind.to_f32(), 0.0, 0.0]
+        for c in 0..8 { all[(land_field.HOPS * wide + i * 2) * 4 + c] = numbers[c].to_bits() }
+    }
+    picture(land_field.TRAIL, stage.RGBA32F, 0, wide.to_u32(), land_field.ROWS.to_u32(), all)
+}
+
+fn far_picture(f: form.Form) needs { stage.Card } {
+    let n = land_field.FAR_MANY
+    let words: Vec<u32> = Vec.with_capacity(n * n)
+    for j in 0..n { for i in 0..n { words.push(f.height(land_field.FAR_WEST + i.to_f32() * land_field.FAR_GAP, land_field.FAR_SOUTH - j.to_f32() * land_field.FAR_GAP).to_bits()) } }
+    picture(land_field.FAR, stage.R32F, 0, n.to_u32(), n.to_u32(), words)
+}
+
+fn square() needs { stage.Card } {
+    let side = land_tiles.CELLS + 1
+    let corners: Vec<f32> = []
+    for j in 0..side {
+        for i in 0..side {
+            corners.push(i.to_f32())
+            corners.push(j.to_f32())
+        }
+    }
+    let faces: Vec<u32> = []
+    for j in 0..land_tiles.CELLS {
+        for i in 0..land_tiles.CELLS {
+            let a = j * side + i
+            for k in [a, a + side, a + 1, a + 1, a + side, a + side + 1] { faces.push(k) }
+        }
+    }
+    stage.Card.floats(CORNERS, stage.VERTICES, corners)
+    stage.Card.words(FACES, stage.FACES, faces)
+    stage.Card.room(EACH, stage.VERTICES, MOST * 16)
+    let l = stage.Layout.new()
+    l.corner(0, CORNERS, 2, stage.F32, 8, 0)
+    l.each(1, EACH, 4, stage.F32, 16, 0)
+    l.make(SQUARE, FACES)
+}
+
+/// Chooses the squares of every pass of a frame. `first` is set for the picture in which the shade of what never moves is drawn.
+pub fn choose(mut d: Drawn, l: land.Land, mut list: stage.List, s: light.Seen, first: bool) {
+    if d.alone { return }
+    d.tiles.all.clear()
+    if !first { d.ridge.look(l, s.eye, s.look.apply(space.AHEAD), std.f32.atan(std.f32.tan(s.high * 0.5) * s.across)) }
+    let level = space.v3(s.look.apply(space.AHEAD).x, 0.0, s.look.apply(space.AHEAD).z).unit()
+    for pass in light.SUN_WORLD..=light.NEAR {
+        d.from[pass.to_u64()] = d.tiles.count()
+        if pass == light.SUN_WORLD {
+            if first { whole(mut d) }
+        } else if pass == light.SUN_NEAR {
+            d.tiles.add(l, land_tiles.round(s.eye, s.eye.along(level, light.NEAR_WIDE * 0.55), light.NEAR_WIDE * 1.5), 0)
+        } else if pass == light.SUN_MID {
+            d.tiles.add(l, land_tiles.round(s.eye, s.eye.along(level, light.MID_WIDE * 0.7), light.MID_WIDE * 1.5), 2)
+        } else if pass == light.FAR {
+            d.tiles.add(l, land_tiles.view_of(s, light.FAR_BEGINS, light.FAR_ENDS), 0)
+        } else { d.tiles.add(l, land_tiles.view_of(s, 0.0, light.NEAR_ENDS), 0) }
+    }
+    d.from[light.COCKPIT.to_u64()] = d.tiles.count()
+    list.fill(EACH, 0, d.tiles.all)
+}
+
+/// The mountain in one size for the shade of what never moves. It lies a little low, so that it throws no shade on itself where it is only finer.
+fn whole(mut d: Drawn) {
+    let side: f32 = 256.0
+    for j in 0..30 {
+        for i in 0..30 {
+            let x = light.WORLD_MIDDLE.x + (i.to_f32() - 15.0) * side
+            let z = light.WORLD_MIDDLE.z + (j.to_f32() - 15.0) * side
+            for v in [x, z, side, 1.6] { d.tiles.all.push(v) }
+        }
+    }
+}
+
+pub fn bind(mut l: stage.List) {
+    l.bind(0, land_field.HIGH)
+    l.bind(1, land_field.LOOSE)
+    l.bind(2, land_field.HINT)
+    l.bind(3, land_field.TRAIL)
+    l.bind(4, land_field.FAR)
+}
+
+/// One of each that may lie farther along, for `scene.warm`. A place without them has not made what they are painted with.
+pub fn warm(d: Drawn, m: land.Land, mut l: stage.List, dark: bool) {
+    if d.alone { return }
+    if !dark { bind(mut l) }
+    land_loose.warm(mut l, dark)
+    if rocky(m) { land_rock.warm(mut l, dark) }
+    if m.trail.walled() {
+        land_wall.warm(mut l, dark)
+        land_fallen.warm(mut l, dark)
+    }
+    land_things.warm(mut l, dark)
+}
+
+pub fn draw(d: Drawn, m: land.Land, mut l: stage.List, pass: u32, s: light.Seen) {
+    if d.alone {
+        body.draw(d.bodies, mut l, pass, s)
+        return
+    }
+    let from = d.from[pass.to_u64()]
+    let many = d.from[pass.to_u64() + 1] - from
+    if many == 0 { return }
+    let dark = pass <= light.SUN_MID
+    // What stands on the ground first: it hides much of it. All of it reads the pictures of the ground.
+    bind(mut l)
+    if rocky(m) { land_rock.draw(d.rocks, d.ridge, mut l, pass, s) }
+    body.draw(d.bodies, mut l, pass, s)
+    if m.trail.walled() { land_wall.draw(d.wall, d.ridge, mut l, pass, s) }
+    land_loose.draw(d.loose, m, mut l, pass, s)
+    if m.trail.walled() { land_fallen.draw(d.fallen, m, mut l, pass, s.eye) }
+    land_things.draw(d.things, m, d.ridge, mut l, pass, s)
+    if pass == light.NEAR && d.turfed(m) { land_grass.draw(d.lawns, m, mut l, s) }
+    // The hill's own shade is in the picture of the world's shade, less finely, and that is enough for a machine that cannot keep up.
+    if (pass == light.SUN_NEAR || pass == light.SUN_MID) && s.plain >= pace.PLAINER { return }
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE + stage.FRONTS })
+    let program = if dark { GROUND_DARK } else if d.thrifty && s.plain >= pace.PLAINER { GROUND_PLAIN } else { GROUND }
+    let k: u32 = 0
+    while k < many {
+        // The nearest come first, and a few of them fill most of the picture. Shade has no paint, and all of it is quick.
+        let some = std.num.min(many - k, if dark { many } else if pass == light.FAR { FAR_AT_ONCE } else if k < NEAREST { 1 } else { AT_ONCE })
+        l.draw(program, SQUARE, 0, land_tiles.CELLS * land_tiles.CELLS * 6, from + k, some, [])
+        k += some
+    }
+}

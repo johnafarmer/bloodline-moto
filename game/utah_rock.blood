@@ -1,0 +1,214 @@
+// The fins and arch stand beside the height field. Their feet are solid at wheel height. Above the riders the stone can lean back or meet overhead.
+namespace utah
+
+fn here(p: trail.Stretch, side: f32, up: f32) -> space.V3 { space.v3(p.x - p.hz * side, p.y + up, p.z + p.hx * side) }
+
+/// The sun falls between the teeth. Three gaps have no bank behind them.
+const SLOTS: [f32; 17] = [22.0, 62.0, 122.0, 166.0, 216.0, 266.0, 308.0, 352.0, 398.0, 448.0, 494.0, 540.0, 584.0, 634.0, 674.0, 718.0, 762.0]
+
+fn window(s: f32) -> f32 {
+    let edge = (s - 216.0).abs().min((s - 448.0).abs()).min((s - 669.0).abs())
+    1.0 - grain.step(17.0, 29.0, edge)
+}
+
+fn open(s: f32, side: f32) -> bool {
+    if side > 0.0 { return s >= 890.0 || s >= 154.0 && s < 166.0 || s >= 328.0 && s < 340.0 || s >= 568.0 && s < 582.0 || s >= 670.0 && s < 716.0 }
+    if s >= 782.0 && s < 834.0 || window(s) == 1.0 { return true }
+    for gap in SLOTS { if s >= gap && s < gap + 20.0 { return true } }
+    s >= 886.0
+}
+
+fn foot(p: trail.Stretch, s: f32, side: f32) -> f32 {
+    let swing = 0.5 + 0.5 * (s / 9.5 + 1.2 * side).sin()
+    let wave = 0.5 + 0.5 * (s / 15.0).sin()
+    let lip = p.wide * 0.5 + 0.99 + 1.6 * swing + 1.35 * wave * wave + 0.23 * grain.at(s / 5.0, side, 232)
+    let exit = 3.3 + 4.3 * grain.step(816.0, 852.0, s) + 12.5 * grain.step(846.0, 890.0, s)
+    grain.mix(lip + 4.0 * (1.0 - grain.step(12.0, 72.0, s)), exit, grain.step(790.0, 826.0, s))
+}
+
+fn notch_at(s: f32, side: f32) -> f32 { if side > 0.0 { grain.step(662.0, 691.0, s) * (1.0 - grain.step(816.0, 840.0, s)) } else { 0.0 } }
+fn spread_at(s: f32, notch: f32) -> f32 { (1.0 - 0.77 * grain.step(806.0, 837.0, s)) * (1.0 - 0.92 * notch) }
+
+/// The beds on the back of the fin before the last window: how high each lies, and how far it stands out.
+const BACK: [(f32, f32); 8] = [(31.0, 1.9), (25.0, -0.9), (22.6, 2.3), (16.0, 1.1), (13.7, -0.7), (8.0, 1.6), (5.2, 0.1), (-4.0, 1.4)]
+
+/// The wall touches the wheel at its foot. Higher up the beds roll back, then forward over the rider.
+fn fins(mut m: body.Bodies, t: trail.Trail) {
+    for side in [-1.0f32, 1.0] {
+        let start = m.next()
+        let section = start
+        let s: f32 = -40.0
+        while s <= 890.0 {
+            let end = open(s, side)
+            let at = m.next()
+            let first = at == start
+            if !first || !end {
+                let p = t.at(s)
+                let base = foot(p, s, side)
+                let wave = (s / 13.0 + side).sin()
+                let h = 70.0 + 26.0 * grain.at(s / 67.0, side, 235) + 12.0 * wave
+                let high = grain.step(800.0, 838.0, s)
+                let last = 1.0 - 0.87 * grain.step(826.0, 890.0, s)
+                let notch = notch_at(s, side)
+                let spread = spread_at(s, notch)
+                let sweep = 0.9 * (s / 15.0).sin() + 0.65 * grain.at(s / 7.0, side, 321)
+                let arc = if first || end { 1.0 } else if open(s - 1.0, side) || open(s + 1.0, side) { 0.36 } else { 0.0 }
+                // Across the last window the rider sees the back of the fin against the sky.
+                // Keep the first six meters of its face and spend eight higher rows on the return.
+                let exposed = side < 0.0 && s >= 694.0 && s <= 718.0
+                let crown: u32 = if exposed { 32 } else { 40 }
+                let shoulder = crown - 10
+                for j in 0..crown + 3 {
+                    let y = if j == 0 { -40.0 } else if j <= shoulder {
+                        if exposed && j > 12 { 5.94 + (j - 12).to_f32() * 0.972 } else { (j - 1).to_f32() * 0.54 }
+                    } else if j <= crown {
+                        grain.mix(15.66, h, (j - shoulder).to_f32() * 0.10)
+                    } else { h - (j - crown).to_f32() * 2.6 }
+                    let face = grain.step(0.65, 3.8, y)
+                    let edge = grain.step(4.0, 21.0, y) * (1.0 - high) * (1.0 - notch)
+                    let bend = 0.89 * (y / 2.05 + sweep).sin() + 0.55 * (y / 3.2 - s / 9.0).sin()
+                    let scoop = 1.95 * grain.step(0.05, 0.95, grain.at(s / 6.0, y / 3.5, 325))
+                    let under = 0.23 * grain.at(s / 1.9, y / 1.1, 329) + 0.063 * (y * 5.5 + sweep * 1.5).sin()
+                    let d = face * (0.86 + bend + scoop + under + 1.7 * arc) + y.max(0.0) * (0.116 + 0.05 * wave)
+                        + grain.step(12.0, 39.0, y) * (12.0 + 3.8 * (s / 23.0).sin()) + grain.step(crown.to_f32() - 1.0, crown.to_f32() + 2.0, j.to_f32()) * 8.0
+                    let rise = y.min(0.0) + y.max(0.0) * last * (1.0 - 0.95 * notch)
+                    let q = here(p, side * (base + d * spread), rise)
+                    q.z = grain.mix(q.z, p.z + 7.0 * wave, edge)
+                    q.x = grain.mix(q.x, p.x + side * (base + d + 2.2 * wave), edge * 0.7)
+                    if exposed && arc > 0.0 {
+                        let wear = arc * grain.step(2.4, 8.0, rise) * (0.62 + 0.32 * bend + under)
+                        q = q.along(space.v3(p.hx, 0.0, p.hz), if s < 706.0 { wear } else { -wear })
+                    }
+                    m.put(q, FIN, rise)
+                }
+                let heel = here(p, side * (base + 34.0 * spread), -40.0)
+                if exposed {
+                    let top = m.place(at + crown + 2)
+                    // Each bed of the back stands out or is worn away on its own. That is the outline against the sky.
+                    for (up, out) in BACK {
+                        let r = ((top.y - p.y - up) / (top.y - heel.y)).clamp(0.02, 0.98)
+                        let q = top.toward(heel, r)
+                        let far = side * (out + 0.9 * grain.at(s / 5.0, up / 3.0, 326))
+                        m.put(q.along(space.v3(-p.hz, 0.0, p.hx), far), FIN, q.y - p.y)
+                    }
+                }
+                m.put(heel, FIN, -40.0)
+                let n = m.next() - at
+                if !first { m.join(at - n, n, false) }
+                if first || end {
+                    // Join the two profiles from the bottom up, one triangle at a time.
+                    let front = at
+                    let back = at + n - 1
+                    while front + 1 < back {
+                        let next = if exposed && back > at + crown + 2 && m.place(back - 1).y < m.place(front + 1).y { back - 1 } else { front + 1 }
+                        for k in [front, next, back] { m.faces.push(k) }
+                        if next == front + 1 { front = next } else { back = next }
+                    }
+                }
+                if end || at - section >= 96 * n {
+                    bound(mut m, section)
+                    section = if end { m.next() } else { at }
+                }
+                if end {
+                    m.smooth(start, n, false)
+                    start = m.next()
+                }
+            }
+            s += 0.5
+        }
+    }
+}
+
+const SPLIT: f32 = 2.8
+const HALF: f32 = 4.0
+const WIDTH: f32 = 0.83
+
+fn pass(mut m: body.Bodies, t: trail.Trail) {
+    let p = t.at(t.mark(PASS))
+    let n: u32 = 42
+    let a = m.next()
+    for (up, wide) in [
+        (-6.0f32, 1.2f32), (-0.55, 1.1), (0.0, 1.02), (0.45, 1.03), (0.82, 0.94), (1.51, 1.01),
+        (2.12, 0.94), (2.31, 0.97), (2.68, 0.91), (3.25, 0.73), (3.47, 0.76), (4.11, 0.68), (4.85, 0.44), (5.0, 0.29)
+    ] {
+        let b = m.next()
+        for i in 0..n {
+            let (sn, cs) = (i.to_f32() * std.f32.TAU / n.to_f32()).sin_cos()
+            let along = (HALF * (cs * 1.56 - 0.56 * cs * cs * cs) + WIDTH * cs) * wide
+            let wind = grain.at(along / 1.1, up / 0.75, 314) * 0.17 + 0.08 * grain.at(along / 0.5, up / 0.5, 315)
+            let x = WIDTH * sn * wide + wind + 0.14 * (1.9 * up).sin()
+            let y = up + grain.step(0.0, 4.9, up) * (1.43 * wind + cs * 0.78)
+            m.put(here(p, SPLIT + x, y).along(space.v3(p.hx, 0.0, p.hz), along + wind), FIN, up)
+        }
+        if b > a { m.join(b - n, n, true) }
+    }
+    m.smooth(a, n, true)
+    m.cap(m.next() - n, n)
+    m.part(here(p, SPLIT, 0.0), 10.0, false)
+}
+
+/// How high a fin stands over the trail, as it is drawn: low where the view opens to the right, and lower and lower toward the arch.
+fn tall(s: f32, side: f32) -> f32 {
+    let notch = notch_at(s, side)
+    (70.0 + 26.0 * grain.at(s / 67.0, side, 235)) * (1.0 - 0.87 * grain.step(826.0, 890.0, s)) * (1.0 - 0.95 * notch)
+}
+
+/// A rider who goes through a window can meet the end of the fin from the side.
+/// Its back tapers from the top to a heel forty meters below the trail.
+fn fin_end(mut b: body.Bodies, t: trail.Trail, s: f32, side: f32) {
+    let p = t.at(s)
+    let spread = spread_at(s, notch_at(s, side))
+    let high = tall(s, side)
+    let base = foot(p, s, side)
+    let back = 34.0 * spread * high / (high + 40.0)
+    if back <= 0.2 { return }
+    let into = space.v3(p.hx, 0.0, p.hz).times(if open(s, side) { -0.24 } else { 0.24 })
+    let from = here(p, side * (base + 0.2), 0.0).plus(into)
+    let to = here(p, side * (base + back), 0.0).plus(into)
+    b.bar(from, to, 0.24, p.y - 36.0, p.y + high.min(5.0))
+}
+
+/// The same feet as the drawing. Each bar ends at the next window or two meters on, whichever comes first.
+pub fn bodies(l: land.Land) -> body.Bodies {
+    let t = l.trail
+    let b = body.none()
+    junipers(mut b, l, false)
+    for side in [-1.0f32, 1.0] {
+        let s: f32 = -40.0
+        while s < 890.0 {
+            if open(s, side) != open(s - 0.5, side) { fin_end(mut b, t, s, side) }
+            let next = if open(s, side) != open(s + 1.0, side) { s + 1.0 } else { (s + 2.0).min(890.0) }
+            if !open(s, side) {
+                let p = t.at(s)
+                let q = t.at(next)
+                let from = here(p, (foot(p, s, side) + 0.2) * side, 0.0)
+                let to = here(q, (foot(q, next, side) + 0.2) * side, 0.0)
+                b.bar(from, to, 0.24, from.y - 36.0, from.y + tall(s, side))
+            }
+            s = next
+        }
+    }
+    let arch = t.at(t.mark(ARCH))
+    for x in [-28.0f32, 34.0] {
+        let foot = here(arch, x, 0.0)
+        b.bar(foot, foot, 10.0, foot.y - 36.0, foot.y + 40.0)
+        // The feet run uphill and downhill along the same slant as the opening.
+        let end = foot
+        end.z += arch_offset(x)
+        b.bar(foot, end, 10.0, foot.y - 36.0, foot.y + if x < 0.0 { EDGES[3][3] } else { EDGES[15][3] })
+    }
+    for row in TOWERS {
+        let at = here(t.at(row[0]), row[1], 0.0)
+        b.bar(at, at, row[3], at.y - 44.0, at.y + row[2])
+    }
+    let p = t.at(t.mark(PASS))
+    let a = here(p, SPLIT, 0.0)
+    let d = space.v3(p.hx, 0.0, p.hz)
+    b.bar(a.along(d, -HALF), a.along(d, HALF), WIDTH, p.y - 6.0, p.y + 4.5)
+    // The span of the arch, far over everybody's head: nobody meets it, and it is heard.
+    for i in 5..14 {
+        let (m, n) = (EDGES[i], EDGES[i + 1])
+        b.bar(here(arch, m[0], 0.0), here(arch, n[0], 0.0), 0.5 * (m[4] + n[4]), arch.y + m[1].min(n[1]), arch.y + m[3].max(n[3]))
+    }
+    b
+}

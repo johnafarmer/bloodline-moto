@@ -1,0 +1,75 @@
+// What thumbs are told, in the same hand as the keys: how to ride, once, before the first start, and each half goes as soon as that thumb has done it. How to get back on the trail when the
+// bike stands. And what stands on the picture while the race waits for them.
+namespace grips
+
+/// Steps of doing it after which a hint begins to go, and after which it is gone.
+const KNOWS: (f32, f32) = (40.0, 90.0)
+/// Whoever has not needed it after so many seconds of riding will not.
+const LATEST: f32 = 9.0
+
+/// How high small letters are, with the height of the picture 1.
+pub fn small(across: f32) -> f32 { if across < 1.0 { std.f32.min(0.0215, across * 0.043) } else { std.f32.min(across * 0.041, 0.044) } }
+
+/// What a notch, round corners and the phone's own bar take on each side, in heights of the picture: top, right, bottom, left.
+pub fn kept(f: stage.Fingers) -> [f32; 4] { [f.kept[0] / f.high, f.kept[1] / f.high, f.kept[2] / f.high, f.kept[3] / f.high] }
+
+fn line(mut k: ink.Ink, text: str, x: f32, y: f32, high: f32, solid: f32, part: f32) {
+    words.say(mut k, ink.words(text), x, y, high, solid, part, 1.0)
+}
+
+/// During the countdown and the first moments of the first race, and whenever the bike has been standing for a while.
+pub fn tell(mut k: ink.Ink, across: f32, f: stage.Fingers, t: Grips, r: race.Race) {
+    let (high, tall) = (small(across), across < 1.0)
+    if r.phase is .Riding && t.lies > 200 {
+        let lines = if tall { ("Hold the brake", "to get back on the trail") } else { ("Hold the brake to get back on the trail", "") }
+        let y: f32 = if tall { 0.62 } else { 0.72 }
+        line(mut k, lines.0, across * 0.5, y, high, 1.0, 0.5)
+        line(mut k, lines.1, across * 0.5, y - high * 1.75, high, 1.0, 0.5)
+    }
+    if r.begun > 1 || r.best.time > 0 { return }
+    let solid = match r.phase {
+        .Counting => std.f32.smoothstep(0.1, 0.35, r.clock.to_f32() * STEP),
+        .Riding => 1.0 - std.f32.smoothstep(LATEST - 0.6, LATEST, r.time.to_f32() * STEP),
+        _ => return,
+    }
+    let edge: f32 = if tall { 0.030 } else { 0.058 }
+    let all = kept(f)
+    let y: f32 = if tall { 0.392 } else { 0.500 }
+    let lean = solid * (1.0 - std.f32.smoothstep(KNOWS.0, KNOWS.1, t.leaned.to_f32()))
+    let roll = solid * (1.0 - std.f32.smoothstep(KNOWS.0, KNOWS.1, std.num.max(t.rolled, t.braked).to_f32()))
+    line(mut k, "Slide to lean", edge + all[3], y, high, lean, 0.0)
+    line(mut k, "Up for gas", across - edge - all[1], y, high, roll, 1.0)
+    line(mut k, "Down to brake", across - edge - all[1], y - high * 1.75, high, roll, 1.0)
+}
+
+/// On a wide phone the way back stays beside the plates.
+pub fn waits(mut k: ink.Ink, across: f32, f: stage.Fingers, solid: f32, split: bool) {
+    let g = title.page(across, title.NAME, kept(f))
+    let high = small(across)
+    let room = (g.right - g.edge) * (if split { 0.54 } else { 1.0 })
+    let large = 0.150 * g.size
+    let y = g.top - large
+    words.paused(mut k, g.edge, g.top, large, solid)
+    words.say(mut k, ink.words("Both thumbs down to ride on"), g.edge, y - high * 2.6, high, solid, 0.0, room)
+    words.say(mut k, ink.words("Slide to lean, up for gas, down to brake"), g.edge, y - high * 4.6, high * 0.72, solid, 0.0, room)
+    words.say(mut k, ink.words("Pull hard in a bend to slide"), g.edge, y - high * 6.0, high * 0.72, solid, 0.0, room)
+    if split { words.say(mut k, ink.words(LEAVES), g.edge, leaves_paused(across, f), high, solid, 0.0, room) }
+}
+
+const LEAVES: str = "Back to the beginning"
+
+/// How high the line stands that leads back to the bike on its stand: while the race waits, and after it.
+pub fn leaves_paused(across: f32, f: stage.Fingers) -> f32 {
+    let g = title.page(across, title.NAME, kept(f))
+    g.top - 0.150 * g.size - small(across) * 9.2
+}
+
+pub fn leaves_done(across: f32, f: stage.Fingers) -> f32 { title.under(across, kept(f)) - small(across) * 3.4 }
+
+/// The same line after a race, a moment after everything else.
+pub fn after(mut k: ink.Ink, across: f32, f: stage.Fingers, clock: u32) {
+    line(mut k, LEAVES, title.page(across, title.NAME, kept(f)).edge, leaves_done(across, f), small(across), std.f32.smoothstep(1.7, 1.9, clock.to_f32() * STEP), 0.0)
+}
+
+/// Whether a place in the picture, in points, lies on a line that stands at `y`: as wide as the picture, and as high as a fingertip.
+pub fn on_line(f: stage.Fingers, at: f32, across: f32, y: f32) -> bool { std.f32.abs(at - (1.0 - y - small(across) * 0.5) * f.high) < 24.0 }

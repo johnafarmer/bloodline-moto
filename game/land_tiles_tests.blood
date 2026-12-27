@@ -1,0 +1,85 @@
+namespace land_tiles
+
+priv fn seen(yaw: f32, pitch: f32) -> light.Seen {
+    light.Seen {
+        sun: dolomites.SUN, eye: space.v3(0.0, 2381.5, 0.0), look: space.turn(space.UP, yaw).after(space.turn(space.RIGHT, pitch)), high: 1.025, across: 1.6, time: 0.0, open: 1.0
+        speed: space.ZERO, spin: space.ZERO
+    }
+}
+
+test "a picture sees what is ahead and not what is behind, beside or too far" {
+    let v = view_of(seen(0.0, 0.0), 0.0, 100.0)
+    let eye = space.v3(0.0, 2381.5, 0.0)
+    assert v.sees(eye.along(space.AHEAD, 50.0), 1.0)
+    assert !v.sees(eye.along(space.AHEAD, -50.0), 1.0)
+    assert !v.sees(eye.along(space.AHEAD, 20.0).along(space.RIGHT, 60.0), 1.0)
+    assert !v.sees(eye.along(space.AHEAD, 150.0), 1.0)
+    assert v.level(0.0, -50.0, 1.0) && !v.level(0.0, 50.0, 1.0) && !v.level(60.0, -20.0, 1.0)
+}
+
+test "looking straight down, everything around is on the picture" {
+    let v = view_of(seen(0.0, -1.5), 0.0, 100.0)
+    assert v.level(0.0, 8.0, 1.0) && v.level(8.0, 0.0, 1.0) && v.level(0.0, -8.0, 1.0)
+}
+
+@tag("native")
+test "squares never overlap, are small at the wheels, and fit in one frame" {
+    let l = works.make(dolomites.all())
+    let t = Tiles.new()
+    t.add(l, view_of(seen(0.1, -0.16), 0.0, light.NEAR_ENDS), 0)
+    let many = t.all.len() / 4
+    assert many > 60 && many < 2000
+    let nearest: f32 = 1.0e9
+    let size: f32 = 0.0
+    let overlap: u64 = 0
+    for i in 0..many {
+        let (x, z, s) = (t.all[i * 4], t.all[i * 4 + 1], t.all[i * 4 + 2])
+        let d = (x + s * 0.5).hypot(z + s * 0.5)
+        if d < nearest {
+            nearest = d
+            size = s
+        }
+        for j in 0..i {
+            let (a, b, c) = (t.all[j * 4], t.all[j * 4 + 1], t.all[j * 4 + 2])
+            if x < a + c && a < x + s && z < b + c && b < z + s { overlap += 1 }
+        }
+    }
+    assert size == LEAST
+    assert overlap == 0
+}
+
+test "the near pass reaches its last plane all the way out to the corners" {
+    let v = view_of(seen(0.0, 0.0), 0.0, light.NEAR_ENDS)
+    let side = v.eye.along(space.AHEAD, 99.0).along(space.RIGHT, 82.0)
+    assert v.sees(side, 1.0)
+    assert !view_of(seen(0.0, 0.0), light.FAR_BEGINS, light.FAR_ENDS).sees(side, 0.5)
+}
+
+@tag("native")
+test "the high turn after the wall has ground under the whole trail" {
+    let l = works.make(dolomites.all())
+    let t = Tiles.new()
+    // Look down the trail across the cut, where the mountain underneath lies eight meters lower.
+    let p = l.trail.at(1200.0)
+    let s = seen(0.0, -0.21)
+    s.eye = space.v3(p.x, p.y + 1.55, p.z)
+    let v = view_of(s, 0.0, light.NEAR_ENDS)
+    t.add(l, v, 0)
+    let checked: u32 = 0
+    for i in 1..25 {
+        let q = l.trail.at(1200.0 + i.to_f32() * 0.25)
+        for side in [-1.0f32, 0.0, 1.0] {
+            let x = q.x - side * q.hz
+            let z = q.z + side * q.hx
+            if !v.sees(space.v3(x, l.spot(x, z).height, z), 0.0) { continue }
+            let found = false
+            for k in 0..t.count().to_u64() {
+                let (a, b, d) = (t.all[4 * k], t.all[4 * k + 1], t.all[4 * k + 2])
+                if x >= a && x < a + d && z >= b && z < b + d { found = true; break }
+            }
+            assert found
+            checked += 1
+        }
+    }
+    assert checked > 24
+}

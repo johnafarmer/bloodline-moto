@@ -1,0 +1,45 @@
+// Every loose stone lies on ground that is drawn, wherever it is.
+namespace land_fallen
+
+/// How far a stone hangs over the drawn ground under its middle and how far down it is sunk, in meters. Nothing is drawn under it where a crag stands: then it hangs in the air.
+fn hangs(l: land.Land, x: f32, z: f32, low: f32, high: f32) -> (f32, f32) {
+    let .Some(n) = l.beside(x, z) else { return (99.0, 0.0) }
+    let .Some(y) = land_wall.lies(l, n.along, n.side) else { return (99.0, 0.0) }
+    (low - y, y - high)
+}
+
+// More than Blood's own test machine has room for, so it runs as native code.
+@tag("native")
+test "no stone hangs in the air, beside the crags and at the walls either" {
+    let l = works.make(place.of(.Dolomites))
+    let w = land_wall.blank()
+    land_wall.measure(mut w, l)
+    let d = blank()
+    let (words, tufts) = gather(mut d, l, w)
+    let loose = land_loose.blank()
+    let more = land_loose.gather(mut loose, l)
+    let worst: f32 = -99.0
+    let gone: u64 = 0
+    // A block of `size` reaches at least a fifth of it down from its middle, a loose stone a tenth of its height below where it is put.
+    for i in 0..words.len() / 7 {
+        let size = number(words, i, 3)
+        let (over, under) = hangs(l, number(words, i, 0), number(words, i, 2), number(words, i, 1) - size * 0.20, number(words, i, 1) + size * 0.45)
+        worst = worst.max(over)
+        if under > 0.0 { gone += 1 }
+    }
+    let stride = land_loose.WORDS.to_u64()
+    for i in 0..more.len() / stride {
+        let high = number(more, i, 4, stride)
+        let y = number(more, i, 1, stride)
+        let (over, under) = hangs(l, number(more, i, 0, stride), number(more, i, 2, stride), y - high * 0.1, y + high * 1.25)
+        worst = worst.max(over)
+        if under > 0.0 { gone += 1 }
+    }
+    for i in 0..tufts.len() / 7 { assert number(tufts, i, 3) < 0.4 }
+    assert words.len() > 7000 && more.len() / stride > 10000
+    assert worst < 0.06
+    // And hardly any lies where nobody sees it.
+    assert gone * 50 < words.len() / 7 + more.len() / stride
+}
+
+fn number(words: [u32], i: u64, k: u64, stride: u64 = 7) -> f32 { std.f32.from_bits(words[i * stride + k]) }

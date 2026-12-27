@@ -1,0 +1,42 @@
+namespace liquid
+
+const SMALL: Tank = Tank { wide: 0.24, long: 0.36, deep: 0.08, thick: 0.10 }
+
+fn after(mut l: Liquid, pull: space.V3, seconds: f32) { for _ in 0..(seconds * 120.0).to_u32() { step(mut l, SMALL, pull, 1.0 / 120.0) } }
+
+test "it lies level when nothing pushes" {
+    let l = still()
+    after(mut l, space.v3(0.0, -9.81, 0.0), 2.0)
+    assert l.up().y > 0.99999
+    assert l.waves < 0.001
+}
+
+test "it leans against what it feels, swings past, and rests there" {
+    let l = still()
+    let most: f32 = 0.0
+    for _ in 0..240 {
+        step(mut l, SMALL, space.v3(4.905, -9.81, 0.0), 1.0 / 120.0)
+        most = std.f32.max(most, l.side)
+    }
+    assert most > 0.6 && most < 1.0
+    after(mut l, space.v3(4.905, -9.81, 0.0), 8.0)
+    assert std.f32.abs(l.side - 0.5) < 0.01
+    // The surface stands square on what it feels.
+    assert std.f32.abs(l.up().dot(space.v3(4.905, -9.81, 0.0).unit()) + 1.0) < 0.001
+}
+
+test "lid and floor hold it, however hard it is thrown" {
+    let flat = Tank { most: 0.6, ..SMALL }
+    let l = still()
+    for i in 0..600 {
+        step(mut l, flat, space.v3(if i / 60 % 2 == 0 { 30.0 } else { -30.0 }, -3.0, 0.0), 1.0 / 120.0)
+        assert std.f32.abs(l.side) <= 0.68
+    }
+}
+
+test "nothing breaks it" {
+    let l = still()
+    for i in 0..2400 { step(mut l, SMALL, space.v3((i % 7).to_f32() * 60.0 - 180.0, (i % 5).to_f32() * 40.0 - 90.0, (i % 3).to_f32() * 90.0 - 90.0), 1.0 / 120.0) }
+    assert std.f32.is_finite(l.side + l.ahead + l.waves + l.phase)
+    assert std.f32.abs(l.side) <= 1.8 && l.waves < 2.0
+}

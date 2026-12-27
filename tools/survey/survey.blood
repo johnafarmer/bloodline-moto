@@ -1,0 +1,129 @@
+// Pictures of the trail and the mountain, to judge their shape by before anything is drawn on a graphics card.
+//
+//     blood build survey.main -o out/survey && out/survey <what> <file.ppm> [more]
+//
+// what: numbers | time | map | near <part> | profile | eyes <along> | look <x> <y> <z> <yaw> <pitch>   (degrees; yaw 0 looks along -z, right is positive)
+namespace survey
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            let what: str = if a.len() > 0 { a[0].clone() } else { "numbers" }
+            if what == "numbers" {
+                std.sys.Stdio.write_out(numbers(trail.make(dolomites.line())))?
+                return 0
+            }
+            if what == "time" {
+                std.sys.Stdio.write_out(times())?
+                return 0
+            }
+            if a.len() < 2 { return 2 }
+            let l = works.make(dolomites.all())
+            let n: Vec<f32> = []
+            for i in 2..a.len() { n.push(std.num.parse_f64(a[i])?.to_f32()) }
+            let p = if what == "map" { map(l, -1250.0, 1000.0, 350.0, 2.5, 900, 1560) } else if what == "near" {
+                let k = n[0].to_u64()
+                let q = l.trail.at((l.trail.part_from(k) + if k + 1 < dolomites.PARTS.len() { l.trail.part_from(k + 1) } else { l.trail.length() }) * 0.5)
+                map(l, q.x - 210.0, q.x + 210.0, q.z + 260.0, 0.4, 1050, 1300)
+            } else if what == "profile" { profile(l) } else if what == "eyes" {
+                let q = l.trail.at(n[0])
+                let yaw = q.hx.atan2(-q.hz)
+                let h = l.spot(q.x + q.fast * -q.hz, q.z + q.fast * q.hx).height
+                eyes.look(l, q.x + q.fast * -q.hz, h + 1.55, q.z + q.fast * q.hx, yaw, -0.06 - q.fall * 0.5, 768, 432)
+            } else { eyes.look(l, n[0], n[1], n[2], n[3] * 0.0174533, n[4] * 0.0174533, 768, 432) }
+            std.sys.Fs.write(a[1], p.file())?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1
+            std.Malformed { .. } => 2
+        }
+    }
+}
+
+priv fn numbers(t: trail.Trail) -> str {
+    let out: str = "length ${t.length()} m, ${t.time(0.0, t.length())} s at a good pace\n"
+    let s: f32 = 0.0
+    while s <= t.length() {
+        let p = t.at(s)
+        let r = if p.bend.abs() < 0.001 { "straight" } else { "radius ${(1.0 / p.bend).to_i32()}" }
+        out.push("${s.to_i32()}: x ${p.x.to_i32()} z ${p.z.to_i32()} y ${p.y.to_i32()}, falls ${(p.fall * 100.0).to_i32()}%, $r, ${(p.wide * 10.0).to_i32()} dm wide, ${p.speed.to_i32()} m/s\n")
+        s += 50.0
+    }
+    for k in 0..dolomites.PARTS.len() {
+        let a = t.part_from(k)
+        let b = if k + 1 < dolomites.PARTS.len() { t.part_from(k + 1) } else { t.length() }
+        out.push("${dolomites.PARTS[k].name}: ${a.to_i32()} to ${b.to_i32()}, ${t.time(a, b).to_i32()} s\n")
+    }
+    for i in 0..t.hops() {
+        let h = t.hop(i)
+        out.push("hop at ${h.lip().to_i32()}, kind ${h.kind}, ridden at ${t.at(h.lip()).speed.to_i32()} m/s\n")
+    }
+    out
+}
+
+/// How long it takes to make the mountain, and to ask it about a place.
+priv fn times() -> str {
+    let a = std.perf.now_ns()
+    let l = works.make(dolomites.all())
+    let b = std.perf.now_ns()
+    let sum: f32 = 0.0
+    let long = l.trail.length()
+    for i in 0..400000 {
+        let p = l.trail.at((i % 4000).to_f32() / 4000.0 * long)
+        sum += l.spot(p.x + (i % 5).to_f32() - 2.0, p.z).height
+    }
+    let c = std.perf.now_ns()
+    for i in 0..400000 { sum += l.spot((i % 631).to_f32() * 3.1 - 900.0, 200.0 - (i % 997).to_f32() * 3.7).height }
+    let d = std.perf.now_ns()
+    "made in ${(b - a) / 1000000} ms; ${(c - b) / 400000} ns a question on the trail, ${(d - c) / 400000} ns on the mountain (${sum.black_box() > 0.0})\n"
+}
+
+/// From above: shaded by the sun, a line every 10 m of height and a darker one every 50, the trail in red.
+priv fn map(l: land.Land, west: f32, east: f32, south: f32, scale: f32, wide: u64, deep: u64) -> pixels.Picture {
+    let p = pixels.new(wide, deep)
+    for j in 0..deep {
+        for i in 0..wide {
+            let x = west + (east - west) * i.to_f32() / wide.to_f32()
+            let z = south - j.to_f32() * scale
+            let g = l.spot(x, z)
+            let c = eyes.paint(g, eyes.sun(g))
+            let a = l.wide(x, z)
+            let b = l.wide(x + scale, z)
+            let d = l.wide(x, z - scale)
+            let ten = line(a, b, 10.0) || line(a, d, 10.0)
+            if line(a, b, 50.0) || line(a, d, 50.0) { c = c.times(0.45) } else if ten { c = c.times(0.8) }
+            if l.beside(x, z) is .Some(n) {
+                if scale > 1.0 && n.side.abs() < 3.0 { c = pixels.Color { r: 0.75, g: 0.05, b: 0.02 } }
+            }
+            p.set(i, j, c)
+        }
+    }
+    p
+}
+
+priv fn line(a: f32, b: f32, every: f32) -> bool { (a / every).floor() != (b / every).floor() }
+
+/// Along the trail: height at the top, then fall, speed and width, one below the other.
+priv fn profile(l: land.Land) -> pixels.Picture {
+    let p = pixels.new(1400, 760)
+    let long = l.trail.length()
+    for i in 0..1400 {
+        let s = i.to_f32() / 1400.0 * long
+        let q = l.trail.at(s)
+        let g = l.spot(q.x, q.z).height
+        for j in 0..760 { p.set(i, j, pixels.Color { r: 0.9, g: 0.9, b: 0.88 }) }
+        let left = l.wide(q.x + 60.0 * q.hz, q.z - 60.0 * q.hx)
+        let right = l.wide(q.x - 60.0 * q.hz, q.z + 60.0 * q.hx)
+        p.dot(i, 370.0 - (left - 1450.0) * 0.37, pixels.Color { r: 0.3, g: 0.5, b: 0.8 })
+        p.dot(i, 370.0 - (right - 1450.0) * 0.37, pixels.Color { r: 0.9, g: 0.5, b: 0.2 })
+        p.dot(i, 370.0 - (g - 1450.0) * 0.37, pixels.Color { r: 0.0, g: 0.0, b: 0.0 })
+        p.dot(i, 500.0 - q.fall * 220.0, pixels.Color { r: 0.7, g: 0.1, b: 0.1 })
+        p.dot(i, 640.0 - q.speed * 4.0, pixels.Color { r: 0.1, g: 0.4, b: 0.1 })
+        p.dot(i, 740.0 - q.wide * 14.0, pixels.Color { r: 0.2, g: 0.2, b: 0.6 })
+        for k in 0..dolomites.PARTS.len() {
+            if (l.trail.part_from(k) - s).abs() < 1.5 { for j in 0..760 { p.set(i, j, pixels.Color { r: 0.6, g: 0.6, b: 0.6 }) } }
+        }
+    }
+    p
+}

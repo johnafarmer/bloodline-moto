@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>look</title>
+<link rel="icon" href="data:,">
+<style>html, body { margin: 0; overflow: hidden; background: #000 } canvas { display: block; width: 100vw; height: 100vh }</style>
+<canvas></canvas>
+<script type="module">
+  // For pictures, tests and timing: the game stands still until somebody calls it. It is drawn as sharp as asked, unless `pace` lets it give up points.
+  import { open, STEADY } from './open.js';
+  import { bytes } from './files.js';
+  import { picture } from './still.js';
+  const canvas = document.querySelector('canvas'), ask = new URLSearchParams(location.search), kept = [], heard = [], gone = [];
+  const game = await open(await WebAssembly.compile(await bytes()), 'line', { canvas, seed: +(ask.get('seed') ?? 7), flags: (ask.has('pace') ? 0 : STEADY) | +(ask.get('flags') ?? 0), place: +(ask.get('place') ?? 0), page: { hear: (n) => { if (window.listening) heard.push(n); }, keep: (b) => kept.push(b), go: (place) => gone.push(place) } });
+  game.resize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio));
+  const from = performance.now();
+  try { await game.make((done) => game.call('opening', done, 0)); const other = game.call('wants'); if (other >= 0) await picture(game, other); } catch (error) { console.error(error); window.failed = String(error); }
+  Object.assign(window, { game, kept, heard, gone, made: performance.now() - from, ready: true });
+</script>

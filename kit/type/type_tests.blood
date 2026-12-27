@@ -1,0 +1,161 @@
+namespace type
+
+fn faces() -> Sheet {
+    let s = blank()
+    let _ = s.add(type_archivo.CODES, type_archivo.WIDES, type_archivo.STARTS, type_archivo.PAIRS, type_archivo.KERNS, type_archivo.PLACES, type_archivo.CAPITAL, 96.0)
+    let _ = s.add(type_bodoni.CODES, type_bodoni.WIDES, type_bodoni.STARTS, type_bodoni.PAIRS, type_bodoni.KERNS, type_bodoni.PLACES, type_bodoni.CAPITAL, 96.0)
+    let _ = s.add(type_bodoni_small.CODES, type_bodoni_small.WIDES, type_bodoni_small.STARTS, type_bodoni_small.PAIRS, type_bodoni_small.KERNS, type_bodoni_small.PLACES, type_bodoni_small.CAPITAL, 96.0)
+    s
+}
+
+/// Whether a place in a letter is ink, by the rule the card uses: how often its outline goes round the place.
+fn ink(s: Sheet, face: u32, code: u32, x: f32, y: f32) -> bool {
+    let i = s.find(face, code).to_u64()
+    let round: i32 = 0
+    for k in s.from[i].to_u64()..s.from[i + 1].to_u64() {
+        let (ax, ay, bx, by) = (s.pieces[k * 4], s.pieces[k * 4 + 1], s.pieces[k * 4 + 2], s.pieces[k * 4 + 3])
+        if (ay <= y) != (by <= y) && x - ax < (bx - ax) * (y - ay) / (by - ay) { round += if by > ay { 1 } else { -1 } }
+    }
+    round != 0
+}
+
+/// How high the middle of a letter is, or 0 when it is not there.
+fn middle(s: Sheet, face: u32, code: u32) -> f32 { if s.place(face, code) is .Some(p) { p[1] + p[3] * 0.5 } else { 0.0 } }
+
+fn of(text: str) -> Line {
+    let l = EMPTY
+    l.text(text)
+    l
+}
+
+fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0006 }
+
+fn is(l: Line, text: str) -> bool {
+    let i: u64 = 0
+    for c in text.chars() {
+        if i >= l.many || l.signs[i] != c { return false }
+        i += 1
+    }
+    i == l.many
+}
+
+@tag("native")
+test "letters are ink where they should be and open where they should not" {
+    let s = faces()
+    for face in 0..3u32 {
+        let high = s.capital(face)
+        // A 0 is open in the middle and an l is not. Left of both there is nothing.
+        let zero = s.step(face, 48)
+        assert !ink(s, face, 48, zero * 0.5, high * 0.5)
+        assert ink(s, face, 48, zero * 0.21, high * 0.5)
+        assert ink(s, face, 108, s.step(face, 108) * 0.5, high * 0.4)
+        assert !ink(s, face, 48, -0.05, high * 0.5) && !ink(s, face, 108, -0.05, high * 0.4)
+    }
+}
+
+@tag("native")
+test "every letter has a place of its own on the sheet" {
+    let s = faces()
+    assert s.faces() == 3 && s.spots.len() == s.codes.len() && s.from.len() == s.codes.len() + 1
+    for i in 0..s.spots.len() {
+        let a = s.spots[i]
+        let more = MORE.to_f32()
+        assert a[0] >= more && a[1] >= more && a[0] + a[2] + more <= WIDE.to_f32() && a[1] + a[3] + more <= s.high().to_f32()
+        for k in i + 1..s.spots.len() {
+            let b = s.spots[k]
+            assert a[0] + a[2] + more <= b[0] - more || b[0] + b[2] + more <= a[0] - more || a[1] + a[3] + more <= b[1] - more || b[1] + b[3] + more <= a[1] - more
+        }
+    }
+}
+
+@tag("native")
+test "the colon of a clock stands in the middle of the figures" {
+    let s = faces()
+    for face in 0..3u32 {
+        let c = middle(s, face, COLON)
+        assert c > 0.2 && close(c, middle(s, face, 48))
+        assert close(s.step(face, COLON), s.step(face, 58))
+    }
+}
+
+@tag("native")
+test "a line is as long as its letters, and pairs stand closer" {
+    let s = faces()
+    let l = of("AV")
+    assert s.kern(1, 65, 86) < -0.02
+    assert close(s.long(1, l, 0.0), s.step(1, 65) + s.step(1, 86) + s.kern(1, 65, 86))
+    assert close(s.long(1, l, 0.1), s.long(1, l, 0.0) + 0.1)
+    // Without its room at both ends an l is only its own ink.
+    let one = of("l")
+    let (a, b) = s.edges(1, one)
+    if s.place(1, 108) is .Some(p) { assert close(s.long(1, one, 0.0) - a - b, p[2] - 2.0 * ROOM) } else { assert false }
+    assert s.place(1, 32).is_none() && close(s.step(1, 32), 0.25)
+}
+
+@tag("native")
+test "the head of a 1 reaches less far than its foot, and a 7 is the other way round" {
+    let s = faces()
+    let high = s.capital(1)
+    let (head, foot) = (s.reach(1, 49, high * 0.74, high), s.reach(1, 49, 0.0, high * 0.1))
+    assert head > 0.1 && foot > head + 0.05
+    assert s.reach(1, 55, high * 0.74, high) > s.reach(1, 55, 0.0, high * 0.1) + 0.05
+    // Over all of its height it reaches as far as its box.
+    if s.place(1, 49) is .Some(p) { assert close(s.reach(1, 49, -1.0, 2.0), p[0] + p[2] - ROOM) } else { assert false }
+}
+
+test "numbers are written with as many digits as asked for" {
+    let l = EMPTY
+    l.number(0, 1)
+    l.text(" ")
+    l.number(7, 2)
+    l.text(" ")
+    l.number(4294, 2)
+    assert is(l, "0 07 4294")
+}
+
+test "what does not fit in a line is left out" {
+    let l = EMPTY
+    for _ in 0..10 { l.text("abcdefgh") }
+    assert l.many == LONGEST
+}
+
+@tag("native")
+test "the sheet is filled in goes that are short, and every sign is in one of them" {
+    let s = faces()
+    let next: u32 = 0
+    for go in 0..s.goes() {
+        let (from, to) = s.go(go)
+        assert from == next && to > from
+        next = to
+        let looks: f32 = 0.0
+        for i in from..to { looks += s.looks(i.to_u64()) }
+        assert looks <= LOOKS || to == from + 1
+    }
+    assert next.to_u64() == s.codes.len() && s.goes() > 1
+    // Asking for more does no harm.
+    let (from, to) = s.go(s.goes())
+    assert from == to
+}
+
+@tag("native")
+test "signs and pairs go up, so that they are found quickly" {
+    let s = faces()
+    for f in s.faces {
+        for i in f[0].to_u64() + 1..f[1].to_u64() { assert s.codes[i - 1] < s.codes[i] }
+        for i in f[2].to_u64() + 1..f[3].to_u64() { assert s.pairs[i - 1] < s.pairs[i] }
+    }
+}
+
+@tag("native")
+test "Punch has open counters, steady figures, and a short drawing for every sign" {
+    let s = blank()
+    let f = s.punch(128.0)
+    for code in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,-:".chars() {
+        assert s.place(f, code).is_some()
+    }
+    for code in "0123456789".chars() { assert s.step(f, code) == s.step(f, '0') }
+    assert close(middle(s, f, COLON), middle(s, f, '0'))
+    assert ink(s,f,'B',0.10,0.22) && !ink(s,f,'B',0.31,0.22) && !ink(s,f,'B',0.31,0.55)
+    assert ink(s,f,'B',0.31,0.4) && !ink(s,f,'O',0.3,0.4) && !ink(s,f,'e',0.25,0.4)
+    for i in 0..s.codes.len() { assert s.looks(i) < LOOKS }
+}

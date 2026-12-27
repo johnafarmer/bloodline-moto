@@ -1,0 +1,50 @@
+namespace utah
+
+const STONE: f32 = 0.0
+const SAND: f32 = 1.0
+const TOWN: f32 = 2.0
+const WATER: f32 = 3.0
+const FLOOR: f32 = 4.0
+const FIN: f32 = 5.0
+const SPAN: f32 = 6.0
+const CHIP: f32 = 7.0
+const BARK: f32 = 8.0
+const NEEDLES: f32 = 9.0
+const SAGE: f32 = 10.0
+const STRAW: f32 = 11.0
+const BUTTE: f32 = 12.0
+
+/// Keep a bend of the river or a shoulder of the arch in a ball of its own.
+/// A distant wall need not be drawn again for the nearby ground and its shade.
+fn bound(mut m: body.Bodies, first: u32) {
+    let lo = m.place(first)
+    let hi = lo
+    for i in first + 1..m.next() {
+        let p = m.place(i)
+        lo = space.v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z))
+        hi = space.v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z))
+    }
+    m.part(lo.toward(hi, 0.5), 0.5 * hi.minus(lo).long() + 0.01, false)
+}
+
+/// The first rows are the mesa. A root or a chip finds the triangle beneath it by counting from there.
+pub fn make(l: land.Land) -> body.Bodies {
+    let m = body.none()
+    m.corners = Vec.with_capacity<f32>(15600000)
+    m.faces = Vec.with_capacity<u32>(8100000)
+    mesa(mut m, l)
+    let ground = m.parts.len()
+    fins(mut m, l.trail)
+    arch(mut m, l.trail)
+    pass(mut m, l.trail)
+    high_stones(mut m, l.trail)
+    shelves(mut m, l.trail)
+    // Drawn after the rock that stands on it: it hides much of the ground, and where the two meet the ground wins.
+    let last = m.parts.view_of()[0..ground].to_vec()
+    m.parts = m.parts.slice(ground, m.parts.len())
+    for p in last { m.parts.push(p) }
+    growth(mut m, l)
+    town(mut m)
+    country(mut m)
+    m
+}

@@ -1,0 +1,75 @@
+// How the solids of a place's own sound: what a rock wall gives back, and what hangs overhead. The land has its own answer in `world_heard.blood`; this one knows
+// only the bars. Asked a few times for every picture, and it never allocates.
+namespace body
+
+/// So far away a fin is still heard, in meters.
+const HEARD: f32 = 60.0
+/// How far one look is from the next. The bars of a square reach farther out of it than half of this, so none is missed.
+const LOOK: f32 = 3.0
+
+/// Meters to the nearest wall this way, 0 for none. `x` and `z` are the way, length 1. A wall gives a sound back when it stands well over the rider, and more so
+/// the farther away it is.
+pub fn Walls.toward(w: Walls, at: space.V3, x: f32, z: f32) -> f32 {
+    let best: f32 = HEARD
+    let far: f32 = 0.0
+    while far < best && w.bars.len() > 0 {
+        let (from, to) = w.close(at.x + x * far, at.z + z * far)
+        for i in from..to {
+            let b = w.bars[w.which[i].to_u64()]
+            let d = meets(b, at.x, at.z, x, z)
+            if d > 0.0 && d < best && b.low < at.y + 2.0 && b.high > at.y + 3.0 + d * 0.75 { best = d }
+        }
+        far += LOOK
+    }
+    if best < HEARD { best } else { 0.0 }
+}
+
+/// How far it is to a bar this way, or less than 0.
+fn meets(b: ride.Solid, px: f32, pz: f32, x: f32, z: f32) -> f32 {
+    let near = round_end(b.ax - px, b.az - pz, x, z, b.round)
+    let other = round_end(b.bx - px, b.bz - pz, x, z, b.round)
+    if near < 0.0 || other >= 0.0 && other < near { near = other }
+    // Its long side, on the side where one stands.
+    let long = std.f32.hypot(b.bx - b.ax, b.bz - b.az)
+    if long < 0.001 { return near }
+    let (ux, uz) = ((b.bx - b.ax) / long, (b.bz - b.az) / long)
+    let out = (px - b.ax) * -uz + (pz - b.az) * ux
+    let toward = x * -uz + z * ux
+    if out * toward >= 0.0 || out.abs() < b.round { return near }
+    let d = (out.abs() - b.round) / toward.abs()
+    let on = (px + x * d - b.ax) * ux + (pz + z * d - b.az) * uz
+    if on < 0.0 || on > long || near >= 0.0 && near < d { near } else { d }
+}
+
+/// The same for a round post, `cx` and `cz` away.
+fn round_end(cx: f32, cz: f32, x: f32, z: f32, round: f32) -> f32 {
+    let on = cx * x + cz * z
+    let off = cx * cx + cz * cz - on * on
+    if on <= 0.0 || off >= round * round { return -1.0 }
+    on - (round * round - off).sqrt()
+}
+
+/// How many meters it is up to the nearest rock overhead, 0 for open sky, and how far under it a place is, from 0 a little outside to 1.
+pub fn Walls.above(w: Walls, at: space.V3) -> (f32, f32) {
+    let up: f32 = 0.0
+    let under: f32 = 0.0
+    let (from, to) = w.close(at.x, at.z)
+    for i in from..to {
+        let b = w.bars[w.which[i].to_u64()]
+        let high = b.low - at.y
+        if high < 2.0 || up > 0.0 && high > up { continue }
+        let (dx, dz) = (b.bx - b.ax, b.bz - b.az)
+        let t = (((at.x - b.ax) * dx + (at.z - b.az) * dz) / (dx * dx + dz * dz).max(0.0001)).clamp(0.0, 1.0)
+        let off = std.f32.hypot(at.x - b.ax - dx * t, at.z - b.az - dz * t) - b.round
+        if off >= REACH { continue }
+        up = high
+        under = ((REACH - off) / (2.0 * REACH)).clamp(0.0, 1.0)
+    }
+    (up, under)
+}
+
+/// How shut in one is between two walls, from their distances: 1 with rock at both elbows, 0 as soon as one side is open.
+pub fn shut(left: f32, right: f32) -> f32 {
+    if left <= 0.0 || right <= 0.0 { return 0.0 }
+    (1.0 - std.f32.smoothstep(4.0, 18.0, left)) * (1.0 - std.f32.smoothstep(4.0, 18.0, right))
+}

@@ -1,0 +1,260 @@
+// The mountain: one answer to how high the ground is, which way it leans and what it is made of, anywhere on the map. The wide shape is worked out once
+// on a grid when the game opens (`land_works.blood`); what is smaller than the grid is added when somebody asks. Asking never allocates.
+namespace land
+
+/// Meters between two places of the grid.
+pub const GAP: f32 = 8.0
+/// The grid covers x from WEST and z from SOUTH, so many places toward +x and toward -z.
+pub const WEST: f32 = -2600.0
+pub const SOUTH: f32 = 1400.0
+pub const WIDE: u64 = 601
+pub const DEEP: u64 = 825
+
+pub struct Land {
+    pub high: Vec<f32>
+    /// The nearest meter of trail, counted from the line's own beginning, plus one. 0 where the trail is out of reach.
+    pub hint: Vec<u16>
+    /// How much of the ground is loose scree, 0 to 255.
+    pub loose: Vec<u8>
+    /// 1 where a block of rock could stand.
+    pub rock: Vec<u8>
+    pub form: form.Form
+    pub trail: trail.Trail
+    /// Meters of line before the start.
+    pub lead: f32
+    pub wall_from: f32
+    pub wall_to: f32
+    /// What of the place's own solids can be ridden into.
+    pub walls: body.Walls
+    /// When the trail follows the rim of a mesa, its ledges in rows across the trail.
+    pub shelf: Vec<space.V3>
+}
+
+/// The wide shape under a place: height, how it changes toward +x and +z, and which grid place is closest.
+@derive(Copy)
+priv struct Base {
+    high: f32
+    gx: f32
+    gz: f32
+    at: u64
+    inside: bool
+}
+
+priv fn base(l: Land, x: f32, z: f32) -> Base {
+    let u = (x - WEST) / GAP
+    let v = (SOUTH - z) / GAP
+    let i = (u + 0.5).floor()
+    let j = (v + 0.5).floor()
+    if !(i >= 1.0 && j >= 1.0 && i < 599.5 && j < 823.5) { return Base { high: 0.0, gx: 0.0, gz: 0.0, at: 0, inside: false } }
+    let s = u - i
+    let t = v - j
+    let at = j.to_u64() * WIDE + i.to_u64()
+    // Nine places, weighed so that the slope has no break anywhere.
+    let a0 = 0.5 * (0.5 - s) * (0.5 - s)
+    let a1 = 0.75 - s * s
+    let a2 = 0.5 * (0.5 + s) * (0.5 + s)
+    let r0 = row(l.high, at - WIDE - 1, a0, a1, a2, s)
+    let r1 = row(l.high, at - 1, a0, a1, a2, s)
+    let r2 = row(l.high, at + WIDE - 1, a0, a1, a2, s)
+    let b0 = 0.5 * (0.5 - t) * (0.5 - t)
+    let b1 = 0.75 - t * t
+    let b2 = 0.5 * (0.5 + t) * (0.5 + t)
+    Base {
+        high: r0.0 * b0 + r1.0 * b1 + r2.0 * b2
+        gx: (r0.1 * b0 + r1.1 * b1 + r2.1 * b2) / GAP
+        gz: (r0.0 * (t - 0.5) - r1.0 * 2.0 * t + r2.0 * (t + 0.5)) / -GAP
+        at
+        inside: true
+    }
+}
+
+@inline
+priv fn row(h: [f32], from: u64, a: f32, b: f32, c: f32, s: f32) -> (f32, f32) {
+    let p = h[from]
+    let q = h[from + 1]
+    let r = h[from + 2]
+    (p * a + q * b + r * c, p * (s - 0.5) - q * 2.0 * s + r * (s + 0.5))
+}
+
+/// How loose the ground is, 0 to 1, even between the places of the grid. Only for places on the grid.
+priv fn loose(l: Land, x: f32, z: f32) -> f32 {
+    let u = (x - WEST) / GAP
+    let v = (SOUTH - z) / GAP
+    let i = u.floor()
+    let j = v.floor()
+    let at = j.to_u64() * WIDE + i.to_u64()
+    let a = grain.mix(l.loose[at].to_f32(), l.loose[at + 1].to_f32(), u - i)
+    let b = grain.mix(l.loose[at + WIDE].to_f32(), l.loose[at + WIDE + 1].to_f32(), u - i)
+    let c = grain.mix(a, b, v - j) / 255.0
+    if c <= 0.0 { 0.0 } else { grain.step(0.25, 0.75, c + 0.35 * grain.at(x / 3.7, z / 3.7, 37)) }
+}
+
+/// Height and stuff, before anybody asks which way it leans.
+@derive(Copy)
+priv struct Top {
+    high: f32
+    kind: u32
+}
+
+/// Depth of the shallow paths the herd wears into the turf, in meters.
+pub const HOOF: f32 = 0.012
+
+/// What the grid is too coarse for, out on the mountain: hummocks, cow paths, outcrops and ledges.
+/// `past` is how far outside the trail it is: beside the trail the hill stays green however steep it falls, and rock begins farther down.
+priv fn rugged(x: f32, z: f32, high: f32, slope: f32, loose: f32, past: f32) -> Top {
+    let clear = grain.step(14.0, 38.0, past + 9.0 * grain.at(x / 12.0, z / 12.0, 19))
+    let bare = clear * grain.step(1.84, 1.98, slope + 0.25 * grain.at(x / 27.0, z / 27.0, 21) + 0.20 * grain.at(x / 6.3, z / 6.3, 18) + 0.10 * grain.at(x / 1.9, z / 1.9, 17))
+    let scree = loose * (1.0 - bare)
+    let turf = 1.0 - bare.max(scree)
+    let up: f32 = 0.0
+    let kind = ground.GRASS
+    if turf > 0.0 {
+        up += turf * (0.42 * grain.at(x / 13.0, z / 13.0, 22) + 0.12 * grain.at(x / 4.1, z / 4.1, 23) + 0.035 * grain.at(x / 1.2, z / 1.2, 24))
+        // Cows walk level, so a steep meadow is worn into small steps that follow its height.
+        let paths = grain.step(0.27, 0.42, slope) * (1.0 - grain.step(0.55, 0.75, slope)) * turf
+        let worn = (0.35 + grain.at(x / 24.0, z / 24.0, 20)).clamp(0.0, 1.0)
+        if paths * worn > 0.0 { up += paths * worn * HOOF * grain.wave(high / 1.1 + 1.6 * grain.at(x / 9.0, z / 9.0, 25)) }
+    }
+    if scree > 0.0 {
+        up += scree * (0.16 * grain.at(x / 2.4, z / 2.4, 26) + 0.07 * grain.at(x / 0.8, z / 0.8, 27))
+        if scree > 0.5 { kind = ground.GRAVEL }
+    }
+    if bare > 0.0 {
+        // Beds of rock of uneven thickness, cut by joints that run up and down.
+        let bed = grain.at(high / 3.4 + 0.5 * grain.at(x / 23.0, z / 23.0, 30), (x + z) / 70.0, 36)
+        let joint = grain.at((x - z) / 5.5, high / 11.0, 29)
+        up += bare * (0.8 * grain.at(x / 7.0, z / 7.0, 28) + 0.5 * (bed * 3.0).clamp(-1.0, 1.0) + 0.35 * joint)
+        if bare > 0.5 { kind = ground.ROCK }
+    }
+    // On a steep side pale limestone breaks through the grass, in low broken steps.
+    let sheer = turf * clear * grain.step(0.72, 1.0, slope)
+    if sheer > 0.0 {
+        let o = grain.at(x / 26.0, z / 26.0, 31) * 0.55 + grain.at(x / 6.5, z / 6.5, 32) * 0.33 + grain.at(x / 1.9, z / 1.9, 33) * 0.16
+        if o > 0.52 {
+            let s = (o - 0.52) * 22.0
+            let slab = 0.42 + 0.30 * grain.at(x / 3.1, z / 3.1, 35) + 0.16 * grain.at(x / 1.1, z / 1.1, 34) + 0.12 * s.min(3.0)
+            up += sheer * slab * (s * 1.6).min(1.0)
+            if s > 0.2 && sheer > 0.3 { kind = ground.ROCK }
+        }
+    }
+    Top { high: high + up, kind }
+}
+
+/// The ground at a place whose wide shape is known. `n` and `p` are the trail beside it, when `by` says there is any.
+priv fn top(l: Land, x: f32, z: f32, b: Base, by: bool, n: trail.Near, p: trail.Stretch, y: f32, chop: f32) -> Top {
+    let slope = (b.gx * b.gx + b.gz * b.gz).sqrt()
+    let out = n.side.abs() - p.wide * 0.5
+    let t = Top { high: b.high, kind: ground.GRASS }
+    let on_trail = by && out < -0.4
+    if !on_trail {
+        t = rugged(x, z, b.high, slope, loose(l, x, z), if by { out } else { 99.0 })
+        if by && n.side < 0.0 {
+            let step = surface.ledge(n.along, out, surface.foot(n.along, l.wall_from - n.along))
+            let heap = surface.pile(n.along, out, surface.rubble(n.along, l.wall_from - n.along, out))
+            t.high += heap
+            if heap > 0.18 { t.kind = ground.ROCK }
+            if step > 0.0 {
+                t.high += step
+                if step > 0.25 { t.kind = ground.ROCK }
+            }
+            let up = surface.wall(n.along, out, (n.along - l.wall_from) / (l.wall_to - l.wall_from))
+            if up > 0.0 {
+                t.high += up
+                if up > 0.4 && (out < 5.0 || up > 3.0) { t.kind = ground.ROCK }
+            }
+        }
+        if l.rock[b.at] == 1 {
+            let r = towers.height(l.form.of.rocks, x, z)
+            if r > t.high { t = Top { high: r + 0.5 * grain.at(x / 3.0, z / 3.0, 34), kind: ground.ROCK } }
+        }
+        if by && out < 24.0 {
+            for i in 0..l.trail.teeth.len() {
+                let r = l.trail.teeth[i].height(x, z)
+                if r > t.high { t = Top { high: r, kind: ground.ROCK } }
+            }
+        }
+    }
+    if by && !on_trail {
+        let (high, kind) = place.beside(l, n, out, y, t.high, t.kind)
+        t = Top { high, kind }
+    }
+    if by && out < surface.REACH + 3.8 {
+        let c = surface.cut(l.trail, p, y, chop, n.along, n.side)
+        t.high = t.high + (c.high - t.high) * c.much
+        if c.much > 0.93 { t.kind = c.kind }
+    }
+    // Let the worn edge run into the first ledge without a step under the wheel.
+    if l.shelf.len() > 0 && n.side > 0.0 && out > 0.35 {
+        if utah.on_shelf(l.shelf, n, x, z) is .Some(at) {
+            t.high = grain.mix(t.high, at.height, grain.step(0.35, 0.55, out))
+        }
+    }
+    t
+}
+
+/// How far to each side a question looks to see which way the ground leans: about as much as a tire touches.
+priv const FEEL: f32 = 0.06
+
+impl ground.Ground for Land {
+    fn spot(g: Land, x: f32, z: f32) -> ground.Spot {
+        let b = base(g, x, z)
+        if !b.inside { return beyond(g, x, z) }
+        let hint = g.hint[b.at]
+        let by = hint > 0
+        let n = trail.Near { along: 0.0, side: 999.0 }
+        let p = trail.Stretch { x, y: 0.0, z, hx: 0.0, hz: -1.0, fall: 0.0, bend: 0.0, wide: 0.0, bank: 0.0, rough: 0.0, speed: 0.0, fast: 0.0, short: 0.0, part: 0 }
+        let chop: f32 = 0.0
+        if by {
+            n = g.trail.near(x, z, hint.to_f32() - 1.0 - g.lead)
+            p = g.trail.at(n.along)
+            // The mesa rises to the right. To the left the shoulder falls away under the wheels.
+            if g.shelf.len() > 0 && n.side > p.wide * 0.5 + 0.55 {
+                if utah.on_shelf(g.shelf, n, x, z) is .Some(at) { return at }
+            }
+            chop = g.trail.chop(n.along)
+        }
+        let t = top(g, x, z, b, by, n, p, p.y, chop)
+        // A small step toward +x and toward +z, on the trail and on the map alike.
+        let run = 1.0 / (1.0 - p.bend * n.side).max(0.4)
+        let nx = trail.Near { along: n.along + FEEL * p.hx * run, side: n.side - FEEL * p.hz }
+        let bx = Base { high: b.high + b.gx * FEEL, ..b }
+        let tx = top(g, x + FEEL, z, bx, by, nx, p, p.y - p.fall * FEEL * p.hx * run, chop)
+        let nz = trail.Near { along: n.along + FEEL * p.hz * run, side: n.side + FEEL * p.hx }
+        let bz = Base { high: b.high + b.gz * FEEL, ..b }
+        let tz = top(g, x, z + FEEL, bz, by, nz, p, p.y - p.fall * FEEL * p.hz * run, chop)
+        lean(t.high, (tx.high - t.high) / FEEL, (tz.high - t.high) / FEEL, t.kind)
+    }
+}
+
+priv fn lean(high: f32, gx: f32, gz: f32, kind: u32) -> ground.Spot {
+    let long = (1.0 + gx * gx + gz * gz).sqrt()
+    ground.Spot { height: high, nx: -gx / long, ny: 1.0 / long, nz: -gz / long, kind }
+}
+
+/// Off the grid there is only the wide shape.
+priv fn beyond(l: Land, x: f32, z: f32) -> ground.Spot {
+    let h = l.form.height(x, z)
+    let gx = (l.form.height(x + 6.0, z) - h) / 6.0
+    let gz = (l.form.height(x, z + 6.0) - h) / 6.0
+    lean(h, gx, gz, if gx * gx + gz * gz > 1.0 { ground.ROCK } else { ground.GRASS })
+}
+
+/// The height of the wide shape alone, towers included: for what is far away, and for placing things roughly. Cheaper than a whole answer.
+pub fn Land.wide(l: Land, x: f32, z: f32) -> f32 {
+    let b = base(l, x, z)
+    if !b.inside { return l.form.height(x, z) }
+    if l.rock[b.at] == 1 { b.high.max(towers.height(l.form.of.rocks, x, z)) } else { b.high }
+}
+
+/// How the wide shape changes toward +x: less than nothing where the hill falls away to the right.
+pub fn Land.tilt(l: Land, x: f32, z: f32) -> f32 { base(l, x, z).gx }
+
+/// Which place this is, for whoever makes what stands on it or over it.
+pub fn Land.place(l: Land) -> place.Name { l.form.of.name }
+
+/// The trail beside a place, if there is any within reach.
+pub fn Land.beside(l: Land, x: f32, z: f32) -> Option<trail.Near> {
+    let b = base(l, x, z)
+    if !b.inside || l.hint[b.at] == 0 { return .None }
+    .Some(l.trail.near(x, z, l.hint[b.at].to_f32() - 1.0 - l.lead))
+}

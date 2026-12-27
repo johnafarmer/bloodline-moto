@@ -1,0 +1,427 @@
+// The bike as its rider sees it, drawn: all solids of bike_saddle, bike_body and bike_glove laid into meshes once, then placed for every picture.
+namespace bike
+
+const SOLID: u32 = 400
+const GLASS: u32 = 401
+const BODY: u32 = 400
+const FENDER: u32 = 401
+const TIRE: u32 = 402
+const NEEDLE: u32 = 403
+const WINDOW: u32 = 404
+const HANDS: u32 = 402
+const ARMS: u32 = 405
+/// Where the bones of both hands are, three rows for each.
+const PLACED: u32 = 4024
+const BUFFERS: u32 = 4000
+/// Places are kept as parts of this many meters.
+const RANGE: f32 = 1.2
+
+/// Where the bike is for its rider, and everything on it that moves.
+pub struct Seat {
+    /// The middle of the crossbar, from the eye.
+    pub at: space.V3
+    pub turn: space.Turn
+    /// The eye, in the bike's frame.
+    pub eye: space.V3
+    /// How far the bars are turned, to the left more than 0.
+    pub steer: f32
+    /// How far the fork is pushed in, in meters.
+    pub dive: f32
+    pub roll: f32
+    /// 0 to 1 on the gauge.
+    pub needle: f32
+    /// What the hands do.
+    pub hold: bike_hands.Hold
+    pub blood: liquid.Liquid
+    pub flow: bike_heart.Flow
+    pub fun: bike_heart.Mischief
+    pub bubbles: f32
+    pub spill: f32
+    /// How full the tank is, 0 to 1.
+    pub full: f32
+    /// What the card and the timer on the bars say.
+    pub shows: bike_timer.Shows
+}
+
+/// How many corners each mesh is drawn with, and how many when it is drawn with fewer faces, which lie after the others.
+pub struct Bike {
+    faces: Vec<u32>
+    fewer: Vec<u32>
+}
+
+pub fn blank() -> Bike { Bike { faces: [0, 0, 0, 0, 0, 0, 0, 0, 0], fewer: [0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+/// How close corners lie that become one for a machine that cannot keep up, in meters.
+const CLOSE: f32 = 0.007
+
+pub const PIECES: u32 = 17
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } { bike_look.make(mut book, SOLID, GLASS, HANDS) }
+
+struct Mesh {
+    corners: Vec<u32>
+    faces: Vec<u32>
+    bench: shape.Bench
+}
+
+fn part(v: f32) -> u32 { std.f32.round(std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i32().to_u32() & 65535 }
+
+/// Everything big enough to keep light from its neighbors.
+fn near(p: space.V3) -> f32 { shape.join(near_bare(p), bike_timer.near(p)) }
+
+/// The same without card and timer.
+fn near_bare(p: space.V3) -> f32 {
+    let a = shape.join(shape.join(bike_saddle.pad(p), bike_body.tank(p)), shape.join(bike_saddle.crown(p), bike_saddle.gauge(p)))
+    let b = shape.join(bike_glove.near(p), shape.join(bike_body.knee(p), bike_saddle.bar(p)))
+    shape.join(a, b)
+}
+
+/// Lays one solid into the mesh. `moves` says how much each place goes along with the bars.
+fn lay(mut m: Mesh, stuff: u32, low: space.V3, high: space.V3, step: f32, shaded: bool, f: space.V3 -> f32 from { f }, moves: space.V3 -> f32 from { moves }) {
+    let s = shape.Skin.new()
+    shape.lay(mut s, mut m.bench, low, high, step, f)
+    let first = (m.corners.len() / 4).to_u32()
+    for i in 0..s.places.len() {
+        let (p, n) = (s.places[i], s.ways[i])
+        let open = if shaded { shape.open_at(p.along(n, 0.001), n, 0.085, { q => near(q) }) } else { shape.open_at(p.along(n, 0.001), n, 0.03, { q => f(q) }) }
+        m.corners.push(part(p.x / RANGE) | part(p.y / RANGE) << 16)
+        m.corners.push(part(p.z / RANGE) | part(open) << 16)
+        m.corners.push(stage.tens(n.x, n.y, n.z))
+        m.corners.push(stuff | (std.f32.clamp(moves(p), 0.0, 1.0) * 255.0).to_u32() << 8)
+    }
+    for i in 0..s.faces.len() { m.faces.push(first + s.faces[i]) }
+}
+
+/// Lays a part of the right hand, whose corners move with its bones.
+fn lay_hand(mut m: Mesh, stuff: u32, part: u32, low: space.V3, high: space.V3, step: f32, f: space.V3 -> f32 from { f }) {
+    let s = shape.Skin.new()
+    shape.lay(mut s, mut m.bench, low, high, step, f)
+    add_hand(mut m, s, stuff, part)
+}
+
+fn add_hand(mut m: Mesh, s: shape.Skin, stuff: u32, of: u32) {
+    add(mut m, s, { p =>
+        let t = bike_glove.tied(of, p)
+        stuff | t.one << 8 | t.two << 16 | std.f32.round(std.f32.clamp(t.much, 0.0, 1.0) * 255.0).to_u32() << 24
+    })
+}
+
+/// Lays a part that moves with one bone.
+fn lay_with(mut m: Mesh, stuff: u32, bone: u32, low: space.V3, high: space.V3, step: f32, f: space.V3 -> f32 from { f }) {
+    let s = shape.Skin.new()
+    shape.lay(mut s, mut m.bench, low, high, step, f)
+    add(mut m, s, { _ => stuff | bone << 8 | bone << 16 | 255u32 << 24 })
+}
+
+fn add(mut m: Mesh, s: shape.Skin, what: space.V3 -> u32 from { what }) { add_among(mut m, s, { p => what(p) }, { q => near(q) }) }
+
+/// Adds a skin that stands among the solids of `others`, which take light from it.
+fn add_among(mut m: Mesh, s: shape.Skin, what: space.V3 -> u32 from { what }, others: space.V3 -> f32 from { others }) {
+    let first = (m.corners.len() / 4).to_u32()
+    for i in 0..s.places.len() {
+        let (p, n) = (s.places[i], s.ways[i])
+        let open = shape.open_at(p.along(n, 0.001), n, 0.085, { q => others(q) })
+        m.corners.push(part(p.x / RANGE) | part(p.y / RANGE) << 16)
+        m.corners.push(part(p.z / RANGE) | part(open) << 16)
+        m.corners.push(stage.tens(n.x, n.y, n.z))
+        m.corners.push(what(p))
+    }
+    for i in 0..s.faces.len() { m.faces.push(first + s.faces[i]) }
+}
+
+/// Everything laid so far once more on the left, with the bones of the left hand.
+@overflow(wrap)
+fn other_side(mut m: Mesh) {
+    let (corners, faces) = (m.corners.len() / 4, m.faces.len())
+    for i in 0..corners {
+        let (a, b, n, w) = (m.corners[i * 4], m.corners[i * 4 + 1], m.corners[i * 4 + 2], m.corners[i * 4 + 3])
+        // To the other side: the first number of the place and of the way change their sign.
+        m.corners.push(a & 4294901760 | 0 - (a & 65535) & 65535)
+        m.corners.push(b)
+        m.corners.push(n & 4294966272 | 0 - (n & 1023) & 1023)
+        m.corners.push(w + (bike_hands.SIDE << 8 | bike_hands.SIDE << 16))
+    }
+    let i: u64 = 0
+    while i < faces {
+        let (a, b, c) = (m.faces[i], m.faces[i + 1], m.faces[i + 2])
+        for x in [a, c, b] { m.faces.push(x + corners.to_u32()) }
+        i += 3
+    }
+}
+
+/// The room each corner of a mesh lies in, read from its words.
+fn rooms(m: Mesh) -> Vec<u64> {
+    let all: Vec<u64> = Vec.with_capacity<u64>(m.corners.len() / 4)
+    for i in 0..m.corners.len() / 4 {
+        let (a, c, n) = (m.corners[i * 4], m.corners[i * 4 + 1], m.corners[i * 4 + 2])
+        let p = v(whole(a & 65535, 16), whole(a >> 16, 16), whole(c & 65535, 16)).times(RANGE / 32767.0)
+        // What it is made of, and the bones it moves with, but not how much with which.
+        all.push(shape.room(p, v(whole(n & 1023, 10), whole(n >> 10 & 1023, 10), whole(n >> 20 & 1023, 10)), CLOSE, m.corners[i * 4 + 3] & 16777215))
+    }
+    all
+}
+
+/// A number with a sign, out of so many bits.
+fn whole(x: u32, bits: u32) -> f32 { if x >> (bits - 1) == 1 { x.to_f32() - (1u32 << bits).to_f32() } else { x.to_f32() } }
+
+fn send(mut b: Bike, mut m: Mesh, id: u32) needs { stage.Card } {
+    let many = m.faces.len()
+    let left = shape.fewer(m.faces, rooms(m))
+    for i in 0..left.len() { m.faces.push(left[i]) }
+    b.fewer[id.to_u64()] = left.len().to_u32()
+    stage.Card.words(BUFFERS + id * 2, stage.VERTICES, m.corners)
+    stage.Card.words(BUFFERS + id * 2 + 1, stage.FACES, m.faces)
+    lay_out(id)
+    b.faces[id.to_u64()] = many.to_u32()
+}
+
+fn lay_out(id: u32) needs { stage.Card } {
+    let l = stage.Layout.new()
+    l.corner(0, BUFFERS + id * 2, 4, stage.I16_NORMAL, 16, 0)
+    l.corner(1, BUFFERS + id * 2, 4, stage.TENS, 16, 8)
+    l.corner(2, BUFFERS + id * 2, 4, stage.U8, 16, 12)
+    l.make(BODY + id, BUFFERS + id * 2 + 1)
+}
+
+/// What `warm` needs, before anything is made: how the meshes lie, and room for the bones.
+pub fn begin() needs { stage.Card } {
+    stage.Card.room(PLACED, stage.BLOCK, bike_hands.BONES * 48)
+    lay_out(0)
+    lay_out(ARMS - BODY)
+    let l = stage.Layout.new()
+    l.corner(0, BUFFERS + 20, 4, stage.I16_NORMAL, 8, 0)
+    l.make(WINDOW, 0)
+}
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// Meshes of the pieces that are made one after another, so the page can breathe between them. The big one is sent at the end.
+pub struct Making { mesh: Mesh }
+
+pub fn start() -> Making { Making { mesh: Mesh { corners: [], faces: [], bench: shape.Bench.new() } } }
+
+pub fn make(mut b: Bike, mut k: Making, piece: u32) needs { stage.Card } {
+    match piece {
+        0 => {
+            lay(mut k.mesh, bike_saddle.BLACK, v(-0.50, -0.07, -0.03), v(0.50, 0.04, 0.11), 0.0042, true, { p => bike_saddle.bar(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.PAD, v(-0.13, -0.035, -0.035), v(0.13, 0.035, 0.035), 0.0030, true, { p => bike_saddle.pad(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.RUBBER, v(-0.51, -0.05, 0.0), v(-0.29, 0.04, 0.12), 0.0034, true, { p => bike_saddle.grip(p) }, { _ => 1.0 })
+        },
+        1 => {
+            lay(mut k.mesh, bike_saddle.SILVER, v(-0.30, -0.08, -0.06), v(0.30, 0.045, 0.10), 0.0022, true, { p => bike_saddle.silver(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.SILVER, v(-0.47, -0.025, -0.055), v(-0.27, 0.020, 0.010), 0.0022, true, { p => bike_saddle.lever(shape.mirrored(p)) }, { _ => 1.0 })
+        },
+        2 | 3 => {
+            let stuff = if piece == 2 { bike_saddle.BONE } else { bike_saddle.SILVER }
+            let s = shape.Skin.new()
+            if piece == 2 { bike_guard.shell(mut s) } else { bike_guard.band(mut s) }
+            s.mirror_from(0, 0)
+            add_among(mut k.mesh, s, { _ => stuff | 255u32 << 8 }, { q => shape.join(near(q), if piece == 2 { bike_guard.near_band(q) } else { bike_guard.near_shell(q) }) })
+        },
+        4 => {
+            lay(mut k.mesh, bike_saddle.BLACK, v(-0.36, -0.04, -0.07), v(0.36, 0.06, 0.08), 0.0024, true, { p => bike_saddle.boxes(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.BLACK, v(-0.21, -0.27, -0.10), v(0.32, 0.075, 0.11), 0.0032, true, { p => bike_saddle.hoses(p) }, { _ => 1.0 })
+        },
+        5 => {
+            lay(mut k.mesh, bike_saddle.BLACK, v(-0.03, -0.02, -0.125), v(0.098, 0.085, -0.01), 0.0022, true, { p => bike_saddle.gauge(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.DIAL, v(-0.015, -0.005, -0.105), v(0.082, 0.075, -0.02), 0.0020, false, { p => bike_saddle.dial(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.BLACK, v(-0.15, -0.19, -0.07), v(0.15, -0.04, 0.09), 0.0034, true, { p => bike_saddle.crown(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.GOLD, v(-0.14, -0.38, -0.16), v(0.14, -0.03, 0.06), 0.0036, true, { p => bike_saddle.gold(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.SILVER, v(-0.13, -0.07, 0.0), v(0.13, -0.03, 0.06), 0.0018, true, { p => bike_saddle.caps(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.BONE, v(-0.13, -0.20, -0.16), v(0.13, 0.02, 0.02), 0.0034, true, { p => bike_body.plate(p) }, { _ => 1.0 })
+        },
+        6 => {
+            lay(mut k.mesh, bike_saddle.BONE, v(-0.20, -0.42, -0.08), v(0.20, 0.03, 0.46), 0.0052, true, { p => bike_body.tank(p) }, { _ => 0.0 })
+            lay(mut k.mesh, bike_saddle.SILVER, v(-0.13, -0.10, 0.05), v(0.13, 0.0, 0.18), 0.0019, false, { p => bike_body.rim(p) }, { _ => 0.0 })
+        },
+        7 => {
+            veins(mut k.mesh)
+            lay(mut k.mesh, bike_saddle.KNEE, v(-0.36, -0.68, 0.0), v(0.36, -0.02, 0.84), 0.0086, true, { p => bike_body.knee(p) }, { _ => 0.0 })
+            lay(mut k.mesh, bike_saddle.PAD, v(-0.12, -0.43, 0.32), v(0.12, -0.19, 0.82), 0.0120, false, { p => bike_body.seat(p) }, { _ => 0.0 })
+        },
+        8 => {
+            send(mut b, mut k.mesh, 0)
+            k.mesh.corners.clear()
+            k.mesh.faces.clear()
+            for i in 0u32..4u32 {
+                let j = bike_hands.finger(i.to_u64())
+                let (low, high) = (j[1].plus(v(-0.030, -0.052, -0.018)), j[1].plus(v(0.030, 0.036, 0.050)))
+                lay_hand(mut k.mesh, bike_saddle.GLOVE, i, low, high, 0.0030, { p => bike_glove.finger(p, i.to_u64()) })
+            }
+            lay_hand(mut k.mesh, bike_saddle.GLOVE, bike_glove.THUMB, v(0.310, -0.050, 0.010), v(0.385, 0.032, 0.120), 0.0032, { p => bike_glove.thumb(p) })
+            lay_hand(mut k.mesh, bike_saddle.PALM, bike_glove.SLAB, v(0.33, 0.015, 0.03), v(0.45, 0.055, 0.12), 0.0024, { p => bike_glove.slab(p) })
+        },
+        9 => {
+            lay_hand(mut k.mesh, bike_saddle.GLOVE, bike_glove.PALM, v(0.32, -0.065, 0.015), v(0.51, 0.060, 0.215), 0.0032, { p => bike_glove.palm(p) })
+        },
+        10 => {
+            let s = shape.Skin.new()
+            bike_glove.sleeve(mut s, 60, 96)
+            add_hand(mut k.mesh, s, bike_saddle.DENIM, bike_glove.ARM)
+            other_side(mut k.mesh)
+            // Only the right grip turns, and only the right lever is a brake.
+            lay_with(mut k.mesh, bike_saddle.RUBBER, bike_hands.TWIST, v(0.29, -0.05, 0.0), v(0.51, 0.04, 0.12), 0.0034, { p => bike_saddle.grip(p) })
+            lay_with(mut k.mesh, bike_saddle.SILVER, bike_hands.LEVER, v(0.27, -0.025, -0.055), v(0.47, 0.020, 0.010), 0.0022, { p => bike_saddle.lever(p) })
+            send(mut b, mut k.mesh, 5)
+            k.mesh.corners.clear()
+            k.mesh.faces.clear()
+        },
+        11 | 12 | 13 | 14 | 15 => timer(mut b, mut k, piece - 11),
+        _ => small(mut b, mut k),
+    }
+}
+
+/// The timer with what holds it and the card, in four parts, then the flag in it and the card.
+fn timer(mut b: Bike, mut k: Making, part: u32) needs { stage.Card } {
+    match part {
+        0 => lay_beside(mut k.mesh, bike_saddle.SILVER, v(-0.320, -0.040, -0.060), v(0.350, 0.130, 0.105), 0.0017, { p => bike_timer.irons(p) }),
+        1 => lay_beside(mut k.mesh, bike_timer.CRACKLE, v(0.080, -0.055, -0.045), v(0.345, 0.120, 0.110), 0.0021, { p => bike_timer.box(p) }),
+        2 => lay_beside(mut k.mesh, bike_saddle.SILVER, v(0.095, -0.050, -0.030), v(0.330, 0.105, 0.110), 0.0013, { p => bike_timer.lips(p) }),
+        3 => {
+            lay_beside(mut k.mesh, bike_timer.DRUMS, v(0.095, -0.020, -0.040), v(0.330, 0.105, 0.095), 0.0018, { p => bike_timer.drums(p) })
+            send_and_clear(mut b, mut k, 6)
+        },
+        _ => {
+            lay(mut k.mesh, bike_timer.FLAG, v(-0.097, -0.027, -0.027), v(0.097, 0.027, 0.027), 0.0022, false, { p => bike_timer.flag(p) }, { _ => 1.0 })
+            send_and_clear(mut b, mut k, 7)
+            lay(mut k.mesh, bike_timer.TIN, v(-0.070, -0.064, -0.006), v(0.070, 0.064, 0.006), 0.0013, false, { p => bike_timer.card(p) }, { _ => 1.0 })
+            lay(mut k.mesh, bike_saddle.SILVER, v(-0.040, 0.050, -0.010), v(0.040, 0.070, 0.010), 0.0010, false, { p => bike_timer.rings(p) }, { _ => 1.0 })
+            send_and_clear(mut b, mut k, 8)
+        },
+    }
+}
+
+fn send_and_clear(mut b: Bike, mut k: Making, id: u32) needs { stage.Card } {
+    send(mut b, mut k.mesh, id)
+    k.mesh.corners.clear()
+    k.mesh.faces.clear()
+}
+
+/// Lays a part of the timer or what holds it, among everything on the bars.
+fn lay_beside(mut m: Mesh, stuff: u32, low: space.V3, high: space.V3, step: f32, f: space.V3 -> f32 from { f }) {
+    let s = shape.Skin.new()
+    shape.lay(mut s, mut m.bench, low, high, step, f)
+    add_among(mut m, s, { _ => stuff | 255u32 << 8 }, { q => shape.join(bike_timer.box(q), near_bare(q)) })
+}
+
+/// What moves by itself: the fender, the wheel, the needle, and the glass.
+fn small(mut b: Bike, mut k: Making) needs { stage.Card } {
+    let s = shape.Skin.new()
+    bike_body.fender(mut s)
+    add(mut k.mesh, s, { _ => bike_saddle.BONE | 255u32 << 8 })
+    send(mut b, mut k.mesh, 1)
+    k.mesh.corners.clear()
+    k.mesh.faces.clear()
+    lay(mut k.mesh, bike_saddle.RUBBER, v(-0.065, -0.37, -0.37), v(0.065, 0.37, 0.37), 0.0062, false, { p => bike_body.tire(p) }, { _ => 1.0 })
+    lay(mut k.mesh, bike_saddle.BLACK, v(-0.055, -0.28, -0.28), v(0.055, 0.28, 0.28), 0.0080, false, { p => bike_body.hub(p) }, { _ => 1.0 })
+    send(mut b, mut k.mesh, 2)
+    k.mesh.corners.clear()
+    k.mesh.faces.clear()
+    let (middle, way) = bike_saddle.gauge_middle()
+    let t = space.facing(way.times(-1.0), space.UP)
+    // The needle lies around zero, so that it can turn.
+    lay(mut k.mesh, bike_saddle.NEEDLE, v(-0.006, -0.009, -0.004), v(0.006, 0.034, 0.004), 0.0009, false, { p => bike_saddle.needle(middle.along(way, 0.0044).plus(t.apply(p))) }, { _ => 1.0 })
+    send(mut b, mut k.mesh, 3)
+    // A plain piece behind the frame of the window.
+    let corners: Vec<u32> = []
+    let side = space.RIGHT.times(bike_body.WINDOW_HALF.0 + 0.012)
+    let up = bike_body.WINDOW_UP.times(bike_body.WINDOW_HALF.1 + 0.010)
+    for (x, y) in [(-1.0f32, -1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, 1.0f32)] {
+        let p = bike_body.WINDOW.along(side, x).along(up, y)
+        corners.push(part(p.x / RANGE) | part(p.y / RANGE) << 16)
+        corners.push(part(p.z / RANGE))
+    }
+    stage.Card.words(BUFFERS + 20, stage.VERTICES, corners)
+    k.mesh = Mesh { corners: [], faces: [], bench: shape.Bench.new() }
+}
+
+/// The steering: around the head of the frame, which leans back.
+const HEAD: space.V3 = space.V3 { x: 0.0, y: -0.068, z: 0.020 }
+const HEAD_WAY: space.V3 = space.V3 { x: 0.0, y: 0.912, z: 0.411 }
+
+fn put(at: space.V3, t: space.Turn) -> [f32; 8] { [at.x, at.y, at.z, RANGE, t.x, t.y, t.z, t.w] }
+
+/// Where the bars are, from the eye, and how they are turned.
+pub fn bars(s: Seat) -> (space.V3, space.Turn) { bars_at(s.at, s.turn, s.steer) }
+
+/// The same for a bike whose crossbar is at `at` and which is turned like `turn`.
+pub fn bars_at(at: space.V3, turn: space.Turn, by: f32) -> (space.V3, space.Turn) {
+    let steer = space.turn(HEAD_WAY, by)
+    (at.plus(turn.apply(HEAD.minus(steer.apply(HEAD)))), turn.after(steer))
+}
+
+/// `plain` is for a machine that cannot keep up.
+pub fn draw(b: Bike, mut l: stage.List, s: Seat, plain: bool) {
+    let steer = space.turn(HEAD_WAY, s.steer)
+    let (bars_at, bars) = bars(s)
+    let frame = put(s.at, s.turn)
+    let with_bars = put(bars_at, bars)
+    let slid = put(bars_at.plus(bars.apply(HEAD_WAY.times(s.dive))), bars)
+    let hub = bars_at.plus(bars.apply(bike_body.HUB.along(HEAD_WAY, s.dive)))
+    let wheel = put(hub, bars.after(space.turn(space.RIGHT, s.roll)))
+    l.how(stage.SOLID)
+    one(b, mut l, 0, plain, frame, with_bars, s.flow, s.bubbles, s.fun)
+    one(b, mut l, 1, plain, slid, slid)
+    one(b, mut l, 2, plain, wheel, wheel)
+    let (middle, way) = bike_saddle.gauge_middle()
+    let t = bars.after(space.facing(way.times(-1.0), space.UP)).after(space.turn(space.v3(0.0, 0.0, 1.0), 2.25 - 4.5 * s.needle))
+    let n = put(bars_at.plus(bars.apply(middle.along(way, 0.0044))), t)
+    one(b, mut l, 3, plain, n, n)
+    one(b, mut l, 6, plain, with_bars, with_bars)
+    let (flag_at, flag_turn) = bike_timer.flag_place(s.shows)
+    let f = put(bars_at.plus(bars.apply(flag_at)), bars.after(flag_turn))
+    one(b, mut l, 7, plain, f, f)
+    for (there, card_at, card_turn) in bike_timer.card_places(s.shows) {
+        if there {
+            let c = put(bars_at.plus(bars.apply(card_at)), bars.after(card_turn))
+            one(b, mut l, 8, plain, c, c)
+        }
+    }
+    hands(b, mut l, s, bars, bars_at, steer, plain)
+    // The blood stands level in the tank, whatever the bike does.
+    l.how(stage.TEST + stage.WRITE)
+    // The shallow ends of the tank check the swing. Measure the height along the sloping window.
+    let room = std.f32.min(s.full, 1.0 - s.full) * 2.0
+    let up = space.UP.toward(s.blood.up(), 0.16 + 0.52 * room).unit()
+    let high = (s.full - 0.5) * 2.0 * bike_body.WINDOW_HALF.1 * up.dot(bike_body.WINDOW_UP) + 0.0018 * s.flow.squeeze
+    let w = std.f32.min(s.blood.waves, 1.0)
+    l.draw(GLASS, WINDOW, 0, 6, 0, 0, [s.at.x, s.at.y, s.at.z, RANGE, s.turn.x, s.turn.y, s.turn.z, s.turn.w, s.fun.since(.Slap), s.fun.since(.Wink), s.fun.since(.Gulp), 0.0, 0.0, 0.0, 0.0, 0.0,
+        up.x, up.y, up.z, high, 0.0045 * w, 0.0025 * w, s.blood.phase, s.blood.phase * 1.7, s.eye.x, s.eye.y, s.eye.z, s.full, s.flow.drive, s.flow.squeeze, s.flow.gone, s.spill])
+}
+
+/// One corner of each kind, for `scene.warm`.
+pub fn warm(mut l: stage.List) {
+    let none: [f32; 32] = [0.0; 32]
+    l.how(stage.SOLID)
+    l.draw(SOLID, BODY, 0, 3, 0, 0, none[0..16])
+    l.tie(1, PLACED)
+    l.draw(HANDS, ARMS, 0, 3, 0, 0, none[0..4])
+    l.how(stage.TEST + stage.WRITE)
+    l.draw(GLASS, WINDOW, 0, 3, 0, 0, none)
+}
+
+/// Both hands, the arms behind them, the grip they turn and the lever they pull.
+fn hands(b: Bike, mut l: stage.List, s: Seat, bars: space.Turn, bars_at: space.V3, steer: space.Turn, plain: bool) {
+    let all: [bike_whole_move.Bone; 34] = [bike_whole_move.STILL; 34]
+    bike_hands.bones(s.hold, bike_whole_move.around(steer, HEAD).back(), mut all)
+    let whole = bike_whole_move.placed(bars, bars_at)
+    let rows: [f32; 408] = [0.0; 408]
+    for i in 0..all.len() {
+        let t = whole.after(all[i])
+        let row = [t.x.x, t.y.x, t.z.x, t.at.x, t.x.y, t.y.y, t.z.y, t.at.y, t.x.z, t.y.z, t.z.z, t.at.z]
+        for k in 0..12 { rows[i * 12 + k] = row[k] }
+    }
+    l.fill(PLACED, 0, rows)
+    l.tie(1, PLACED)
+    let (first, many) = b.part(5, plain)
+    l.draw(HANDS, ARMS, first, many, 0, 0, [0.0, 0.0, 0.0, RANGE])
+}
+
+/// Which corners of a mesh are drawn: the first of them, and how many.
+fn Bike.part(b: Bike, id: u32, plain: bool) -> (u32, u32) { if plain { (b.faces[id.to_u64()], b.fewer[id.to_u64()]) } else { (0, b.faces[id.to_u64()]) } }
+
+fn one(b: Bike, mut l: stage.List, id: u32, plain: bool, a: [f32; 8], c: [f32; 8], flow: bike_heart.Flow = bike_heart.Flow {}, bubbles: f32 = 10.0, fun: bike_heart.Mischief = bike_heart.Mischief {}) {
+    let (first, many) = b.part(id, plain)
+    l.draw(SOLID, BODY + id, first, many, 0, 0, [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], flow.drive, flow.squeeze, flow.gone, if plain { -1.0 } else { bubbles }, fun.since(.Gulp), 0.0, 0.0, 0.0])
+}

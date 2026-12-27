@@ -1,0 +1,142 @@
+// A rider made of rules: looks ahead down a course, picks a speed for what is coming, and works the same controls as a person.
+namespace ride
+
+/// One place on the way down.
+@derive(Copy)
+pub struct Mark {
+    pub x: f32
+    pub z: f32
+    pub heading: f32
+    /// How sharply the course turns to the right here: one over the radius.
+    pub bend: f32
+    /// From the middle to the edge, in meters.
+    pub half: f32
+    /// A good speed here, in meters a second, for whoever laid out the course and knows its jumps.
+    pub speed: f32 = 99.0
+    /// Meters down for every meter along. The steeper, the less the brakes hold.
+    pub fall: f32 = 0.0
+}
+
+/// Anything that can be ridden along. Answers without allocating.
+pub trait Course {
+    /// The place `along` meters from the start.
+    fn mark(c: Self, along: f32) -> Mark
+}
+
+/// How somebody rides.
+@derive(Copy)
+pub struct Skill {
+    /// How much of the grip he trusts in a turn, and how hard he brakes, as shares of gravity.
+    pub nerve: f32
+    pub brakes: f32
+    /// Never faster than this, in meters a second, and how much of the good speed he rides at.
+    pub most: f32
+    pub pace: f32
+    /// How much faster on open stretches.
+    pub straight: f32 = 0.0
+    /// Where on the trail he likes to be, from -1 (left edge) to 1.
+    pub line: f32
+    /// How far the hands wander, from 0 (none) to about 1, and how late they are, in seconds.
+    pub shake: f32
+    pub late: f32
+}
+
+pub const GOOD: Skill = Skill { nerve: 0.50, brakes: 0.40, most: 32.0, pace: 1.0, straight: 0.14, line: 0.0, shake: 0.06, late: 0.0 }
+pub const CLUMSY: Skill = Skill { nerve: 0.66, brakes: 0.50, most: 30.0, pace: 1.0, line: 0.0, shake: 0.45, late: 0.14 }
+
+/// Somebody at a keyboard: sees what is coming, and has only his thumbs.
+pub const KEYS: Skill = Skill { nerve: 0.52, brakes: 0.42, most: 32.0, pace: 0.95, line: 0.0, shake: 0.12, late: 0.05 }
+
+@derive(Copy)
+pub struct Rider {
+    pub skill: Skill
+    /// Meters from the start of the course.
+    pub along: f32
+    /// Meters to the right of its middle.
+    pub off: f32
+    /// The fastest he would be here, in meters a second, with what is coming.
+    pub fit: f32
+    /// Seconds he has been well off the trail.
+    pub astray: f32
+    /// Seconds since the hands he helps steered.
+    priv idle: f32
+    priv lean: f32
+    priv gas: f32
+    priv wander: f32
+    priv aim: f32
+    priv luck: u32
+}
+
+pub fn Rider.new(skill: Skill, along: f32, seed: u32) -> Rider {
+    Rider { skill, along, off: 0.0, fit: 99.0, astray: 0.0, idle: 99.0, lean: 0.0, gas: 0.0, wander: 0.0, aim: 0.0, luck: seed | 1 }
+}
+
+@overflow(wrap)
+fn Rider.chance(mut p: Rider) -> f32 {
+    p.luck = p.luck * 1664525 + 1013904223
+    (p.luck >> 8).to_f32() * (2.0 / 16777216.0) - 1.0
+}
+
+/// This far off his line a rider begins to mind: near the edge of the trail.
+fn half_way(m: Mark) -> f32 { std.f32.max(0.8, m.half * 0.7) }
+
+/// How far ahead in time the rider steers, in seconds, and how firmly he comes back to his line, in radians a second.
+const AHEAD: f32 = 0.42
+const PULL: f32 = 1.8
+
+/// What the rider does in this step.
+pub fn Rider.step<C: Course>(mut p: Rider, c: C, r: Ride) -> hands.Meaning {
+    let here = c.mark(p.along)
+    let way = way_of(here.heading)
+    let side = space.v3(-way.z, 0.0, way.x)
+    let from = space.v3(r.at.x - here.x, 0.0, r.at.z - here.z)
+    p.along = std.f32.max(0.0, p.along + std.f32.clamp(from.dot(way), -1.0, 1.0))
+    p.off = from.dot(side)
+    let speed = r.speed()
+
+    // A bike takes a moment to lean over, so the rider steers for where he will be by then.
+    let turns = (if r.nimble { r.carve } else { GRAVITY * std.f32.tan(std.f32.clamp(r.lean / LEAN_OVER, -1.0, 1.0)) }) / std.f32.max(speed, 3.0)
+    let goes = if speed > 2.0 { heading_of(r.going) } else { r.heading() }
+    let then = way_of(goes + turns * AHEAD * 0.5)
+    let m = c.mark(p.along + speed * AHEAD)
+    let out = way_of(m.heading)
+    let line = p.skill.line * std.f32.max(0.0, m.half - 0.8)
+    let gap = space.v3(r.at.x + then.x * speed * AHEAD - m.x, 0.0, r.at.z + then.z * speed * AHEAD - m.z)
+    let wide = std.f32.clamp(gap.dot(space.v3(-out.z, 0.0, out.x)) - line, -6.0, 6.0)
+    let askew = wrapped(goes + turns * AHEAD - m.heading)
+    let quick = std.f32.max(speed, 3.0)
+    let bend = m.bend - 1.7 * PULL / quick * std.f32.sin(std.f32.clamp(askew, -1.5, 1.5)) - PULL * PULL / (quick * quick) * wide
+    let most = if r.nimble { r.reach(quick) } else { std.f32.min(GRAVITY * 0.86, TURN_MOST * quick) }
+    let wish = std.f32.clamp(bend * quick * quick / most, -1.0, 1.0)
+
+    // The slowest speed the way ahead asks for, given the room there is to brake.
+    let goal_speed = p.skill.most
+    let far: f32 = 3.0
+    while far < 70.0 {
+        let m = c.mark(p.along + far)
+        let pace = p.skill.pace + p.skill.straight * std.f32.smoothstep(20.0, 25.0, m.speed)
+        let turn = std.f32.min(m.speed * pace, std.f32.sqrt(p.skill.nerve * GRAVITY / std.f32.max(std.f32.abs(m.bend), 0.002)))
+        goal_speed = std.f32.min(goal_speed, std.f32.sqrt(turn * turn + 2.0 * std.f32.max(0.12, p.skill.brakes - 0.5 * std.f32.max(0.0, m.fall)) * GRAVITY * std.f32.max(0.0, far - 3.0 - 0.2 * speed)))
+        far += 4.0 + far * 0.12
+    }
+    p.fit = goal_speed
+    // Off the line, or turning as hard as it goes, he gives up speed to get back.
+    let lost = std.f32.smoothstep(half_way(here), half_way(here) + 3.0, std.f32.abs(wide))
+    let short = goal_speed * (1.0 - 0.45 * lost) - speed
+
+    // Hands that shake and come late.
+    p.wander = ease(p.wander, p.chance() * 6.0, 2.5)
+    let lag = if p.skill.late > 0.0 { 1.0 / p.skill.late } else { 30.0 }
+    p.lean = ease(p.lean, wish + p.wander * p.skill.shake * 0.5, lag)
+    p.gas = ease(p.gas, std.f32.clamp(short * 0.45 + 0.15, -1.0, 1.0), lag * 0.7)
+    // Nobody brakes in the air, and not hard at a full lean.
+    let flying = r.air_time > 0.05
+    let brake = if flying { 0.0 } else { std.f32.clamp(-p.gas - 0.05, 0.0, 1.0) * (1.0 - 0.5 * std.f32.abs(p.lean) * std.f32.abs(p.lean)) }
+    // Whoever is down the mountain asks to be put back, as a person would.
+    p.astray = if std.f32.abs(p.off) > here.half + 5.0 && !(r.phase is .Falling) { p.astray + STEP } else { 0.0 }
+    let back = p.astray > 1.2
+    if back { p.astray = 0.0 }
+    hands.Meaning {
+        back, throttle: if flying { std.f32.clamp(p.gas, 0.0, 0.3) } else { std.f32.max(0.0, p.gas) }, front: brake * 0.9, rear: brake, lean: std.f32.clamp(p.lean, -1.0, 1.0),
+    }
+}

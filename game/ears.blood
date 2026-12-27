@@ -1,0 +1,136 @@
+// Everything heard, mixed for two ears. It runs beside the speaker, in a copy of the game that knows nothing but the numbers it is told, so a slow picture
+// never makes a gap. `ears_heard.blood` says which number is which.
+namespace ears
+
+/// Things that change slowly are looked at once in this many samples, counted from the first one, so the size of a block changes nothing.
+const STRIDE: u32 = 32
+
+pub struct Ears {
+    priv rate: f32
+    priv told: Vec<f32>
+    priv count: u32 = 0
+    priv own: Vec<Own>
+    priv riders: Vec<Other>
+    priv heart: Chest
+    priv lens: Lens
+    priv boost: Boost
+    priv road: Vec<Road>
+    priv place: Vec<Place>
+    priv loud: f32 = 0.0
+    priv middle_left: tone.Soft
+    priv middle_right: tone.Soft
+    priv guard: tone.Guard
+}
+
+/// Two ears that have not been told anything yet and are silent. All memory they will ever need is made here.
+pub fn make(rate: f32, seed: u32) -> Ears { with(rate, seed, motor.Build {}) }
+
+/// The same on a bike of another build.
+pub fn with(rate: f32, seed: u32, build: motor.Build) -> Ears {
+    let told: Vec<f32> = []
+    for _ in 0..NUMBERS { told.push(0.0) }
+    told[REVS] = 1500.0
+    let riders: Vec<Other> = []
+    for i in 0..RIDERS { riders.push(other(i, rate, seed)) }
+    Ears {
+        rate, told, own: [own(rate, seed, build)], riders, heart: chest(rate), lens: lens(rate, seed), boost: boost(rate, seed), road: [road(rate, seed)], place: [place(rate, seed)],
+        middle_left: tone.soft(16.0, rate), middle_right: tone.soft(16.0, rate), guard: tone.guard(0.0015, 0.3, 0.86, rate)
+    }
+}
+
+/// What there is to hear from now on. Everything glides there, so it may come as seldom as pictures do.
+pub fn Ears.hear(mut e: Ears, numbers: [f32]) {
+    let gear = e.told[GEAR]
+    for i in 0..NUMBERS {
+        let x = if i < numbers.len() { numbers[i] } else { 0.0 }
+        e.told[i] = if std.f32.is_finite(x) { x } else { 0.0 }
+    }
+    if e.told[GEAR] != gear { e.own[0].clunk() }
+    if e.told[CARD] > 0.0 { e.own[0].tin = 0.42 }
+    if e.told[BEAT] > 0.0 { e.heart.strike(e.told[BEAT]) }
+    if e.told[COUGH] > 0.0 { e.boost.cough = 1.0 }
+    if e.told[LANDED] > 0.0 { e.road[0].land(e.told[LANDED]) }
+    if e.told[WHISTLE] > 0.0 { e.place[0].warn(e.told[WHISTLE], e.told[WHISTLE_SIDE]) }
+    e.place[0].cliff.hear(e.told)
+    e.lens.hear(e.told[SLAP], e.told[SQUEAK])
+    if e.told[CRASHED] > 0.0 { e.road[0].crash(e.told[CRASHED], e.rate) }
+}
+
+/// The next samples for each ear.
+pub fn Ears.fill(mut e: Ears, mut left: [f32], mut right: [f32]) {
+    // A full sweep takes sixty milliseconds. At the stop the echoes wait too.
+    let change = 1.0 / (0.060 * e.rate)
+    let goal = tone.within(e.told[LOUD], 0.0, 1.0)
+    for i in 0..std.num.min(left.len(), right.len()) {
+        e.loud += tone.within(goal - e.loud, -change, change)
+        if e.loud == 0.0 {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        if e.count % STRIDE == 0 { e.look() }
+        e.count = e.count + 1 & 0xffff
+        let (l, r) = e.sample()
+        left[i] = l * e.loud
+        right[i] = r * e.loud
+    }
+}
+
+fn Ears.look(mut e: Ears) {
+    e.own[0].look(e.told, e.rate)
+    e.heart.look(e.told)
+    for i in 0..RIDERS { e.riders[i].look(e.told[OTHERS + i * EACH..OTHERS + (i + 1) * EACH], e.rate) }
+    e.road[0].look(e.told, e.rate)
+    e.place[0].look(e.told, e.rate)
+}
+
+fn Ears.sample(mut e: Ears) -> (f32, f32) {
+    let o = e.own[0].sample()
+    let extra = e.boost.sample(e.told[BOOST])
+    let left = o.left + extra.left
+    let right = o.right + extra.right
+    let send = o.send + extra.send
+    let b = e.heart.sample() + e.lens.sample()
+    left += b
+    right += b
+    for i in 0..RIDERS {
+        if e.riders[i].here() {
+            let r = e.riders[i].sample(e.rate)
+            left += r.left
+            right += r.right
+            send += r.send
+        }
+    }
+    let g = e.road[0].sample()
+    let p = e.place[0].sample(send + g.send)
+    e.guard.hear(e.middle_left.high(left + g.left + p.left) * 1.25, e.middle_right.high(right + g.right + p.right) * 1.25)
+}
+
+/// One sample for each ear, and how much of it goes out to the rocks and comes back.
+@derive(Copy)
+struct Both {
+    left: f32
+    right: f32
+    send: f32
+}
+
+/// Something at a distance. It moves smoothly, and when it is suddenly elsewhere it falls silent first, so that nothing howls across the sky.
+@derive(Copy)
+struct Away {
+    meters: tone.Ease
+    here: tone.Soft
+    want: f32
+}
+
+const LEAP: f32 = 30.0
+
+fn away(seconds: f32, rate: f32) -> Away { Away { meters: tone.ease(seconds, rate, 0.0), here: tone.glide(0.03, rate, 0.0), want: 0.0 } }
+
+/// Goes toward `meters`, 0 for nothing there. Gives how far it is now. `here.y` says how much of it is there.
+@inline
+fn Away.go(mut a: Away) -> f32 {
+    let far = std.f32.abs(a.want - a.meters.y) > LEAP
+    a.here.low(if a.want > 0.0 && !far { 1.0 } else { 0.0 })
+    if far && a.here.y < 0.002 { a.meters.jump(a.want) }
+    if a.want > 0.0 && !far { a.meters.to(a.want) } else { a.meters.y }
+}

@@ -1,0 +1,144 @@
+// Talus spreads from the foot of the cliff in fingers. Harder beds hold up broad steps and the cap.
+namespace utah
+
+fn butte(mut m: body.Bodies, x: f32, z: f32, up: f32, wide: f32, seed: u32) {
+    let near = x.abs() < 4500.0 && z > -8200.0
+    let n: u32 = if near { 68 } else { 26 }
+    let first = m.next()
+    let h = grain.hash(0, 2, seed)
+    let top = 0.76 + 0.51 * grain.unit(h, 0)
+    let aspect = 0.57 + 0.54 * grain.unit(h, 1)
+    let (sn, cs) = (grain.unit(h, 2) * std.f32.TAU).sin_cos()
+    for (high, radius) in [
+        (0.0f32, 1.49f32), (0.09, 1.09), (0.21, 0.82), (0.25, 0.72), (0.29, 0.70), (0.315, 0.61),
+        (0.44, 0.51), (0.46, 0.46), (0.52, 0.45), (0.57, 0.36), (0.64, 0.33), (0.84, 0.31),
+        (0.86, 0.32), (0.89, 0.26), (0.97, 0.28), (1.0, 0.25)
+    ] {
+        if !near && high > 0.09 && high < 0.97 && high != 0.29 && high != 0.57 && high != 0.64 { continue }
+        let a = m.next()
+        for i in 0..n {
+            let (v, u) = (i.to_f32() * std.f32.TAU / n.to_f32()).sin_cos()
+            let face = grain.at(u * 3.4, v * 3.4, seed)
+            let spur = grain.at(u * 10.1, v * 10.1, seed + 13)
+            let flutes = grain.at(u * 23.0 + high * 4.0, v * 23.0, seed + 21)
+            let crown = grain.step(0.31, 0.73, high)
+            let r = wide * radius * (1.0 + 0.27 * face + 0.16 * spur + 0.053 * flutes) * grain.mix(1.0, top, crown)
+            let dx = u * r + high * wide * 0.20
+            let dz = v * r * aspect
+            let bend = (0.037 * face + 0.052 * spur + 0.022 * flutes) * (1.0 - grain.step(0.34, 0.67, high))
+            let y = 143.0 + up * (high + bend * grain.step(0.0, 0.2, high))
+            m.put(space.v3(x + cs * dx - sn * dz, y, z + cs * dz + sn * dx), BUTTE, high)
+        }
+        if a != first { m.join(a - n, n, true) }
+        if high == 0.29 { m.smooth(first, n, true) }
+    }
+    let a = m.next()
+    m.put(space.v3(x + cs * wide * 0.2, 143.0 + up, z + sn * wide * 0.2), BUTTE, 1.0)
+    for i in 0..n {
+        for k in [a - n + i, a - n + (i + 1) % n, a] { m.faces.push(k) }
+    }
+}
+
+/// A flood plain inside the bends, then the low terraces cut by the river. Each bank meets the water at the same height.
+fn river(mut m: body.Bodies) {
+    let rows = m.next()
+    let first = rows
+    let widths: [f32; 14] = [0.0, 19.0, 47.0, 92.0, 179.0, 245.0, 272.0, 404.0, 596.0, 777.0, 842.0, 1089.0, 1664.0, 2960.0]
+    let n = widths.len().to_u32()
+    let stride = 2 + n * 2
+    let rows_along: u32 = 1050
+    for i in 0..rows_along {
+        let z = 2950.0 - i.to_f32() * 18.0
+        let bend = 1070.0 * grain.step(0.0, 1230.0, 1310.0 - (z + 4730.0).abs())
+        let x = -1560.0 - bend + 324.0 * (z / 640.0).sin() + 169.0 * (z / 171.0).cos() + 71.0 * (z / 93.0).sin()
+        let half = 45.0 + 12.0 * (z / 119.0).sin() + 7.0 * grain.at(z / 87.0, x / 150.0, 604)
+        let a = m.next()
+        for side in [-half, half] { m.put(space.v3(x + side, 177.0, z), WATER, 0.0) }
+        for side in [-1.0f32, 1.0] {
+            let edge = m.next()
+            let bank = 1.0 + 0.33 * grain.at(z / 418.0, side, 614)
+            for w in widths {
+                let out = w * bank
+                let ridges = grain.at(out / 130.0, z / 95.0, 615) + 0.45 * grain.at(out / 45.0, z / 53.0, 616)
+                let level = grain.step(200.0, 274.0, w) * 27.0 + grain.step(755.0, 820.0, w) * 45.0
+                let y = 177.0 + grain.step(0.0, 91.0, w) * (13.0 + 12.0 * ridges) + level * (0.56 + 0.16 * ridges)
+                let high = grain.mix(y, 148.0, grain.step(1664.0, 2960.0, w))
+                let shift = grain.mix(x, -1630.0, grain.step(214.0, 2950.0, out) * 0.65)
+                m.put(space.v3(shift + side * (half + out), high, z), FLOOR, 1.0 - grain.step(11.0, 96.0, out))
+            }
+            if a > rows {
+                for j in edge..edge + n - 1 { m.quad(j - stride, j - stride + 1, j + 1, j) }
+            }
+        }
+        if a > rows { m.quad(a - stride, a - stride + 1, a + 1, a) }
+        if i % 150 == 149 || i + 1 == rows_along {
+            bound(mut m, first)
+            first = a
+        }
+    }
+}
+
+fn country(mut m: body.Bodies) {
+    river(mut m)
+    let luck: u32 = 783
+    for (x, z, up, wide) in [
+        (-2340.0f32, -3270.0f32, 760.0f32, 410.0f32), (-2550.0, -3360.0, 881.0, 236.0),
+        (-850.0, -4590.0, 920.0, 364.0), (-612.0, -4540.0, 680.0, 167.0), (912.0, -4050.0, 940.0, 631.0),
+        (1690.0, -4540.0, 1120.0, 576.0), (401.0, -6050.0, 1180.0, 870.0), (-3510.0, -6260.0, 910.0, 575.0)
+    ] {
+        let first = m.next()
+        butte(mut m, x, z, up, wide, luck)
+        butte(mut m, x - 0.38 * wide, z + 0.24 * wide, up * 0.82, wide * 0.37, luck + 112)
+        butte(mut m, x + 0.42 * wide, z - 0.15 * wide, up * 0.58, wide * 0.46, luck + 95)
+        bound(mut m, first)
+        luck += 1
+    }
+    // A lower bench around each of the small spires, with daylight between them.
+    for (x, z, up, wide) in [
+        (-2190.0f32, -3090.0f32, 465.0f32, 279.0f32), (-2680.0, -3430.0, 410.0, 385.0),
+        (-1150.0, -4590.0, 565.0, 361.0), (-950.0, -4330.0, 353.0, 620.0),
+        (-3680.0, -3640.0, 508.0, 550.0), (-3710.0, -3770.0, 693.0, 176.0)
+    ] {
+        let first = m.next()
+        butte(mut m, x, z, up, wide, luck)
+        bound(mut m, first)
+        luck += 1
+    }
+    for i in 0..65u32 {
+        let x = (parts.next(mut luck) - 0.5) * 32500.0
+        let z = 1500.0 - parts.next(mut luck) * 20400.0
+        if x.abs() < 4100.0 && z > -7300.0 { continue }
+        let high = 360.0 + parts.next(mut luck) * 890.0
+        let wide = 311.0 + parts.next(mut luck) * 960.0
+        butte(mut m, x, z, high, wide, i)
+        if i % 3 == 0 { butte(mut m, x + wide * 0.56, z, high * 0.93, wide * 0.45, i + 200) }
+    }
+    // Tables on the horizon stand against the sky beyond the high street.
+    for i in 0..24u32 {
+        let x = i.to_f32() * 1530.0 - 16500.0
+        if i % 4 == 2 { continue }
+        let up = 1325.0 + 840.0 * grain.at(x / 2400.0, 0.5, 800)
+        butte(mut m, x, -15400.0 - 1300.0 * grain.at(x / 2800.0, 0.5, 801), up, 1670.0 + 1500.0 * parts.next(mut luck), i + 810)
+    }
+    // Low ridges fade into the sky farther off than the streets.
+    let first = m.next()
+    let n: u32 = 172
+    for i in 0..16u32 {
+        let r = 8100.0 + i.to_f32() * 930.0
+        let a = m.next()
+        for j in 0..n {
+            let (sn, cs) = (j.to_f32() * std.f32.TAU / n.to_f32()).sin_cos()
+            let x = r * cs
+            let z = r * sn - 2630.0
+            let fall = grain.at(x / 3450.0, z / 2650.0, 676) + 0.31 * grain.at(x / 815.0, z / 625.0, 677)
+            let high = 148.0 + grain.step(8200.0, 18600.0, r) * (2410.0 + 880.0 * fall)
+            m.put(space.v3(x, high, z), FLOOR, 0.0)
+        }
+        if a > first { m.join(a - n, n, true) }
+    }
+    m.smooth(first, n, true)
+    let a = m.next()
+    for z in [-36000.0f32, 36000.0] { for x in [-36000.0f32, 36000.0] { m.put(space.v3(x, 170.0, z), FLOOR, 0.0) } }
+    m.join(a, 2, false)
+    m.part(space.v3(0.0, 170.0, 0.0), 60000.0, false)
+}

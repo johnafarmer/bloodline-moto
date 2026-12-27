@@ -1,0 +1,128 @@
+namespace tone
+
+const RATE: f32 = 48000.0
+
+/// How loud a pitch comes out of a filter, once it has settled, against how loud it went in.
+fn through(hz: f32, f: f32 -> f32) -> f32 {
+    let most: f32 = 0.0
+    let at: f32 = 0.0
+    for i in 0..4800 {
+        at = std.f32.fract(at + hz / RATE)
+        let x = sine(at)
+        let y = f(x)
+        if i > 2400 { most = std.f32.max(most, std.f32.abs(y)) }
+    }
+    most
+}
+
+fn close(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+
+test "the quick sine is a sine" {
+    for i in 0..400 {
+        let t = i.to_f32() * 0.013 - 2.6
+        assert close(sine(t), std.f32.sin(t * std.f32.TAU), 0.0015)
+    }
+}
+
+test "luck is the same from the same seed, even, and centered" {
+    let a = luck(5)
+    let b = luck(5)
+    let c = luck(6)
+    let sum: f32 = 0.0
+    let power: f32 = 0.0
+    let same: u32 = 0
+    for _ in 0..4000 {
+        let x = a.hiss()
+        assert x == b.hiss() && x >= -1.0 && x <= 1.0
+        if x == c.hiss() { same += 1 }
+        sum += x
+        power += x * x
+    }
+    assert same < 3
+    assert std.f32.abs(sum / 4000.0) < 0.03
+    assert close(power / 4000.0, 0.3333, 0.02)
+}
+
+test "a soft lets the low through and holds the high back" {
+    let a = soft(500.0, RATE)
+    assert through(50.0, { x => a.low(x) }) > 0.98
+    let b = soft(500.0, RATE)
+    assert close(through(500.0, { x => b.low(x) }), 0.707, 0.05)
+    let c = soft(500.0, RATE)
+    assert through(5000.0, { x => c.low(x) }) < 0.13
+}
+
+test "a band is as loud as what goes in at its own pitch, and quiet far from it" {
+    let a = band(1000.0, 4.0, RATE)
+    assert close(through(1000.0, { x => a.middle(x) }), 1.0, 0.02)
+    let b = band(1000.0, 4.0, RATE)
+    assert through(200.0, { x => b.middle(x) }) < 0.08
+    let c = band(1000.0, 4.0, RATE)
+    assert through(6000.0, { x => c.middle(x) }) < 0.08
+}
+
+test "a band stays steady while its pitch jumps about" {
+    let f = band(100.0, 8.0, RATE)
+    let l = luck(1)
+    let most: f32 = 0.0
+    for i in 0..6000 {
+        if i % 16 == 0 { f.tune(30.0 + 18000.0 * l.some(), 8.0, RATE) }
+        most = std.f32.max(most, std.f32.abs(f.middle(l.hiss())))
+    }
+    assert most < 8.0
+}
+
+test "a ring dies away in its time, at its pitch" {
+    let r = ring(1200.0, 0.05, RATE)
+    let first: f32 = 0.0
+    let last: f32 = 0.0
+    let ups: u32 = 0
+    let was: f32 = 0.0
+    for i in 0..2400 {
+        let y = r.strike(if i == 0 { 1.0 } else { 0.0 })
+        if i < 60 { first = std.f32.max(first, std.f32.abs(y)) }
+        if i > 2340 { last = std.f32.max(last, std.f32.abs(y)) }
+        if i < 1200 && was <= 0.0 && y > 0.0 { ups += 1 }
+        was = y
+    }
+    assert close(first, 1.0, 0.06)
+    assert last > 0.0007 && last < 0.0015
+    assert ups >= 29 && ups <= 31
+}
+
+test "a glide gets there and an ease starts without a jump" {
+    let g = glide(0.01, RATE, 0.0)
+    let e = ease(0.01, RATE, 0.0)
+    let quick: f32 = 0.0
+    for i in 0..4800 {
+        g.low(1.0)
+        let was = e.y
+        e.to(1.0)
+        if i == 0 { assert e.y < 0.0001 }
+        quick = std.f32.max(quick, e.y - was)
+        if i == 480 { assert close(g.y, 0.632, 0.01) }
+    }
+    assert close(g.y, 1.0, 0.001) && close(e.y, 1.0, 0.001)
+    assert quick < 0.004
+}
+
+test "squash leaves the quiet alone and never reaches 1" {
+    assert squash(0.3) == 0.3 && squash(-0.5) == -0.5
+    assert squash(1000.0) < 1.0 && squash(-1000.0) > -1.0
+    assert squash(0.8) > squash(0.7)
+}
+
+test "nothing gets stuck in numbers too small to be quick" {
+    let s = soft(20.0, RATE)
+    let b = band(200.0, 9.0, RATE)
+    let r = ring(300.0, 0.01, RATE)
+    s.low(1.0)
+    b.middle(1.0)
+    r.strike(1.0)
+    for _ in 0..40000 {
+        s.low(0.0)
+        b.middle(0.0)
+        r.strike(0.0)
+    }
+    for x in [s.y, b.b, r.a] { assert std.f32.abs(x) > 1.0e-30 && std.f32.abs(x) < 1.0e-6 }
+}

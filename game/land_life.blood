@@ -1,0 +1,173 @@
+// What stands on the mountain: loose rocks, trees, and the places of sheep and walkers. Nothing is stored. The map is cut into squares, and each square
+// always gives the same answer, so whoever draws and whoever rides into something ask the same question. Asking never allocates.
+namespace life
+
+/// The side of a square, in meters. A square holds at most one thing.
+pub const NET: f32 = 4.0
+
+pub const BOULDER: u32 = 0
+pub const SPRUCE: u32 = 1
+pub const LARCH: u32 = 2
+/// Low mountain pine, waist high and wide.
+pub const PINE: u32 = 3
+
+@derive(Copy)
+pub struct Thing {
+    pub kind: u32
+    pub x: f32
+    /// Where it meets the ground.
+    pub y: f32
+    pub z: f32
+    /// Half its width at the ground for a rock, its height for a tree.
+    pub size: f32
+    /// Which way it is turned, in radians.
+    pub turn: f32
+    /// A number of its own, for telling two alike apart.
+    pub seed: u32
+    /// How the ground under it climbs toward +x and +z.
+    pub gx: f32 = 0.0
+    pub gz: f32 = 0.0
+}
+
+/// Where things grow in a place, as heights in meters.
+@derive(Copy)
+pub struct Grows {
+    /// Where the woods begin, thin at first, and how low the crest must be for clumps to stand right under it.
+    pub trees: f32
+    pub crest: f32
+    /// Low pine: none below the first height, most from the second to the third, none above the last.
+    pub pines: (f32, f32, f32, f32)
+    /// The higher above this, the more larches there are among the spruces.
+    pub larches: f32
+}
+
+/// How many squares have a tree in the middle of a wood. Its crowns grow into each other.
+const THICK: f32 = 0.88
+/// The same for low pine in the middle of a patch that is drawn.
+const BUSHY: f32 = 0.86
+/// So near the edge of the trail, in meters, no pine is drawn that is not there for a bike as well.
+const BESIDE: f32 = 9.2
+
+/// The square a place lies in.
+pub fn square(x: f32, z: f32) -> (i32, i32) { ((x / NET).floor().to_i32(), (z / NET).floor().to_i32()) }
+
+/// How much room is left between a place and the edge of the trail, in meters. A large number when there is no trail near.
+pub fn room(l: land.Land, x: f32, z: f32) -> f32 {
+    let .Some(n) = l.beside(x, z) else { return 99.0 }
+    n.side.abs() - l.trail.at(n.along).wide * 0.5
+}
+
+/// How thick the woods are at a height and place, 0 to 1. Trees stand in dense clumps of every size with open grass between them, more of them where the hill
+/// falls to the right (`gx` is how the ground changes toward +x), and lower down the clumps grow together.
+pub fn woods(g: Grows, x: f32, y: f32, z: f32, gx: f32) -> f32 {
+    let deep = ((g.trees + 70.0 * grain.cloud(x / 260.0, z / 260.0, 2, 6333943) - y) / 520.0).clamp(0.0, 1.0)
+    if deep <= 0.0 { return 0.0 }
+    let clump = 0.75 * grain.cloud(x / 105.0, z / 105.0, 3, 20919693) + 0.50 * grain.at(x / 27.0, z / 27.0, 122) + 0.22 * grain.at(x / 9.0, z / 9.0, 123)
+    grain.step(0.0, 0.13, clump + 0.55 * deep - 0.42 - 0.24 * (gx / 0.6).clamp(-1.0, 1.0)) * (deep * 14.0).min(1.0)
+}
+
+/// How far the woods have come up to the crest, 0 to 1, `room` meters outside the edge of the trail: in tongues and bays, and thinning out toward the top.
+pub fn edge(x: f32, z: f32, room: f32) -> f32 {
+    let back = 10.0 * grain.step(-0.45, 0.55, grain.at(x / 21.0, z / 21.0, 140) + 0.45 * grain.at(x / 6.7, z / 6.7, 141))
+    grain.step(0.0, 7.0, room - 6.5 - back)
+}
+
+/// Whether a tree is a larch: they stand together, with a few among the spruces, more of them higher up. `luck` is a number of the tree's own, 0 to 1.
+pub fn larch(g: Grows, x: f32, y: f32, z: f32, luck: f32) -> bool {
+    let together = grain.step(0.02, 0.42, grain.at(x / 24.0, z / 24.0, 142) + 0.35 * grain.at(x / 7.0, z / 7.0, 143))
+    luck < 0.06 + ((y - g.larches) / 3600.0).max(0.0) + 0.62 * together
+}
+
+/// How thick low pine grows, 0 to 1: in patches that run into each other, with open grass between.
+pub fn pines(g: Grows, x: f32, y: f32, z: f32) -> f32 {
+    let high = grain.step(g.pines.0, g.pines.1, y) * (1.0 - grain.step(g.pines.2, g.pines.3, y))
+    if high <= 0.0 { return 0.0 }
+    high * grain.step(0.16, 0.34, 0.62 * grain.cloud(x / 70.0, z / 70.0, 2, 127) + 0.62 * grain.at(x / 17.0, z / 17.0, 144) + 0.24 * grain.at(x / 7.5, z / 7.5, 145))
+}
+
+/// What stands in a square, if anything: what a bike runs into and people keep clear of. Races depend on every number here. What it looks like is in `seen`.
+pub fn standing(l: land.Land, i: i32, j: i32) -> Option<Thing> {
+    let h = grain.hash(i, j, 131)
+    let x = (i.to_f32() + grain.unit(h, 0)) * NET
+    let z = (j.to_f32() + grain.unit(h, 1)) * NET
+    let y = l.wide(x, z)
+    let luck = grain.unit(h, 2)
+    let more = grain.hash(i, j, 137)
+    let grows = l.form.of.grows
+    // Whatever needs the exact ground costs more, so first see whether anything would stand here at all.
+    let trees = woods(grows, x, y, z, l.tilt(x, z))
+    if y < grows.crest {
+        if l.beside(x, z) is .Some(n) {
+            // Along the crest: dark clumps close under it on the right, a few trees on the left.
+            let close = 0.75 * grain.at(x / 27.0, z / 27.0, 126) + 0.25 * grain.at(x / 8.0, z / 8.0, 128)
+            trees = if n.side > 0.0 { trees.max(grain.step(-0.36, -0.24, close)) } else { trees * grain.step(0.05, 0.25, close) }
+        }
+    }
+    let pines = grain.step(0.12, 0.4, grain.cloud(x / 70.0, z / 70.0, 2, 127)) * grain.step(grows.pines.0, grows.pines.1, y) * (1.0 - grain.step(grows.pines.2, grows.pines.3, y))
+    let stony = 0.003 + 0.05 * grain.step(0.25, 0.55, grain.cloud(x / 48.0, z / 48.0, 2, 129))
+    if luck >= (trees * THICK + pines * 0.30).max(stony) { return .None }
+    let s = l.spot(x, z)
+    // A tree still holds on where nothing else does.
+    if s.kind == ground.DIRT || s.kind == ground.WORN || s.ny < if trees > 0.5 { 0.34 } else { 0.44 } { return .None }
+    let space = room(l, x, z)
+    let kind = BOULDER
+    let size = 0.25 + 1.5 * grain.unit(more, 0) * grain.unit(more, 0) * grain.unit(more, 1) + 0.2 * grain.unit(more, 1)
+    if s.kind == ground.GRASS && luck < trees * THICK {
+        kind = if grain.unit(more, 2) < 0.10 + (y - grows.larches) / 3000.0 { LARCH } else { SPRUCE }
+        // Smaller toward the tree line, where the wind is.
+        size = (7.0 + 12.5 * grain.unit(more, 0) * grain.step(-0.6, 0.5, grain.at(x / 15.0, z / 15.0, 124))) * (0.45 + 0.55 * trees)
+    } else if s.kind == ground.GRASS && luck < pines * 0.30 {
+        kind = PINE
+        size = 0.8 + 1.1 * grain.unit(more, 0)
+    } else if luck >= stony || s.ny < 0.62 { return .None }
+    if kind == SPRUCE || kind == LARCH {
+        // The crown of the hill is clear, and beside the trail no tree grows into the view: it ends below the eyes of whoever rides by, so it is small near the
+        // edge and tall down the flank.
+        if space < 7.5 + 5.0 * grain.unit(more, 1) { return .None }
+        if l.beside(x, z) is .Some(n) { size = size.min((l.trail.at(n.along).y + 0.9 - s.height) * (0.68 + 0.35 * grain.unit(more, 3))) }
+        if size < 3.5 { return .None }
+    }
+    // Rocks may lie close to the trail but never reach onto it, and bushes leave room for a mistake.
+    let need = if kind == BOULDER { size + 0.8 } else { 5.0 }
+    if space < need { return .None }
+    .Some(Thing { kind, x, y: s.height, z, size, turn: grain.unit(more, 3) * 6.2832, seed: more, gx: -s.nx / s.ny.max(0.2), gz: -s.nz / s.ny.max(0.2) })
+}
+
+/// The same square as it is drawn. Every trunk stands where `standing` has it. Which of them are larches, how tall each one is, and where low pine runs together
+/// between them is for the eye alone: a trunk stays about as thick, and a shoot of low pine that only `seen` knows gives way.
+pub fn seen(l: land.Land, i: i32, j: i32) -> Option<Thing> {
+    let grows = l.form.of.grows
+    if standing(l, i, j) is .Some(t) {
+        if t.kind != SPRUCE && t.kind != LARCH { return .Some(t) }
+        let own = grain.hash(i, j, 146)
+        let kind = if larch(grows, t.x, t.y, t.z, grain.unit(t.seed, 2)) { LARCH } else { SPRUCE }
+        let space = room(l, t.x, t.z)
+        // Old ones and young ones side by side, and mostly young ones where the wood ends toward the crest. One in nine is taller than the rest.
+        let u = grain.unit(own, 0)
+        let share = if grain.unit(own, 1) < 0.11 && space > 14.0 { 1.25 } else { 0.42 + 0.66 * u }
+        if space < 48.0 { share *= 0.55 + 0.45 * edge(t.x, t.z, space) }
+        return .Some(Thing { kind, size: (t.size * share).max(t.size.min(2.2)), ..t })
+    }
+    let h = grain.hash(i, j, 147)
+    let x = (i.to_f32() + grain.unit(h, 0)) * NET
+    let z = (j.to_f32() + grain.unit(h, 1)) * NET
+    let low = pines(grows, x, l.wide(x, z), z)
+    if grain.unit(h, 2) >= low * BUSHY || room(l, x, z) < BESIDE { return .None }
+    let s = l.spot(x, z)
+    if s.kind != ground.GRASS || s.ny < 0.44 { return .None }
+    let more = grain.hash(i, j, 148)
+    // Lower where the patch thins out.
+    let size = (1.35 + 0.95 * grain.unit(more, 0)) * (0.35 + 0.65 * low)
+    .Some(Thing { kind: PINE, x, y: s.height, z, size, turn: grain.unit(more, 3) * 6.2832, seed: more, gx: -s.nx / s.ny, gz: -s.nz / s.ny })
+}
+
+/// Where one of a group stands: scattered evenly, never two on one spot.
+pub fn member(l: land.Land, g: course.Group, n: u64) -> Thing {
+    let p = l.trail.at(l.trail.mark(g.mark) + g.after)
+    let turn = n.to_f32() * 2.39996 + g.after
+    let far = g.spread * ((n.to_f32() + 0.5) / g.many.to_f32()).sqrt()
+    let x = p.x - p.hz * g.side + far * turn.cos()
+    let z = p.z + p.hx * g.side + far * turn.sin()
+    let h = grain.hash(n.to_i32(), g.mark.to_i32(), 139)
+    Thing { kind: BOULDER, x, y: l.spot(x, z).height, z, size: 0.9 + 0.2 * grain.unit(h, 0), turn: grain.unit(h, 1) * 6.2832, seed: h }
+}

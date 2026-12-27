@@ -1,0 +1,43 @@
+namespace liquid
+
+const DT: f32 = 1.0 / 120.0
+
+test "a strand that is pulled stays behind, swings past once, and hangs straight again" {
+    let s = hung()
+    for _ in 0..36 { s.step(0.5 / 36.0, -1.0, DT) }
+    assert s.off[8] < -0.10
+    let past: f32 = 0.0
+    for _ in 0..360 {
+        s.step(0.0, -1.0, DT)
+        past = std.f32.max(past, s.off[8])
+    }
+    assert past > 0.001 && past < 0.12
+    assert std.f32.abs(s.off[8]) < 0.006 && s.swings() < 0.04
+}
+
+test "where somebody holds it, it goes along" {
+    let s = hung()
+    for _ in 0..36 { s.step(0.5 / 36.0, 0.5, DT) }
+    assert std.f32.abs(s.off[8]) < std.f32.abs(s.off[1]) * 0.8
+}
+
+test "beads run down it, and it never tears or breaks, whatever is done to it" {
+    let s = hung()
+    let (least, most) = (9.0f32, 0.0f32)
+    for i in 0..900u32 {
+        s.step(if i % 97 < 40 { 0.03 } else { -0.02 }, if i % 200 < 100 { 0.3 } else { -1.0 }, DT)
+        for k in 0..PLACES {
+            assert std.f32.is_finite(s.off[k]) && std.f32.abs(s.off[k]) <= 0.35
+            assert s.thick[k] >= 0.45 && s.thick[k] <= 2.4
+        }
+    }
+    let calm = hung()
+    for i in 0..1200u32 {
+        calm.step(0.0, -1.0, DT)
+        if i > 400 {
+            least = std.f32.min(least, calm.thick[4])
+            most = std.f32.max(most, calm.thick[4])
+        }
+    }
+    assert most - least > 0.3
+}

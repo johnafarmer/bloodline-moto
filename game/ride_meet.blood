@@ -1,0 +1,121 @@
+// Bikes and solid things pushing each other apart. Everything is a rounded bar standing on the ground: a line between two places, thick all round.
+namespace ride
+
+@derive(Copy)
+pub struct Solid {
+    pub ax: f32
+    pub az: f32
+    pub bx: f32
+    pub bz: f32
+    pub round: f32
+    /// From how low to how high it reaches.
+    pub low: f32
+    pub high: f32
+    /// Meters a second.
+    pub going_x: f32
+    pub going_z: f32
+    /// Kilograms. 0 is a thing that never moves.
+    pub mass: f32
+}
+
+/// How two things met: which way out for the first one, how deep they were, and how hard they came together.
+@derive(Copy)
+pub struct Meeting {
+    pub out_x: f32
+    pub out_z: f32
+    pub deep: f32
+    pub hard: f32
+}
+
+/// A rock, a tree, a person or a sheep: round, standing from `low` to `high`.
+pub fn Solid.post(x: f32, z: f32, round: f32, low: f32, high: f32, mass: f32) -> Solid {
+    Solid { ax: x, az: z, bx: x, bz: z, round, low, high, going_x: 0.0, going_z: 0.0, mass }
+}
+
+/// A post or a sideways brush catches the frame. Riding into a wall, the tires meet it where the suspension puts them.
+pub fn Ride.solid(r: Ride, tires: bool = true) -> Solid {
+    let f = frame(r.turn)
+    let front = if tires { f.at(r.at, 0.0, AXLE_UP + r.front.travel * std.f32.cos(RAKE), FRONT_AHEAD - r.front.travel * std.f32.sin(RAKE)) } else { r.at.along(f.ahead, 0.72) }
+    let back = if tires { f.at(r.at, 0.0, AXLE_UP + r.rear.travel, REAR_AHEAD) } else { r.at.along(f.ahead, -0.72) }
+    Solid {
+        ax: front.x, az: front.z, bx: back.x, bz: back.z, round: 0.34, low: r.at.y - 0.7, high: r.at.y + 0.9, going_x: r.going.x, going_z: r.going.z,
+        mass: MASS,
+    }
+}
+
+/// The nearest places of two lines, as shares of each, and what lies between.
+fn nearest(a: Solid, b: Solid) -> (f32, f32) {
+    let ux = a.bx - a.ax
+    let uz = a.bz - a.az
+    let vx = b.bx - b.ax
+    let vz = b.bz - b.az
+    let wx = a.ax - b.ax
+    let wz = a.az - b.az
+    let uu = ux * ux + uz * uz
+    let vv = vx * vx + vz * vz
+    let uv = ux * vx + uz * vz
+    let uw = ux * wx + uz * wz
+    let vw = vx * wx + vz * wz
+    let whole = uu * vv - uv * uv
+    let s = if whole > 0.0001 { std.f32.clamp((uv * vw - vv * uw) / whole, 0.0, 1.0) } else { 0.5 }
+    let t = if vv > 0.0001 { std.f32.clamp((uv * s + vw) / vv, 0.0, 1.0) } else { 0.0 }
+    let again = if uu > 0.0001 { std.f32.clamp((uv * t - uw) / uu, 0.0, 1.0) } else { 0.0 }
+    (again, t)
+}
+
+/// Whether two things touch, and how.
+pub fn Solid.meets(a: Solid, b: Solid) -> Option<Meeting> {
+    if a.low > b.high || b.low > a.high { return .None }
+    let at = nearest(a, b)
+    let dx = a.ax + (a.bx - a.ax) * at.0 - b.ax - (b.bx - b.ax) * at.1
+    let dz = a.az + (a.bz - a.az) * at.0 - b.az - (b.bz - b.az) * at.1
+    let far = std.f32.sqrt(dx * dx + dz * dz)
+    let deep = a.round + b.round - far
+    if deep <= 0.0 { return .None }
+    // Two lines that cross have no way out of their own: go back where the first came from.
+    let quick = std.f32.max(0.001, std.f32.hypot(a.going_x, a.going_z))
+    let out_x = if far > 0.001 { dx / far } else { -a.going_x / quick }
+    let out_z = if far > 0.001 { dz / far } else { -a.going_z / quick }
+    let hard = std.f32.max(0.0, -((a.going_x - b.going_x) * out_x + (a.going_z - b.going_z) * out_z))
+    .Some(Meeting { out_x, out_z, deep, hard })
+}
+
+/// Pushes the bike out of a thing it met. `share` is how much of the push is its own to take: all of it from a rock, half from another bike.
+fn Ride.shoved(mut r: Ride, m: Meeting, share: f32, enough: f32) {
+    let out = space.v3(m.out_x, 0.0, m.out_z)
+    let f = frame(r.turn)
+    r.at = r.at.along(out, if share == 1.0 { m.deep } else { std.f32.min(m.deep, 0.25) * share })
+    let blow = m.hard * share
+    if blow <= 0.0 { return }
+    r.said |= SAID_BUMP
+    r.bump = blow
+    r.going = r.going.along(out, 1.25 * blow)
+    // Knocked from the side the bike leans away from the blow and its nose turns a little; from the front it only slows.
+    let side = out.dot(f.right)
+    let hit = std.f32.min(blow, 5.0)
+    r.spin = r.spin.along(f.ahead, 0.40 * side * hit).along(f.up, -0.10 * side * hit)
+    if blow > enough { r.fall() }
+}
+
+/// The bike against a wall, riding or lying: a machine that slides on without its rider is stopped by rock as well.
+pub fn Ride.meet_wall(mut r: Ride, wall: Solid) -> f32 {
+    if !(r.phase is .Falling) { return r.meet(wall) }
+    let .Some(m) = r.solid(wall.ax != wall.bx || wall.az != wall.bz).meets(wall) else { return 0.0 }
+    let out = space.v3(m.out_x, 0.0, m.out_z)
+    r.at = r.at.along(out, m.deep)
+    r.going = r.going.along(out, 1.25 * m.hard)
+    m.hard
+}
+
+/// The bike against something that is not a bike. Returns how hard they met, so that the caller can move what moves.
+pub fn Ride.meet(mut r: Ride, thing: Solid) -> f32 {
+    if r.phase is .Falling { return 0.0 }
+    let edge = space.v3(thing.bx - thing.ax, 0.0, thing.bz - thing.az)
+    let into = (edge.x * r.going.z - edge.z * r.going.x).abs()
+    let tires = edge.long() > 2.0 * thing.round && into > 0.45 * edge.long() * r.speed()
+    let .Some(m) = r.solid(tires).meets(thing) else { return 0.0 }
+    let share = if thing.mass > 0.0 { thing.mass / (thing.mass + MASS) } else { 1.0 }
+    let enough = if thing.mass == 0.0 { FALL_BUMP.max(r.speed() * 0.45) } else { FALL_BUMP }
+    r.shoved(m, share, enough)
+    m.hard
+}

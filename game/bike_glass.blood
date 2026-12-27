@@ -1,0 +1,148 @@
+// The window in the tank between the rider's knees: blood that stands level, dark and wet, and the sky on the glass above it.
+namespace bike_glass
+
+pub fn make(mut book: shade.Book, glass: u32) needs { stage.Card } {
+    parts.program(mut book, glass, "tank glass", shade.piece("glass_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        uniform vec4 push[8];
+        out vec3 from, here;
+        vec3 turn_by(vec4 q, vec3 p) { vec3 t = cross(q.xyz, p) * 2.0; return p + t * q.w + cross(q.xyz, t); }
+        void main() { here = place.xyz * push[0].w; from = turn_by(push[1], here) + push[0].xyz; gl_Position = see * vec4(from, 1.0); }
+        """), shade.piece("glass_points", [sky.surface(), bike_blood.piece(), bike_blood.marble()], shade.Glsl"""
+        // 2: seconds since a slap, a wink or a gulp.
+        // 4: the way up out of the blood, and how high it stands at the middle. 5: its waves. 6: eye in the bike and fill. 7: drive, squeeze, flow and time since a fall.
+        uniform vec4 push[8];
+        in vec3 from, here;
+        out vec4 color;
+        vec3 turn_by(vec4 q, vec3 p) { vec3 t = cross(q.xyz, p) * 2.0; return p + t * q.w + cross(q.xyz, t); }
+        const vec3 WAY = vec3(0.0, 0.80, 0.60), UP_ = vec3(0.0, 0.60, -0.80), MIDDLE = vec3(0.0, -0.041, 0.100);
+        // How deep the light looks into the tank.
+        const float DEEP = 0.0048;
+        float over(vec3 p) {
+          vec3 q = p - MIDDLE;
+          return dot(q, push[4].xyz) - push[4].w - push[5].x * sin(q.x * 34.0 + push[5].z) - push[5].y * sin(q.x * 71.0 - q.z * 40.0 + push[5].w);
+        }
+        // A drop on the inside face catches the sky before it slips back under.
+        vec3 drop_on(vec3 under, vec2 q, float light_, float soft) {
+          float d = length(q), lip = 1.0 - smoothstep(0.02, 0.24, abs(d - 0.78));
+          vec3 c = vec3(0.28, 0.001, 0.007) + vec3(0.72, 0.022, 0.035) * lip;
+          c += vec3(1.6, 1.1, 0.9) * (1.0 - smoothstep(0.09, 0.36, length(q - vec2(-0.30, 0.42))));
+          return mix(under, c * light_, 1.0 - smoothstep(0.90 - soft, 1.0 + soft, d));
+        }
+        // Three fat drops draw together by surface tension, then their weight wins.
+        vec3 running(vec3 under, vec2 g, float t, float soft) {
+          float pull = smoothstep(0.63, 1.11, t), sink = smoothstep(0.89, 1.40, t);
+          vec2 q = g - vec2(0.023 * pull, 0.018 - 0.085 * sink * sink);
+          float r = 100.0;
+          vec2 skin = vec2(0.0);
+          for (int i = -1; i <= 1; i++) {
+            float k = float(i), side = abs(k);
+            vec2 p = q - vec2(k * (0.057 - 0.054 * pull), side * (0.010 * k - 0.008 * pull));
+            float size = (0.016 - 0.004 * side) * (1.0 + 0.17 * pull);
+            p /= size * vec2(1.0 - 0.22 * sink, 1.0 + 0.45 * sink);
+            float d = length(p), h = clamp(0.5 + (r - d) / 0.94, 0.0, 1.0);
+            r = mix(r, d, h) - 0.47 * h * (1.0 - h);
+            skin = mix(skin, p, h);
+          }
+          float show = smoothstep(0.44, 0.61, t) * (1.0 - smoothstep(1.18, 1.37, t));
+          return mix(under, wine(skin, r), show * (1.0 - smoothstep(0.98 - soft, 1.0 + soft, r)));
+        }
+        // Two bubbles surface just far enough to look back. The right one winks.
+        vec3 wink(vec3 under, vec2 g, float t, float soft) {
+          float side = sign(g.x), local = t - 0.055 * side;
+          float lift = smoothstep(0.04, 0.32, local) - smoothstep(1.06, 1.39, local);
+          float blink = step(0.0, side) * (smoothstep(0.52, 0.64, local) - smoothstep(0.75, 0.85, local));
+          float bob = sin(19.0 * local) * (1.0 - smoothstep(0.3, 0.55, local));
+          vec2 p = (g - vec2(0.034 * side, -0.041 + 0.051 * lift + 0.005 * bob)) / vec2(0.023, 0.025);
+          p.y += blink * 0.25 * p.x * p.x;
+          p /= vec2(1.0 + 0.10 * blink, 1.0 - 0.89 * blink + 0.10 * bob);
+          float r = length(p);
+          vec3 c = wine(p, r);
+          vec2 eye_ = p + vec2(0.13 * side + 0.23 * (1.0 - smoothstep(0.32, 0.50, local)), 0.0);
+          c = mix(c, vec3(0.025, 0.001, 0.004), 1.0 - smoothstep(0.41, 0.48, length(eye_)));
+          c += vec3(3.0) * (1.0 - smoothstep(0.09, 0.17, length(eye_ - vec2(-0.14, 0.19))));
+          return mix(under, c, lift * (1.0 - smoothstep(0.94 - soft, 1.0 + soft, r)));
+        }
+        void main() {
+          vec2 g = vec2(here.x, dot(here - MIDDLE, UP_));
+          vec2 o_ = vec2(abs(g.x) - (0.100 - 0.10 * (g.y + 0.04)) + 0.028, abs(g.y) - 0.0375 + 0.028);
+          // How far inside the frame this is.
+          float rim_ = 0.034 - length(max(o_, 0.0)) - min(max(o_.x, o_.y), 0.0);
+          if (rim_ < 0.0) discard;
+          vec3 way = normalize(here - push[6].xyz), sun_ = turn_by(vec4(-push[1].xyz, push[1].w), sun.xyz), toward = -normalize(from);
+          float sunny = sunlit(from, turn_by(push[1], WAY)), size = max(length(fwidth(here)), 0.00001), light_ = 0.25 + 0.75 * sunny;
+          vec3 end_ = here + way * (DEEP / max(-dot(way, WAY), 0.3));
+          float h0 = over(here), h1 = over(end_), soft = max(fwidth(h0), 0.00008), down = max(-h0, 0.0);
+          // In a fall a wave slaps up against the lid. One drop hangs there for a moment.
+          float off = push[7].w, slap = smoothstep(0.0, 0.095, off) * (1.0 - smoothstep(0.10, 0.36, off));
+          float rise = slap * (0.035 + 0.012 * cos(g.x * 51.0 + 1.1));
+          h0 -= rise; h1 -= rise;
+          // A sheet hits the underside of the whole window, holds, then peels off in lobes.
+          float t = push[2].x, sheet = 0.0;
+          if (t < 1.35) {
+            float edge = 0.09 * sin(g.x * 70.0) + 0.06 * cos(g.x * 121.0);
+            float drain = smoothstep(0.41, 1.13, t + edge);
+            sheet = smoothstep(0.01, 0.22, t + g.x * 0.4) * (1.0 - drain);
+            float roof = g.y - 0.052 + 0.004 * sin(g.x * 48.0 + t * 12.0);
+            h0 = mix(h0, min(h0, roof), sheet);
+            h1 = mix(h1, min(h1, roof - 0.004), sheet);
+          }
+          float gulp = push[2].z;
+          float swallow = smoothstep(0.01, 0.13, gulp) - smoothstep(0.17, 0.50, gulp);
+          float draw = swallow * 0.017 * exp(-484.0 * (g.x + 0.052) * (g.x + 0.052));
+          h0 += draw; h1 += draw;
+          vec3 seen;
+          if (h0 < 0.0) {
+            // The sun comes in on its side and gathers in the lower corner across from it.
+            float side = sun_.x > 0.0 ? -1.0 : 1.0, veil = veils(g + vec2(push[5].z * 0.004 + push[7].z * 0.012, 0.0), eye.w);
+            vec2 spot = g - vec2(side * 0.046, -0.0270);
+            float ruby = 0.05 + 0.34 * exp(-down * 420.0) + 0.50 * veil * smoothstep(-0.10, 0.06, g.x * side) + 0.42 * smoothstep(0.009, 0.001, rim_) + 0.50 * exp(-dot(spot * vec2(17.0, 70.0), spot * vec2(17.0, 70.0)));
+            ruby += 0.9 * exp(-dot(spot * vec2(95.0, 330.0), spot * vec2(95.0, 330.0)));
+            // Still it is dark. Driven hard the light goes all the way through it, and with every beat a ring of it runs out from where the line leaves.
+            float far_ = length(g - vec2(-0.052, -0.040)), ring_ = smoothstep(0.030, 0.0, abs(far_ - 0.12 * (1.0 - push[7].y))) * push[7].y;
+            ruby = ruby * (0.62 + 0.50 * push[7].x) + 0.34 * push[7].x + 0.30 * push[7].y + 0.45 * ring_;
+            // The last film stays dark even while the pump is drawing hard.
+            ruby *= mix(0.44, 1.0, smoothstep(0.10, 0.26, push[6].w));
+            seen = blood_deep(ruby, 0.19 + 0.81 * sunny, 1.0);
+            vec2 b = beads(g + vec2(0.0, -eye.w * 0.0016), 120.0, 0.10, size);
+            seen += (vec3(0.26, 0.010, 0.010) * b.x + vec3(0.75, 0.16, 0.12) * b.y) * (0.07 + 0.93 * sunny);
+          } else {
+            // Air: the dark inside of the tank, with the pipe that blood is filled in through.
+            float x = abs(g.x + 0.002), pipe = smoothstep(0.0016 + size, 0.0004, abs(x - 0.0085)) * step(-0.012, g.y) + smoothstep(0.0014 + size, 0.0003, abs(length(vec2(g.x + 0.002, (g.y + 0.012) * 1.6)) - 0.0085)) * step(g.y, -0.012);
+            seen = (vec3(0.026, 0.0275, 0.031) + vec3(0.030, 0.0022, 0.0022) * exp(-h0 * 190.0) + vec3(0.075, 0.072, 0.070) * pipe * 0.55) * light_ * smoothstep(-0.001, 0.007, rim_);
+            if (h1 < 0.0) {
+              // Its surface from above, thin as it is seen from here: garnet with the sky on it.
+              vec3 u = normalize(push[4].xyz + vec3(cos(here.x * 34.0 + push[5].z) * push[5].x * 34.0, 0.0, 0.0)), r = reflect(way, u);
+              float f = 0.04 + 0.96 * pow(1.0 - clamp(-dot(u, way), 0.0, 1.0), 5.0);
+              seen = blood_deep(0.12, sunny, 1.0) * 0.8 + glass_sky(turn_by(push[1], r)) * vec3(1.0, 0.80, 0.80) * (f + 0.02) * light_ * 0.7 + vec3(1.0, 0.80, 0.70) * pow(max(dot(r, sun_), 0.0), 220.0) * 5.0 * sunny;
+            }
+            // Beads left on the glass by the last wave.
+            vec2 b = beads(g, 105.0, 0.17, size) + beads(g + 0.013, 190.0, 0.10, size) * 0.7;
+            seen += (vec3(0.115, 0.050, 0.047) * b.x + vec3(0.55, 0.46, 0.43) * b.y) * light_ * smoothstep(0.0, 0.004, h0);
+          }
+          // Where it climbs the glass: a thin line that catches all the light there is, and a dark one right under it.
+          seen += vec3(1.05, 0.23, 0.18) * smoothstep(0.00062 + soft, 0.0001, abs(h0 - 0.0003)) * (0.045 + 0.955 * sunny) * (0.65 + 0.35 * sin(g.x * 70.0 + 1.0));
+          seen += vec3(0.38, 0.030, 0.026) * smoothstep(0.0004 + soft, 0.0, abs(h1)) * step(0.0, h0) * (0.07 + 0.93 * sunny);
+          if (off > 0.10 && off < 2.27) {
+            float slips = smoothstep(1.33, 2.25, off);
+            vec2 q = g - vec2(0.023 - 0.009 * slips, 0.029 - 0.080 * slips * slips);
+            q.x *= 1.0 + 0.78 * smoothstep(0.0, 0.008, q.y);
+            seen = drop_on(seen, q / vec2(0.008, 0.011), light_, size * 65.0);
+          }
+          if (sheet > 0.0) {
+            seen += vec3(1.35, 0.010, 0.026) * sheet * (0.42 + 0.58 * smoothstep(-0.04, 0.025, g.y)) * (1.0 - smoothstep(0.0, 0.003, h0));
+            seen += vec3(1.65, 0.56, 0.25) * sheet * (1.0 - smoothstep(0.0003, 0.0025, abs(h0)));
+          }
+          seen += vec3(1.5, 0.025, 0.014) * swallow * (1.0 - smoothstep(-0.006, 0.0, h0));
+          if (t > 0.44 && t < 1.38) seen = running(seen, g, t, size * 35.0);
+          if (push[2].y < 1.5) seen = wink(seen, g, push[2].y, size * 22.0);
+          // The pane bulges a little; clouds lie on it, stronger where it is dark behind.
+          vec3 n = normalize(turn_by(push[1], WAY + vec3(g.x * 1.5, 0.0, 0.0) - UP_ * g.y * -2.2)), back = reflect(-toward, n);
+          float edge = 0.045 + 0.955 * pow(1.0 - clamp(dot(n, toward), 0.0, 1.0), 5.0);
+          seen += glass_sky(back) * edge * (h0 > 0.0 ? 3.4 : 0.50) * (0.35 + 0.65 * sunny);
+          vec3 h = normalize(sun.xyz + toward);
+          seen += SUNLIGHT * (pow(max(dot(n, h), 0.0), 34000.0) * 5.0 + pow(max(dot(n, h), 0.0), 900.0) * 0.045) * sunny;
+          color = vec4(seen * (0.35 + 0.65 * smoothstep(0.0, 0.0022, rim_)), 0.0);
+        }
+        """))
+}

@@ -1,0 +1,84 @@
+namespace stage
+
+fn glass(rest: [f32]) -> Vec<f32> {
+    let n: Vec<f32> = [844.0, 390.0, 0.0, 47.0, 21.0, 47.0, 1.0]
+    for x in rest { n.push(x) }
+    n
+}
+
+test "a finger is the same one from landing to lifting, and seen once more after that" {
+    let f = Fingers.none()
+    let _ = f.put(glass([5.0, 100.0, 300.0, 1.0]))
+    assert f.held && f.all[0].age == 0
+    f.passed()
+    let _ = f.put(glass([5.0, 130.0, 300.0, 1.0]))
+    assert f.all[0].from_x == 100.0 && f.all[0].x == 130.0 && f.all[0].age == 1
+    assert f.all[0].gone() == 30.0
+    let _ = f.put(glass([]))
+    assert f.all[0].id == 5.0 && !f.all[0].down
+    f.passed()
+    assert f.all[0].id < 0.0
+}
+
+test "a tap that begins and ends between two steps is not lost" {
+    let f = Fingers.none()
+    let _ = f.put(glass([9.0, 40.0, 50.0, 1.0]))
+    let _ = f.put(glass([]))
+    assert f.all[0].id == 9.0 && !f.all[0].down && f.all[0].age == 0
+}
+
+test "turning the phone is told for one step, and nonsense is not taken in" {
+    let f = Fingers.none()
+    let _ = f.put(glass([]))
+    f.passed()
+    let _ = f.put([390.0, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0])
+    assert f.turned
+    f.passed()
+    assert !f.turned
+    let _ = f.put([std.f32.NAN, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0])
+    let _ = f.put([1.0])
+    assert f.wide == 390.0
+    let _ = f.put(glass([1.0, std.f32.NAN, 3.0, 1.0]))
+    assert f.all[0].id < 0.0
+}
+
+test "landing is told once, and more fingers than there is room for are left out" {
+    let f = Fingers.none()
+    assert f.put(glass([1.0, 10.0, 10.0, 20.0]))
+    assert !f.put(glass([1.0, 12.0, 10.0, 22.0]))
+    assert f.all[0].breadth == 22.0
+    let _ = f.put(glass([1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 1.0]))
+    assert !f.put(glass([1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 6.0, 1.0, 1.0, 1.0, 7.0, 1.0, 1.0, 1.0]))
+}
+
+test "the glass is held from the first touch to the first key or button" {
+    let r = Raw.none()
+    r.fingers([1280.0, 800.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert !r.glass
+    r.fingers([1280.0, 800.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 200.0, 600.0, 30.0])
+    assert r.glass
+    r.key("KeyW", false)
+    let idle: [f32; 21] = [0.0; 21]
+    r.controller(idle)
+    assert r.glass
+    r.key("KeyW", true)
+    assert !r.glass
+    // The finger that was there already is no first touch.
+    r.fingers([1280.0, 800.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 210.0, 600.0, 30.0])
+    assert !r.glass
+    r.fingers([1280.0, 800.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 210.0, 600.0, 30.0])
+    assert r.glass
+    let n: [f32; 21] = [0.0; 21]
+    n[PAD_A] = 1.0
+    r.controller(n)
+    assert !r.glass
+}
+
+test "a phone is glass before anybody has touched it" {
+    let r = Raw.none()
+    r.fingers([844.0, 390.0, 0.0, 47.0, 21.0, 47.0, 1.0])
+    assert r.glass
+    r.key("KeyW", true)
+    r.fingers([390.0, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0])
+    assert !r.glass
+}

@@ -1,0 +1,93 @@
+namespace good_line
+
+@budget(max_heap_allocs: 0)
+priv fn warning(l: Line, s: f32, speed: f32) -> f32 { l.ahead(s, speed).over(speed) }
+
+@tag("native")
+test "the line leaves room at both edges, clears the fin and leaves the braking to solid ground" {
+    for name in [place.Name.Dolomites, place.Name.Utah] {
+        let t = trail.make(if name is .Dolomites { dolomites.line() } else { utah.line() })
+        let l = make(t)
+        for i in 0..t.length().to_u64() {
+            let s = i.to_f32()
+            let a = l.at(s)
+            assert a.side.abs() <= t.at(s).wide * 0.5 - 0.65
+            assert a.speed > 7.0 && a.speed <= FASTEST
+            let next = l.at(s + 1.0)
+            assert (a.side - next.side).abs() < 0.25
+            assert a.speed * a.speed - next.speed * next.speed <= 2.0 * brakes(t.at(s)) + 0.001
+            if (s - t.fork).abs() < 7.0 { assert a.side < 0.5 }
+        }
+        let clear = false
+        for k in 0..t.hops() {
+            let h = t.hop(k)
+            if !h.throws() { continue }
+            let lip = h.lip()
+            let v = l.at(lip).speed
+            // The approach accounts for a bend past the landing even
+            // though the bike cannot slow down in flight.
+            assert v <= l.at(lip + h.flat).speed + 0.001
+            if v > h.most() * 1.25 && warning(l, lip - 5.0, h.most() * 1.25) < 0.0 { clear = true }
+            if h.kind == course.BREAK { assert l.at(lip).side.abs() < 0.1 }
+        }
+        assert clear
+    }
+}
+
+test "speed alone never pools the line on an open straight" {
+    let l = Line {}
+    for i in 0..200 {
+        l.marks.push(Mark { side: 0.0, half: 3.0, speed: FASTEST, target: i.to_f32(), fall: 0.3 })
+    }
+    for v in [10.0f32, 38.0, 47.0, 51.0] { assert warning(l, 4.0, v) < 0.0 }
+}
+
+@tag("native")
+test "the line enters wide, cuts inside and runs out wide again at each hairpin" {
+    let t = trail.make(dolomites.line())
+    let l = make(t)
+    let turns: u32 = 0
+    for c in t.calls() {
+        if c.what != trail.HAIRPIN { continue }
+        turns += 1
+        let enter = l.at(c.along - 10.0)
+        let inside = l.at(c.along + 22.0)
+        let leave = l.at(c.along + 72.0)
+        assert enter.side * c.way < -0.3 && inside.side * c.way > 0.7 && leave.side * c.way < -0.3
+        assert inside.speed < enter.speed && inside.speed < leave.speed
+        let target = l.ahead(c.along - 10.0, enter.speed - 0.5).target
+        assert target > c.along && target < c.along + 72.0
+        assert l.at(target).speed < enter.speed
+        assert warning(l, c.along - 10.0, enter.speed - 0.5) > 0.0
+        assert warning(l, c.along - 10.0, inside.speed) < 0.0
+    }
+    assert turns == 3
+}
+
+test "the pool fills in a tenth, waits for a clear drop in speed and drains in an eighth" {
+    let w = blood_line.Well {}
+    for _ in 0..60 { w.step(0.0) }
+    assert !w.warning.pooled && w.pressure == 0.0
+    for _ in 0..12 { w.step(0.1) }
+    assert w.warning.pooled && w.pressure > 0.999
+    for _ in 0..60 { w.step(-1.0) }
+    assert w.warning.pooled && w.pressure == 1.0
+    for _ in 0..16 { w.step(-3.0) }
+    assert !w.warning.pooled && w.pressure == 0.0
+}
+
+test "even crossing both thresholds every step cannot flash the warning" {
+    let a = blood_line.Warning {}
+    let last = 0u32
+    let changes = 0u32
+    for i in 0u32..480u32 {
+        let before = a.pooled
+        a.step(if i % 2 == 0 { 4.0 } else { -4.0 })
+        if a.pooled != before {
+            assert changes == 0 || i - last > 48
+            changes += 1
+            last = i
+        }
+    }
+    assert changes > 1
+}

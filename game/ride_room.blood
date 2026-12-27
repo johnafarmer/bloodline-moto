@@ -1,0 +1,76 @@
+// Two bikes beside each other. Each takes the room of the machine and of whoever hangs off it, and nobody comes nearer than an elbow.
+namespace ride
+
+/// Meters that always stay between two bikes with their riders, and from how far away they feel each other coming.
+pub const ELBOW: f32 = 0.50
+const FEELS: f32 = 0.55
+/// How much of the speed at which they come together is gone in a second, at an elbow's distance.
+const SOFT: f32 = 14.0
+
+/// The ride counts from the middle of the weight. This far below it is the ground, when the suspension rests.
+const FEET: f32 = 0.805
+/// With more than this share of the way between them to the side, two bikes are beside each other, and not one behind the other.
+const BESIDES: f32 = 0.45
+
+/// Leaning this far, the rider hangs all the way to the inside, and with this lean the foot begins to come off its peg.
+const HANGS: f32 = 0.70
+const FOOT: f32 = 0.35
+
+/// The room a bike and its rider take: wheels and boots, tank and seat, bars, elbows, back and head, and a foot held out.
+pub fn Ride.hull(r: Ride) -> [space.Bar; 6] {
+    let over = std.f32.clamp(r.lean / HANGS, -1.0, 1.0)
+    let out = std.f32.copysign(std.f32.smoothstep(FOOT, HANGS, std.f32.abs(r.lean)), r.lean)
+    let all: [space.Bar; 6] = [
+        space.Bar { a: space.v3(0.0, 0.38, -0.82), b: space.v3(0.0, 0.38, 0.82), round: 0.27 },
+        space.Bar { a: space.v3(0.0, 0.92, -0.25), b: space.v3(0.0, 0.92, 0.80), round: 0.13 },
+        space.Bar { a: space.v3(-0.38, 1.115, -0.24), b: space.v3(0.38, 1.115, -0.24), round: 0.09 },
+        space.Bar { a: space.v3(0.30 * over - 0.34, 1.26, -0.02), b: space.v3(0.30 * over + 0.34, 1.26, -0.02), round: 0.12 },
+        space.Bar { a: space.v3(0.22 * over, 1.02, 0.36), b: space.v3(0.42 * over, 1.56 - 0.10 * std.f32.abs(over), -0.06), round: 0.18 },
+        space.Bar { a: space.v3(0.0, 0.40, 0.0), b: space.v3(0.46 * out, 0.34, -0.22), round: 0.09 },
+    ]
+    for b in mut all { b = space.Bar { a: r.at.plus(r.turn.apply(b.a.along(space.UP, -FEET))), b: r.at.plus(r.turn.apply(b.b.along(space.UP, -FEET))), round: b.round } }
+    all
+}
+
+/// Which way out of `b` for `a`, level with the ground, and how many meters lie between them. Nothing when they are far from each other.
+fn beside(a: Ride, b: Ride) -> Option<(space.V3, f32)> {
+    if a.at.minus(b.at).long() > 3.6 { return .None }
+    let (all, others) = (a.hull(), b.hull())
+    let least: f32 = 9.0
+    let way = space.ZERO
+    for x in all {
+        for y in others {
+            let d = x.between(y)
+            let gap = d.long() - x.round - y.round
+            if gap < least {
+                least = gap
+                way = d
+            }
+        }
+    }
+    let flat = space.v3(way.x, 0.0, way.z)
+    // Beside each other they push to the side alone, so that one can still ride past the other. So do two of which one is above the other or in it.
+    let right = frame(a.turn).right.plus(frame(b.turn).right)
+    let side = space.v3(right.x, 0.0, right.z).unit()
+    if flat.long() < 0.15 || std.f32.abs(flat.unit().dot(side)) > BESIDES { flat = side.times(if a.at.minus(b.at).dot(side) < 0.0 { -1.0 } else { 1.0 }) }
+    .Some((flat.unit(), least))
+}
+
+/// Two bikes against each other. They slow each other down before they meet and never come nearer than `ELBOW`. `share` is how much of it `a` takes. Returns how hard they met.
+pub fn Ride.jostle(mut a: Ride, mut b: Ride, share: f32) -> f32 {
+    if a.phase is .Falling || b.phase is .Falling { return 0.0 }
+    let .Some((out, gap)) = beside(a, b) else { return 0.0 }
+    if gap > ELBOW + FEELS { return 0.0 }
+    let back = out.times(-1.0)
+    let hard = std.f32.max(0.0, b.going.minus(a.going).dot(out))
+    if gap > ELBOW {
+        let near = 1.0 - (gap - ELBOW) / FEELS
+        let calm = hard * std.f32.min(1.0, SOFT * near * near * STEP)
+        a.going = a.going.along(out, calm * share)
+        b.going = b.going.along(back, calm * (1.0 - share))
+        return 0.0
+    }
+    a.shoved(Meeting { out_x: out.x, out_z: out.z, deep: ELBOW - gap, hard }, share, FALL_SHOVE * 0.5)
+    b.shoved(Meeting { out_x: back.x, out_z: back.z, deep: ELBOW - gap, hard }, 1.0 - share, FALL_SHOVE * 0.5)
+    hard
+}

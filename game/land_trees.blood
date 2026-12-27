@@ -1,0 +1,294 @@
+// Spruce, larch and low mountain pine, as they are seen: boughs around a trunk, each a spray of twigs that lets the light through. There is one mesh for each
+// kind and each distance, and no two trees are alike all the same: every tree lengthens, drops and bends the boughs by its own number, and some are dead.
+namespace land_trees
+
+const TREE: u32 = 230
+const DARK: u32 = 231
+
+/// Numbers for each corner: where it is and how far out on its bough, then where on the spray it lies, along and across, which bough it belongs to, and how high
+/// on the trunk that begins.
+pub const WORDS: u32 = 8
+/// On a skirt, which is what boughs are from afar, there is no across.
+const SKIRT: f32 = 2.0
+/// Nor in the heart of a crown.
+const HEART: f32 = 3.0
+
+/// Three meshes for each kind: for trees nearer than the first distance, nearer than the second, and all beyond. Over some meters the boughs of one draw in, one
+/// after the other, while those of the next come out, and each tree does so at a distance of its own.
+pub const SIZES: u32 = 4
+/// The fourth is the coarsest, for a machine that cannot keep up.
+pub const THIN: u32 = 3
+pub const NEAR: f32 = 44.0
+pub const MIDDLE: f32 = 96.0
+/// How much later than those distances the last tree has changed over.
+pub const LATE: f32 = 26.0
+/// Beyond this low pine is too small to be told from the grass.
+pub const LOW_ENDS: f32 = 460.0
+
+/// From where to where each mesh is seen, for `push`. A machine that cannot keep up gets the middle one close by and the coarsest beyond.
+pub fn spans(weak: bool) -> [[f32; 2]; 4] {
+    if weak { [[0.0, 0.0], [-999.0, 26.0], [0.0, 0.0], [26.0, 99999.0]] } else { [[-999.0, NEAR], [NEAR, MIDDLE], [MIDDLE, 99999.0], [0.0, 0.0]] }
+}
+
+/// Beyond `ends` meters a tree is only a color of the woods.
+pub fn programs(mut book: shade.Book, ends: f32) needs { stage.Card } {
+    let corners = shade.piece("tree_corners", [light.frame(), land_field.grains()], shade.Glsl"""
+        // One high. The last number is how far out on a bough it is, or -1 on the trunk.
+        layout(location = 0) in vec4 place;
+        layout(location = 3) in vec4 leaf;
+        layout(location = 1) in vec4 thing;
+        // How it is turned, its kind, and how the ground under it climbs.
+        layout(location = 2) in vec4 more;
+        uniform vec4 push[1];
+        // On a thin spray the middle of a pixel can lie well beyond its edge.
+        centroid out vec3 from, n, tint, on;
+        centroid out vec4 spray;
+        // How long the bough is in meters, and whether the tree is dead.
+        flat out vec2 own;
+        flat out int kind;
+        void main() {
+          vec3 at = thing.xyz - eye.xyz;
+          float last = more.y > ${life.PINE.to_f32() - 0.5} ? $LOW_ENDS : $ends, far = length(at), size = thing.w * (1.0 - smoothstep(last * 0.75, last, far)), c = cos(more.x), s = sin(more.x);
+          kind = int(more.y + 0.5); uint h = hash(ivec2(thing.xz * 8.0), 431u), o = hash(ivec2(thing.zx * 8.0), 432u);
+          float late = 16.0 * unit(o, 3), there = smoothstep(push[0].x + late, push[0].x + late + 9.0, far), gone = smoothstep(push[0].y + late, push[0].y + late + 9.0, far);
+          bool low = kind == ${life.PINE.to_i32()}, larch = kind == ${life.LARCH.to_i32()}, dead = !low && unit(o, 0) < 0.045;
+          vec3 p = place.xyz;
+          uint b = hash(ivec2(int(leaf.z), int(h & 0xffffu)), 435u);
+          float longer = 1.0;
+          // How far out this bough is while one mesh takes over from the other.
+          float turn_ = 0.6 * unit(b, 3), grown = smoothstep(turn_, turn_ + 0.4, there) * (1.0 - smoothstep(turn_, turn_ + 0.4, gone));
+          bool heart = leaf.y > 2.5;
+          if (!low && place.w >= 0.0) {
+            // A bough here is long, the next one short, and one is missing. The side in the wind has less. The lowest have died off on some trees.
+            longer = leaf.y == $SKIRT ? 0.72 + 0.55 * unit(b, 0) : (0.62 + 0.68 * unit(b, 0)) * (unit(b, 1) < 0.06 ? 0.25 : 1.0);
+            longer *= 1.0 - 0.25 * dot(normalize(p.xz + vec2(0.0001)), vec2(cos(float(h & 63u)), sin(float(h & 63u))));
+            if (leaf.w < 0.26 * unit(o, 1) * unit(o, 1)) longer *= 0.12;
+            if (heart) longer = 1.0;
+            // Only bare wood remains on a dead tree, even when the boughs share one skirt.
+            if (dead) longer *= heart ? 0.05 : leaf.y == $SKIRT ? 0.16 : 0.62;
+            if (!heart) longer *= max(grown, 0.02);
+            p.xz *= longer * (0.80 + 0.45 * unit(h, 1));
+            p.y = leaf.w + (p.y - leaf.w) * (0.6 + 0.4 * longer) - 0.055 * (unit(b, 2) - 0.4) * place.w;
+          }
+          if (low) p *= (leaf.y < 1.5 ? mix(0.45, 1.0, grown) : 1.0) * vec3(1.0 + 0.3 * unit(b, 0), 0.75 + 0.5 * unit(b, 1), 1.0 + 0.3 * unit(b, 2));
+          // Most stand nearly straight. One in ten leans.
+          float lean = (unit(h, 3) < 0.10 ? 0.20 : 0.05) * (unit(o, 2) * 2.0 - 1.0);
+          if (!low) p.x += lean * p.y * (0.4 + 0.6 * p.y);
+          float sway = (low ? 0.010 : 0.006) * sin(wind.w * 1.7 + float(h & 63u) + 2.0 * place.w * unit(b, 3)) * p.y * p.y;
+          vec3 way = normalize(vec3(p.x, low ? 0.8 : 0.10 + 0.28 * place.w, p.z) + vec3(0.0001));
+          vec3 q = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
+          // Low pine lies on the slope it grows on.
+          if (low) q.y += dot(q.xz, clamp(more.zw, -1.6, 1.6));
+          from = at + q * size + vec3(wind.x, 0.0, wind.y) * sway * size;
+          n = vec3(way.x * c - way.z * s, way.y, way.x * s + way.z * c);
+          on = p * thing.w; spray = vec4(leaf.xy, place.w, float(h & 255u) + leaf.z * 7.0);
+          own = vec2(low ? 0.40 * thing.w : max(length(place.xz) / max(leaf.x, 0.2), 0.02) * longer * thing.w, dead ? 1.0 : 0.0);
+          // Dark spruce, blue or brown by turns, larch in the green of early summer, and pine between them.
+          vec3 dark = mix(vec3(0.0125, 0.0250, 0.0125), vec3(0.0240, 0.0330, 0.0125), unit(h, 2)), tips = mix(vec3(0.036, 0.062, 0.022), vec3(0.062, 0.078, 0.024), unit(h, 2));
+          if (larch) { dark = mix(vec3(0.030, 0.050, 0.014), vec3(0.042, 0.058, 0.015), unit(h, 2)); tips = mix(vec3(0.092, 0.148, 0.034), vec3(0.142, 0.172, 0.040), unit(h, 2)); }
+          if (low) { dark = vec3(0.020, 0.036, 0.013); tips = mix(vec3(0.062, 0.108, 0.030), vec3(0.096, 0.128, 0.034), unit(h, 2)); }
+          vec3 bark = larch ? vec3(0.130, 0.088, 0.060) : vec3(0.098, 0.078, 0.062);
+          tint = place.w < 0.0 ? bark : mix(dark, tips, place.w * place.w * (0.72 + 0.45 * unit(b, 3))) * (low ? 1.0 : 0.72 + 0.42 * place.y);
+          if (dead) tint = vec3(0.123, 0.095, 0.063) * (0.7 + 0.5 * unit(b, 3));
+          gl_Position = size <= 0.0 || there <= 0.0 || gone >= 1.0 ? vec4(2.0, 2.0, 2.0, 1.0) : see * vec4(from, 1.0);
+        }
+        """)
+    parts.program(mut book, TREE, "trees", corners, shade.piece("tree_points", [sky.surface(), land_field.grains(), chase.branches()], shade.Glsl"""
+        centroid in vec3 from, n, tint, on;
+        centroid in vec4 spray;
+        flat in vec2 own;
+        flat in int kind;
+        out vec4 color;
+        void main() {
+          float far = length(from);
+          if (far < 18.0 && in_the_way(from)) discard;
+          foot = far * 0.0012;
+          float out_ = spray.z, light_ = 1.0;
+          if (out_ >= 0.0 && spray.y < 1.5) {
+            // Twigs leave the middle of a bough and sweep forward. What stands between them is air.
+            float many = clamp(own.x / (kind == ${life.LARCH.to_i32()} ? 0.21 : kind == ${life.PINE.to_i32()} ? 0.055 : 0.15), 5.0, 26.0), side = abs(spray.y), k = fine(own.x / many * 1.3);
+            float twig = abs(fract(spray.x * many - side * 1.5 + 0.35 * grain(spray.x * 9.0, spray.w, 433u)) - 0.5) * 2.0;
+            float ragged = grain(vec2(spray.x * 7.0 + spray.w, spray.y * 2.3), 434u), wide = kind == ${life.LARCH.to_i32()} ? 0.86 : kind == ${life.PINE.to_i32()} ? 0.92 : 1.14;
+            if (own.y > 0.5) wide = 0.20;
+            float solid = mix(own.y > 0.5 ? 0.25 : 0.95 - 0.30 * side, wide - 0.50 * side + 0.30 * ragged, k) - (side < 0.07 ? 0.0 : mix(0.5 + 0.5 * ragged, twig, k));
+            if (solid < 0.0 || side > 0.92 + 0.35 * ragged) discard;
+            light_ = 0.72 + 0.5 * solid + 0.25 * ragged;
+          } else if (out_ > 0.0) {
+            // Merge needles into clumps before the gaps are smaller than a pixel.
+            float turn = atan(on.z, on.x), needles = 0.7 * seen(vec2(turn * 4.0, on.y * 0.88), 0.8, 433u)
+              + 0.6 * seen(vec2(turn * 4.16, on.y * 0.864), 0.32, 434u);
+            if (needles > (spray.y > 2.5 ? 0.85 - 0.95 * spray.x : 1.22 - out_ * 1.02)) discard;
+            light_ = 1.0 + 0.5 * needles;
+          }
+          vec3 m = normalize(gl_FrontFacing || spray.y < 1.5 ? n : n * vec3(0.8, -0.2, 0.8));
+          float bark = out_ < 0.0 ? grain(vec2(atan(on.z, on.x) * 3.0, on.y * 5.0), 436u) * fine(0.2) : 0.0;
+          vec3 c = tint * light_ * (1.0 + 0.5 * bark);
+          // Lit at the tips and dark inside, and against the sun the tips glow.
+          float open = out_ < 0.0 ? 0.45 : 0.26 + 0.70 * out_, sunny = sunlit(from + m * 0.25, m) * (out_ < 0.0 ? 0.8 : 0.45 + 0.55 * out_), through = max(dot(from / far, sun.xyz), 0.0);
+          color = vec4(air(lit(c, m, sunny, open) + c * vec3(1.3, 1.3, 0.3) * through * through * sunny * out_, from), far);
+        }
+        """))
+    parts.program(mut book, DARK, "trees dark", corners, light.dark())
+}
+
+pub fn program(dark: bool) -> u32 { if dark { DARK } else { TREE } }
+
+/// The mesh of one kind of tree for one distance, 0 the nearest.
+pub fn mesh(mut c: Vec<f32>, mut f: Vec<u32>, kind: u32, size: u32) {
+    if kind == life.PINE {
+        pine(mut c, mut f, size)
+        return
+    }
+    let larch = kind == life.LARCH
+    let wide: f32 = if larch { 0.215 } else { 0.225 }
+    if size >= 2 {
+        skirts(mut c, mut f, if size == THIN { 3 } else { 4 }, if size == THIN { 5 } else { 7 }, wide * 0.92, if larch { 0.14 } else { 0.05 }, 451 + kind)
+        return
+    }
+    trunk(mut c, mut f, if size == 0 { 5 } else { 3 })
+    core(mut c, mut f, wide * if larch { 0.30 } else { 0.46 })
+    let (rounds, each): (u32, u32) = if size == 0 { if larch { (15, 5) } else { (17, 6) } } else if larch { (10, 5) } else { (12, 5) }
+    for k in 0..rounds {
+        for i in 0..each {
+            let id = k * each + i
+            let h = grain.hash(id.to_i32(), kind.to_i32(), 455 + size)
+            let t = (k.to_f32() + 0.15 + 0.85 * (i.to_f32() + 0.6 * grain.unit(h, 0)) / each.to_f32()) / rounds.to_f32()
+            let low: f32 = if larch { 0.12 } else { 0.035 }
+            let y = low + (0.965 - low) * t
+            let long = wide * (1.0 - t).pow(if larch { 0.72 } else { 0.86 }) * (0.72 + 0.28 * (t / 0.14).min(1.0)) + 0.012
+            // The low ones hang, the high ones reach up.
+            let droop: f32 = if larch { 0.16 - 0.62 * t * t } else { 0.46 - 1.05 * t.pow(1.3) }
+            let turn = i.to_f32() / each.to_f32() * std.f32.TAU + k.to_f32() * 2.4 + 0.7 * grain.unit(h, 1)
+            let broad = (if larch { 0.27 } else { 0.35 }) * if size == 0 { 1.0 } else { 1.45 }
+            bough(mut c, mut f, space.v3(0.0, y, 0.0), turn, long, -droop, broad, id.to_f32(), size == 0)
+        }
+    }
+}
+
+/// One corner. `u` is how far along its bough, `v` how far across it, `y` how high that begins.
+priv fn corner(mut c: Vec<f32>, p: space.V3, far: f32, u: f32, v: f32, id: f32, y: f32) { for n in [p.x, p.y, p.z, far, u, v, id, y] { c.push(n) } }
+
+/// A bough: where it begins, which way it goes, how long it is, how much it climbs for every meter, and how broad it is for its length.
+@derive(Copy)
+priv struct Spray {
+    from: space.V3
+    x: f32
+    z: f32
+    long: f32
+    rise: f32
+    broad: f32
+}
+
+priv fn Spray.spot(b: Spray, u: f32, v: f32) -> space.V3 {
+    let half = v * b.broad * b.long
+    let up = b.rise * u * b.long + 0.20 * u * u * b.long - half.abs() * 0.75
+    space.v3(b.from.x + b.x * u * b.long - b.z * half, b.from.y + up, b.from.z + b.z * u * b.long + b.x * half)
+}
+
+/// A spray that begins at `from`, runs `long` toward `turn`, climbs `rise` for every meter and lifts its tip. Both sides of it hang a little.
+priv fn bough(mut c: Vec<f32>, mut f: Vec<u32>, from: space.V3, turn: f32, long: f32, rise: f32, broad: f32, id: f32, fine: bool) {
+    let at = (c.len() / WORDS.to_u64()).to_u32()
+    let (x, z) = (turn.cos(), turn.sin())
+    let b = Spray { from, x, z, long, rise, broad }
+    corner(mut c, b.spot(0.0, 0.0), 0.08, 0.0, 0.0, id, from.y)
+    if !fine {
+        corner(mut c, b.spot(0.55, -1.0), 0.72, 0.55, -1.0, id, from.y)
+        corner(mut c, b.spot(0.55, 1.0), 0.72, 0.55, 1.0, id, from.y)
+        corner(mut c, b.spot(1.0, 0.0), 1.0, 1.0, 0.0, id, from.y)
+        for n in [0u32, 1u32, 2u32, 1u32, 3u32, 2u32] { f.push(at + n) }
+        return
+    }
+    for (u, half) in [(0.42f32, 1.0f32), (0.78f32, 0.68f32)] {
+        for v in [-1.0f32, 0.0f32, 1.0f32] { corner(mut c, b.spot(u, v * half), u * 0.85 + 0.15 * v.abs(), u, v, id, from.y) }
+    }
+    corner(mut c, b.spot(1.0, 0.0), 1.0, 1.0, 0.0, id, from.y)
+    for n in [0u32, 1u32, 2u32, 0u32, 2u32, 3u32, 1u32, 4u32, 5u32, 1u32, 5u32, 2u32, 2u32, 5u32, 6u32, 2u32, 6u32, 3u32, 4u32, 7u32, 5u32, 5u32, 7u32, 6u32] { f.push(at + n) }
+}
+
+priv fn trunk(mut c: Vec<f32>, mut f: Vec<u32>, around: u32) {
+    for i in 0..around {
+        let a = i.to_f32() / around.to_f32() * std.f32.TAU
+        for (r, y) in [(0.0125f32, -0.04f32), (0.0015f32, 0.985f32)] { corner(mut c, space.v3(a.cos() * r, y, a.sin() * r), -1.0, 0.0, 0.0, 0.0, 0.0) }
+        let b = (i + 1) % around
+        for v in [i * 2, i * 2 + 1, b * 2, b * 2, i * 2 + 1, b * 2 + 1] { f.push(v) }
+    }
+}
+
+/// What is inside of a crown, where no light comes: dark dead twigs, so that one does not look right through it.
+priv fn core(mut c: Vec<f32>, mut f: Vec<u32>, wide: f32) {
+    for k in 0..6u32 {
+        let low = 0.09 + 0.135 * k.to_f32()
+        let at = (c.len() / WORDS.to_u64()).to_u32()
+        corner(mut c, space.v3(0.0, low + 0.21, 0.0), 0.02, 0.0, HEART, 90.0 + k.to_f32(), low)
+        for i in 0..5u32 {
+            let a = (i.to_f32() + 0.5 * (k % 2).to_f32()) / 5.0 * std.f32.TAU
+            let r = wide * (1.0 - low).pow(0.86) * (0.75 + 0.5 * grain.unit(grain.hash(i.to_i32(), k.to_i32(), 456), 0))
+            corner(mut c, space.v3(a.cos() * r, low - 0.03 * grain.unit(grain.hash(i.to_i32(), k.to_i32(), 456), 1), a.sin() * r), 0.24, 1.0, HEART, 90.0 + k.to_f32(), low)
+        }
+        for i in 0..5u32 { for v in [at, at + 1 + (i + 1) % 5, at + 1 + i] { f.push(v) } }
+    }
+}
+
+/// A tree from afar: ragged skirts, one over the other.
+priv fn skirts(mut c: Vec<f32>, mut f: Vec<u32>, many: u32, points: u32, wide: f32, bare: f32, seed: u32) {
+    for k in 0..many {
+        let t = (k.to_f32() + 0.35) / many.to_f32()
+        let low = bare + (1.0 - bare) * t
+        let tall = (1.0 - bare) / many.to_f32() * 2.1
+        let reach = wide * (1.0 - t).max(0.02).pow(0.86)
+        let at = (c.len() / WORDS.to_u64()).to_u32()
+        corner(mut c, space.v3(0.0, (low + tall).min(1.0), 0.0), 0.25, 0.0, SKIRT, k.to_f32(), low)
+        for i in 0..points {
+            let h = grain.hash(i.to_i32(), k.to_i32(), seed)
+            let a = (i.to_f32() + 0.5 * grain.unit(h, 0) + k.to_f32() * 0.37) / points.to_f32() * std.f32.TAU
+            // Long and short boughs in turn make the ragged edge.
+            let r = reach * (if i % 2 == 0 { 1.05 } else { 0.55 }) * (0.75 + 0.5 * grain.unit(h, 1))
+            corner(mut c, space.v3(a.cos() * r, low - tall * 0.12 * (0.5 + grain.unit(h, 2)) + if i % 2 == 0 { 0.0 } else { tall * 0.14 }, a.sin() * r), 0.9, 1.0, SKIRT, k.to_f32(), low)
+        }
+        for i in 0..points { for v in [at, at + 1 + (i + 1) % points, at + 1 + i] { f.push(v) } }
+    }
+}
+
+/// Low mountain pine: a dark heap on the ground, and shoots that creep outward and turn up at their ends.
+priv fn pine(mut c: Vec<f32>, mut f: Vec<u32>, size: u32) {
+    let around: u32 = if size == THIN { 5 } else if size == 2 { 7 } else { 9 }
+    let at = (c.len() / WORDS.to_u64()).to_u32()
+    // The outer ring goes into the ground.
+    for (r, y, far) in [(1.36f32, -0.22f32, 0.12f32), (1.05f32, 0.09f32, 0.34f32), (0.55f32, 0.21f32, 0.48f32)] {
+        for i in 0..around {
+            let h = grain.hash(i.to_i32(), (r * 10.0).to_i32(), 458)
+            let a = (i.to_f32() + 0.5 * grain.unit(h, 0)) / around.to_f32() * std.f32.TAU
+            let q = r * (0.72 + 0.46 * grain.unit(h, 1))
+            corner(mut c, space.v3(a.cos() * q, y * (0.7 + 0.6 * grain.unit(h, 2)), a.sin() * q), if size >= 2 { far + 0.25 } else { far }, 0.0, SKIRT, i.to_f32(), 0.0)
+        }
+    }
+    corner(mut c, space.v3(0.1, 0.24, -0.05), if size >= 2 { 0.7 } else { 0.5 }, 0.0, SKIRT, 0.0, 0.0)
+    for j in 0..2u32 { for i in 0..around { let n = (i + 1) % around
+        for v in [at + j * around + i, at + (j + 1) * around + i, at + j * around + n, at + j * around + n, at + (j + 1) * around + i, at + (j + 1) * around + n] { f.push(v) } } }
+    for i in 0..around { for v in [at + 2 * around + i, at + 3 * around, at + 2 * around + (i + 1) % around] { f.push(v) } }
+    if size >= 2 { return }
+    let shoots: u32 = if size == 0 { 150 } else { 44 }
+    for i in 0..shoots {
+        let h = grain.hash(i.to_i32(), size.to_i32(), 459)
+        let r = 1.25 * ((i.to_f32() + 0.5) / shoots.to_f32()).sqrt()
+        let a = i.to_f32() * 2.39996
+        let turn = a + 2.0 * (grain.unit(h, 0) - 0.5)
+        let y = 0.22 * (1.0 - r * r / 1.9)
+        bough(mut c, mut f, space.v3(a.cos() * r, y, a.sin() * r), turn, 0.17 + 0.20 * grain.unit(h, 1) * grain.unit(h, 3), 0.55 + 0.95 * grain.unit(h, 2) * (1.4 - r), if size == 0 { 0.30 } else { 0.50 }, i.to_f32(), size == 0)
+    }
+}
+
+test "meshes hold together, get coarser with distance, and stay as big as a tree" {
+    for kind in [life.SPRUCE, life.LARCH, life.PINE] {
+        let last: u64 = 999999
+        for size in 0..SIZES {
+            let c: Vec<f32> = []
+            let f: Vec<u32> = []
+            mesh(mut c, mut f, kind, size)
+            assert c.len() % WORDS.to_u64() == 0 && f.len() % 3 == 0 && f.len() < last
+            last = f.len()
+            for v in f { assert v.to_u64() < c.len() / WORDS.to_u64() }
+            for i in 0..c.len() / 8 { assert c[i * 8 + 1] <= 1.10 && c[i * 8].abs() < 2.2 && c[i * 8 + 3] <= 1.0 }
+        }
+    }
+}

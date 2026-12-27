@@ -1,0 +1,166 @@
+// Fixed moments for pictures of whole bikes, held against the paintings. `tools/look.mjs --spot` asks for them by name.
+namespace bike_whole_spots
+
+@derive(Copy)
+pub struct Spot {
+    pub at: space.V3
+    pub yaw: f32
+    pub pitch: f32
+    /// The angle from the top to the bottom of the picture.
+    pub high: f32
+    /// How far down the trail this is.
+    pub along: f32
+}
+
+/// What the hands do in pictures from the saddle.
+pub fn hold(name: str) -> Option<bike_hands.Hold> {
+    if name == "coast" { return .Some(bike_hands.RESTS) }
+    if name == "gas" { return .Some(bike_hands.Hold { throttle: 1.0, ..bike_hands.RESTS }) }
+    if name == "touch" { return .Some(bike_hands.Hold { reach: 1.0, ..bike_hands.RESTS }) }
+    if name == "brake" { return .Some(bike_hands.Hold { reach: 1.0, pull: 1.0, tight: 0.5, ..bike_hands.RESTS }) }
+    if name == "letgo" { return .Some(bike_hands.Hold { off: 1.0, time: 0.35, ..bike_hands.RESTS }) }
+    .None
+}
+
+/// Where on the trail the pictures with riders are taken.
+const ALONG: f32 = 310.0
+
+/// `far` meters down the trail and `side` to the right of its middle, on the ground.
+fn on_ground(g: land.Land, far: f32, side: f32) -> space.V3 {
+    let s = g.trail.at(far)
+    let (x, z) = (s.x - s.hz * side, s.z + s.hx * side)
+    space.v3(x, ground.Ground.spot(g, x, z).height, z)
+}
+
+fn heading(g: land.Land, far: f32) -> f32 {
+    let s = g.trail.at(far)
+    std.f32.atan2(s.hx, -s.hz)
+}
+
+/// Puts both wheels right on the ground, whatever is under them.
+fn stood(g: land.Land, s: bike_whole_move.Stance) -> bike_whole_move.Stance {
+    let all = s
+    for _ in 0..3 {
+        let (a, b) = (bike_whole_move.touches(all, false), bike_whole_move.touches(all, true))
+        let (up, down) = (ground.Ground.spot(g, a.x, a.z).height - a.y, ground.Ground.spot(g, b.x, b.z).height - b.y)
+        all.turn = all.turn.after(space.turn(space.RIGHT, std.f32.atan2(up - down, 1.48)))
+        all.at.y += (up + down) * 0.5
+    }
+    all
+}
+
+/// Rolling down the trail, turned off its way by `off` and leaned to the right by `lean`.
+fn rolling(g: land.Land, far: f32, side: f32, off: f32, lean: f32, livery: u32) -> bike_whole_move.Stance {
+    let p = on_ground(g, far, side)
+    let r = ride.Ride.new(g, ride.Place { x: p.x, z: p.z, heading: heading(g, far) + off, speed: 14.0 }, livery)
+    let s = bike_whole_ride.stance(r.pose(), livery, 0.6, false)
+    stood(g, bike_whole_move.Stance { turn: s.turn.after(space.turn(space.AHEAD, lean)), flow: bike_heart.Flow { drive: 0.95, gone: side }, front_roll: far * 1.3 + side, rear_roll: far * 0.9 + side * 3.0, ..s })
+}
+
+/// An eye that looks at a place.
+fn toward(at: space.V3, to: space.V3, high: f32, along: f32) -> Spot {
+    let d = to.minus(at).unit()
+    Spot { at, yaw: std.f32.atan2(-d.x, -d.z), pitch: std.f32.asin(d.y), high, along }
+}
+
+/// The most level place on the upper part of the trail, for a bike on its stand.
+fn level(g: land.Land) -> f32 {
+    let (best, least): (f32, f32) = (0.0, 100.0)
+    for i in 4u32..300u32 {
+        let far = i.to_f32() * 4.0
+        let mid = on_ground(g, far, 0.0)
+        let worst: f32 = 0.0
+        for (a, b) in [(-3.0f32, 0.0f32), (3.0f32, 0.0f32), (0.0f32, -1.2f32), (0.0f32, 1.2f32), (-1.5f32, 0.8f32), (1.5f32, -0.8f32)] { worst = std.f32.max(worst, std.f32.abs(on_ground(g, far + a, b).y - mid.y)) }
+        if worst < least {
+            least = worst
+            best = far
+        }
+    }
+    best
+}
+
+/// Puts the crew where a picture wants them, and answers where the eye is.
+pub fn find(name: str, g: land.Land, mut all: Vec<bike_whole_move.Stance>) -> Option<Spot> {
+    all.clear()
+    let near = ALONG
+    if name == "bike" || name == "machine" {
+        // From the front left, the bars turned to the left, with the sun where the painting has it.
+        let alone = name == "bike"
+        let far = level(g)
+        let p = on_ground(g, far, 0.0)
+        let r = ride.Ride.new(g, ride.Place { x: p.x, z: p.z, heading: -2.416 }, 1)
+        let s = bike_whole_ride.stance(r.pose(), if alone { 0 } else { 1 }, 0.60, false)
+        let s = stood(g, bike_whole_move.Stance { turn: s.turn.after(space.turn(space.AHEAD, -bike_whole_body.LEANS)), steer: -0.41, front_roll: 0.15, rear_roll: 0.3, rider: !alone, stand: if alone { 1.0 } else { 0.0 }, ..s })
+        let turn = s.turn
+        all.push(s)
+        let eye = s.at.plus(turn.apply(space.v3(-2.711, 0.447, -2.613)))
+        eye.y = std.f32.max(eye.y, ground.Ground.spot(g, eye.x, eye.z).height + 0.40)
+        return .Some(toward(eye, s.at.plus(turn.apply(space.v3(0.006, 0.622, -0.069))), 0.3667, far))
+    }
+    let behind = on_ground(g, near - 2.9, 0.0).along(space.UP, 1.45)
+    if name == "rear" {
+        // One rider three meters ahead, leaning into a turn, as in the painting of the city.
+        all.push(bike_whole_move.Stance { side: 0.45, steer: 0.10, look: 0.35, up: 0.15, ahead: 0.2, shock: 0.15, fork: 0.13, ..rolling(g, near, 0.0, 0.40, 0.42, 1) })
+        return .Some(toward(behind, on_ground(g, near, 0.0).along(space.UP, 0.75), 0.62, near))
+    }
+    if name == "side" {
+        all.push(rolling(g, near, 0.0, 0.0, 0.0, 2))
+        let p = on_ground(g, near, 0.0)
+        let eye = on_ground(g, near, -4.4)
+        eye.y = std.f32.max(p.y + 0.9, eye.y + 0.5)
+        return .Some(toward(eye, p.along(space.UP, 0.80), 0.55, near))
+    }
+    if name == "jump" {
+        let s = rolling(g, near + 2.0, -0.4, -0.25, -0.20, 5)
+        all.push(bike_whole_move.Stance { at: s.at.along(space.UP, 1.1), up: 1.0, ahead: -0.3, steer: -0.18, fork: 0.0, shock: 0.0, look: -0.2, ..s })
+        return .Some(toward(on_ground(g, near - 2.6, 1.6).along(space.UP, 1.3), s.at.along(space.UP, 1.7), 0.72, near))
+    }
+    if name == "slide" {
+        let s = rolling(g, near + 1.0, 0.2, -0.75, -0.62, 3)
+        all.push(bike_whole_move.Stance { side: -0.35, foot: -1.0, steer: 0.42, look: -0.5, ahead: 0.45, fork: 0.15, shock: 0.13, ..s })
+        return .Some(toward(behind, s.at.along(space.UP, 0.8), 0.70, near))
+    }
+    if name == "pack" || name == "ghost" || name == "trail" {
+        let where_ = [(0.0f32, -0.9f32, -0.10f32, -0.10f32), (1.0f32, 0.9f32, 0.12f32, 0.18f32), (3.8f32, -0.4f32, 0.18f32, 0.28f32), (6.0f32, 1.2f32, 0.10f32, 0.10f32), (8.2f32, -1.5f32, -0.05f32, -0.05f32)]
+        // The empty trail is there to measure what the riders cost.
+        for i in 0u32..(if name == "trail" { 0u32 } else { 5u32 }) {
+            let (far, side, off, lean) = where_[i.to_u64()]
+            all.push(bike_whole_move.Stance { side: lean, steer: lean * 0.2, look: lean, up: if i % 2 == 0 { 0.0 } else { 0.8 }, ghost: name == "ghost" && i < 2, ..rolling(g, near + far, side, off, lean, i + 1) })
+        }
+        return .Some(toward(behind, on_ground(g, near + 5.0, 0.0).along(space.UP, 1.0), 0.85, near))
+    }
+    // `fall1` to `fall9` and `thrown1` to `thrown9` are tenths of a second after coming off.
+    for i in 1u32..10u32 {
+        if name == "fall$i" { return .Some(falling(g, false, i * 12, mut all)) }
+        if name == "thrown$i" { return .Some(falling(g, true, i * 12, mut all)) }
+    }
+    .None
+}
+
+/// A fall, so many steps after it began, seen from the side: sliding away in a turn, or stopped dead and over the bars.
+fn falling(g: land.Land, stopped: bool, steps: u32, mut all: Vec<bike_whole_move.Stance>) -> Spot {
+    let p = on_ground(g, ALONG, 0.0)
+    let r = ride.Ride.new(g, ride.Place { x: p.x, z: p.z, heading: heading(g, ALONG), speed: 11.0 }, 5)
+    // Nobody falls in the first moments after being put down.
+    for _ in 0..600 {
+        if !r.is_safe() { break }
+        r.step(g, hands.Meaning { throttle: 0.3 })
+    }
+    for _ in 0..40 { r.step(g, hands.Meaning { throttle: 0.5, lean: if stopped { 0.0 } else { 0.9 } }) }
+    let f = rider_fall.SITS
+    let before = r.pose()
+    if stopped { r.going = r.going.times(-0.1) }
+    r.fall()
+    for _ in 0..steps {
+        r.step(g, hands.Meaning {})
+        let now = r.pose()
+        f.step(before, now, g)
+        before = now
+    }
+    all.push(bike_whole_ride.stance_of(before, bike_whole_ride.Sits {}, f, 1.0, 1, 0.6, false))
+    let middle = f.middle().toward(r.at, if stopped { 0.0 } else { 0.4 })
+    let far = g.trail.near(middle.x, middle.z, ALONG).along
+    let s = g.trail.at(far)
+    let eye = middle.plus(space.v3(-s.hz, 0.0, s.hx).times(-6.0)).along(space.UP, 1.3)
+    toward(eye, middle, 0.60, far)
+}

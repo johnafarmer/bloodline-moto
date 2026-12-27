@@ -1,0 +1,273 @@
+// A place: everything that is different from one trail to another. It is chosen when a world is made and handed down, and whatever makes or draws a world
+// knows no place by its name. This file is the one spot where a name becomes a place. docs/building.md says what a new one has to bring.
+namespace place
+
+@derive(Copy, Eq)
+pub enum Name {
+    Dolomites
+    Utah
+    /// A plain slope with a short straight trail, for tests.
+    Slope
+}
+
+/// The places by number, for the page and for tools. A number nobody knows is the first place.
+pub fn numbered(n: u32) -> Name { match n { UTAH => .Utah, SLOPE => .Slope, _ => .Dolomites } }
+
+pub const UTAH: u32 = 1
+
+/// The number of a place, the other way round.
+pub fn number(n: Name) -> u32 { match n { .Dolomites => 0, .Utah => UTAH, .Slope => SLOPE } }
+
+/// How many places somebody can choose from, with numbers from 0 on. With one there is nothing to choose, and nobody is asked.
+pub const MANY: u32 = 2
+
+/// Far from the numbers of places that somebody could choose.
+pub const SLOPE: u32 = 99
+
+/// What is numbers. Only the chosen place is ever made.
+pub struct Place {
+    /// The trail.
+    pub course: course.Course
+    /// The mountain it runs down.
+    pub strokes: form.Strokes
+}
+
+pub fn of(n: Name) -> Place {
+    match n {
+        .Dolomites => dolomites.all(),
+        .Utah => utah.all(),
+        .Slope => slope.all(),
+    }
+}
+
+/// So low that it changes nothing.
+const NOTHING: f32 = -99999.0
+
+/// How high the ground around the great rocks stands at a place on the map. A mountain that is only its ridge has none.
+pub fn skirt(n: Name, x: f32, z: f32) -> f32 {
+    match n {
+        .Dolomites => dolomites.skirt(x, z),
+        .Utah => NOTHING,
+        .Slope => NOTHING,
+    }
+}
+
+/// How much loose scree could lie at a place, 0 to 1, and how near it is to the great walls: 1 below them, where no other rock steps out of the ground.
+pub fn scree(n: Name, x: f32, z: f32) -> (f32, f32) {
+    match n {
+        .Dolomites => dolomites.scree(x, z),
+        .Utah => (0.0, 0.0),
+        .Slope => (0.0, 0.0),
+    }
+}
+
+/// The solids of its city, for `city_plan.make`. Asked when a world is made. A place may have none.
+pub fn city(n: Name) -> Vec<city_plan.Solid> {
+    match n {
+        .Dolomites => dolomites.city(),
+        .Utah => utah.city(),
+        .Slope => [],
+    }
+}
+
+/// Where to lay out the districts, including streets that follow the shape of the stone.
+pub fn plan(n: Name) -> city_plan.Plan {
+    if n == .Utah { return utah.plan() }
+    city_plan.make(city(n))
+}
+
+/// A recording has the number of its place.
+pub fn song(n: Name) -> music.Track {
+    match n {
+        .Dolomites => music.Track { number: number(n), again: 149.205, until: 168.405 },
+        .Utah => music.Track { number: number(n), again: 141.270, until: 163.455 },
+        .Slope => music.Track { number: number(n) },
+    }
+}
+
+/// Its light and its air.
+pub fn day(n: Name) -> sky.Day {
+    match n {
+        .Dolomites => dolomites.day(),
+        .Utah => utah.day(),
+        // The slope is there to be ridden, not to be looked at.
+        .Slope => dolomites.day(),
+    }
+}
+
+/// Solids of its own that stand beside the ground or over it, made along its trail, and how they are painted: the program for every
+/// point of them, as `body.programs` describes it. A place that has bodies has a skin.
+pub fn bodies(l: land.Land) -> body.Bodies {
+    match l.place() {
+        .Dolomites => body.none(),
+        .Utah => utah.bodies(l),
+        .Slope => slope.bodies(l.trail),
+    }
+}
+
+/// The same solids to be drawn, with whatever else the place draws as bodies.
+pub fn drawing(l: land.Land) -> body.Bodies {
+    match l.place() {
+        .Dolomites => body.none(),
+        .Utah => utah.make(l),
+        .Slope => slope.bodies(l.trail),
+    }
+}
+
+pub fn skin(n: Name) -> Option<shade.Piece> {
+    match n {
+        .Dolomites => .None,
+        .Utah => .Some(utah.paint()),
+        .Slope => .Some(slope.skin()),
+    }
+}
+
+/// A view of it by its name, for pictures: how far along, and who is ahead.
+pub fn shot(n: Name, t: trail.Trail, name: str) -> Option<(f32, shots.Shot)> {
+    match n {
+        .Dolomites => dolomites.shot(t, name),
+        .Utah => utah.shot(t, name),
+        .Slope => .None,
+    }
+}
+
+/// Who has to be where for those views, or nobody.
+pub fn sights(n: Name, t: trail.Trail) -> Option<shots.Sights> {
+    match n {
+        .Dolomites => .Some(dolomites.sights(t)),
+        .Utah => .None,
+        .Slope => .None,
+    }
+}
+
+/// Its name in large letters, where a trail is chosen.
+pub fn called(n: Name) -> str {
+    match n {
+        .Dolomites => "Dolomites",
+        .Utah => "Utah",
+        .Slope => "Slope",
+    }
+}
+
+/// Where the bike waits on its stand before a race, when that is not at the start: somewhere one sees what the place is.
+pub fn stand(n: Name) -> Option<ride.Place> {
+    match n {
+        .Dolomites => .Some(dolomites.stand()),
+        .Utah => .Some(utah.stand()),
+        .Slope => .None,
+    }
+}
+
+/// Its name, as it is cut into the timer.
+pub fn title(n: Name) -> str {
+    match n {
+        .Dolomites => "Tre Cime",
+        .Utah => "Utah",
+        .Slope => "Slope",
+    }
+}
+
+/// Makes a picture of its own for the skin to paint with, and answers its number, or 0 for none.
+pub fn picture(n: Name) -> u32 needs { stage.Card } {
+    match n {
+        .Dolomites => 0,
+        .Utah => utah.sandstone(),
+        .Slope => 0,
+    }
+}
+
+/// How its ground is painted: the program for every point of it. With nothing here the ground that all places share is not drawn, nor what grows and lies on
+/// it: the place draws its ground as bodies. Wheels feel the same ground either way.
+pub fn ground(n: Name, l: land.Land) -> Option<shade.Piece> {
+    match n {
+        .Dolomites => .Some(land_paint.points(l)),
+        .Utah => .None,
+        .Slope => .Some(land_paint.points(l)),
+    }
+}
+
+/// Whether the shared grass, trees and loose stones stand on it.
+pub fn turf(n: Name) -> bool {
+    match n {
+        .Dolomites => true,
+        .Utah => false,
+        .Slope => true,
+    }
+}
+
+/// The pieces `city_paint` and `city_light`, and optionally `city_laid` to fit the houses to their ground. A place without a city needs none.
+pub fn houses(n: Name) -> Vec<shade.Piece> {
+    match n {
+        .Dolomites => [city_look.paint(), city_look.city_light()],
+        .Utah => pueblo.houses(),
+        .Slope => [],
+    }
+}
+
+/// The shape of a district. `city_district` numbers the kinds. The higher `plain` goes from 0 to 2, the less detail remains.
+pub fn district(n: Name, kind: u32, plain: u32) -> city_build.Shape {
+    match n {
+        .Dolomites => city_district.make(kind, plain),
+        .Utah => pueblo.district(kind, plain),
+        .Slope => city_district.make(kind, plain),
+    }
+}
+
+/// Another shape of the ground right beside its trail: how high it is and what it is made of, `out` meters outside the edge, where the trail's middle is `y`
+/// high and the ground would be `high`. It has to be over 40 m out. `bank` says the same to the graphics card.
+pub fn beside(l: land.Land, near: trail.Near, out: f32, y: f32, high: f32, kind: u32) -> (f32, u32) {
+    match l.place() {
+        .Dolomites => (high, kind),
+        .Utah => (utah.shoulder(l.trail, near, out, y, high), ground.ROCK),
+        .Slope => (high + slope.rise(near.side, out), kind),
+    }
+}
+
+/// A piece with `float bank(vec2 near, float past, float y, float high)`: `near` is how far along the trail and how far right of its middle.
+pub fn bank(n: Name) -> Option<shade.Piece> {
+    match n {
+        .Dolomites => .None,
+        .Utah => .None,
+        .Slope => .Some(slope.bank()),
+    }
+}
+
+/// Who lives there besides the sheep that graze beside the course.
+pub struct Lives {
+    pub lines: Vec<flock.Line>
+    pub parties: Vec<people.Party>
+    pub homes: burrow.Homes
+    /// How many birds sing, 0 to 1.
+    pub birds: f32
+}
+
+/// Asked once, when a world is made. The great line and one family stand where `sights` wants them.
+pub fn lives(n: Name) -> Lives {
+    match n {
+        .Dolomites => dolomites.lives(),
+        .Utah => utah.lives(),
+        .Slope => Lives { lines: [], parties: [], homes: burrow.Homes { marmots: [], coveys: [], circles: [] }, birds: 0.0 },
+    }
+}
+
+/// The four builds its sheep come in, or whatever walks in a line there.
+pub fn breeds(n: Name) -> [beasts.Breed; 4] {
+    match n {
+        .Dolomites => beasts.BREEDS,
+        .Utah => utah.BIGHORN,
+        .Slope => beasts.BREEDS,
+    }
+}
+
+/// Whoever stands on the rocks of a place, once they are made.
+pub fn on_rock(l: land.Land, mut f: flock.Flock, mut c: people.Crowd, mut u: burrow.Burrow) {
+    if l.place() is .Utah { utah.inhabitants(l, mut f, mut c, mut u) }
+}
+
+/// What is heard here, beyond the motors and the birds common to the whole trail.
+pub fn calls(n: Name, along: f32, mut h: ears.Heard) {
+    if n is .Utah { utah.calls(along, mut h) }
+}
+
+/// The small animal nearest the wheels is a lizard here.
+pub fn lizards(n: Name) -> bool { n is .Utah }

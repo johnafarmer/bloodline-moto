@@ -1,0 +1,252 @@
+// Loose stones on and along the trail, as real stones: the very ones a wheel feels (`surface.stone_in`). They are sorted along the trail, and only those near
+// the eye are drawn.
+namespace land_loose
+
+const LOOSE: u32 = 234
+const DARK: u32 = 235
+const MESH: u32 = 240
+const CORNERS: u32 = 2070
+const FACES: u32 = 2071
+const EACH: u32 = 2072
+const WORDS: u32 = 9
+/// Stones are found by stretches of trail this long, in meters, and drawn from so far behind the eye to so far ahead.
+const PIECE: f32 = 8.0
+const BEHIND: f32 = 14.0
+const AHEAD: f32 = 96.0
+/// Stones at the lip of a jump.
+const CRUMBS: i32 = 130
+const SHOULDERS: i32 = 90
+/// Places tried for stones in the meadow, for each piece of trail.
+const STRAYS: i32 = 14
+const SCATTER: u32 = 240
+/// Stones thrown out beside a way to a jump, and beside a landing.
+const THROWN: i32 = 420
+
+pub struct Loose {
+    from: Vec<u32>
+    count: u32
+}
+
+pub fn blank() -> Loose { Loose { from: [], count: 0 } }
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    let corners = shade.piece("loose_corners", [light.frame(), blood_line.banks()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        // Where it lies and how far it reaches, then how high it stands, how it is turned, and its color.
+        layout(location = 1) in vec4 stone;
+        layout(location = 2) in vec3 more;
+        layout(location = 3) in vec2 road;
+        out vec3 from, on;
+        out float tone, rise;
+        void main() {
+          vec3 at = stone.xyz - eye.xyz;
+          float far = length(at), c = cos(more.y), s = sin(more.y), size = stone.w * (1.0 - smoothstep(60.0, 90.0, far));
+          // Small chips and their shadows sink together as the bank reaches them.
+          if (more.x < 0.08 && courseLine.x > 0.0) {
+            Stream water = streamAt(road, far);
+            at.y -= (size + more.x) * (1.0 - smoothstep(0.0, size + 0.02, water.edge)) * water.fade;
+          }
+          vec3 p = vec3(place.x * size, place.y * more.x * 1.25, place.z * size * (0.72 + 0.28 * more.z));
+          on = p + stone.xyz * 0.37; tone = more.z; rise = place.y;
+          from = at + vec3(p.x * c - p.z * s, p.y - more.x * 0.10, p.x * s + p.z * c);
+          gl_Position = size <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : see * vec4(from, 1.0);
+        }
+        """)
+    parts.program(mut book, DARK, "loose dark", corners, light.dark())
+    parts.program(mut book, LOOSE, "loose", corners, shade.piece("loose_points", [sky.surface(), land_field.grains()], shade.Glsl"""
+        in vec3 from, on;
+        in float tone, rise;
+        out vec4 color;
+        void main() {
+          float far = length(from);
+          vec3 dx = dFdx(from), dy = dFdy(from), n = normalize(cross(dx, dy));
+          if (dot(n, from) > 0.0) n = -n;
+          foot = 0.5 * (length(dx) + length(dy));
+          float grit = seen(on.xy + on.z * 0.56, 0.095, 451u) * 0.28 + seen(on.zy + on.x * 0.65, 0.035, 452u) * 0.20;
+          float base = smoothstep(0.19, 0.72, rise);
+          vec3 c = mix(vec3(0.175, 0.094, 0.049), vec3(0.487, 0.406, 0.304), tone) * (0.55 + 0.45 * base) * (1.0 + grit);
+          color = vec4(air(lit(c, n, sunlit(from + n * 0.05, n), 0.45 + 0.45 * base), from), far);
+        }
+        """))
+}
+
+fn push(mut words: Vec<u32>, l: land.Land, s: surface.Stone, pale: f32) {
+    let p = l.trail.at(s.along)
+    let x = p.x - p.hz * s.side
+    let z = p.z + p.hx * s.side
+    // The ground that is drawn under it, asked around it and not on top of it.
+    let y: f32 = 0.0
+    for (a, b) in [(1.0f32, 0.0f32), (-1.0f32, 0.0f32), (0.0f32, 1.0f32), (0.0f32, -1.0f32)] {
+        let .Some(under) = land_wall.lies(l, s.along + a * s.wide * 1.15, s.side + b * s.wide * 1.15) else { return }
+        y += under * 0.25
+    }
+    // Over a step it lies on the lower side.
+    let .Some(middle) = land_wall.lies(l, s.along, s.side) else { return }
+    y = y.min(middle)
+    for v in [x, y - s.high * 0.2, z, s.wide, s.high, grain.unit(s.seed, 2) * 6.2832, grain.unit(s.seed, 3) * pale, s.along, s.side] { words.push(v.to_bits()) }
+}
+
+/// What has broken off the lip of a jump: crumbs along its edge, and bigger pieces to the sides of the way behind it. They are for the eye alone. The small
+/// ones give way under a wheel, and nobody rides where the others are. Only those within the piece of trail that begins at `from`.
+priv fn crumbs(mut words: Vec<u32>, l: land.Land, k: u64, from: f32) {
+    let h = l.trail.hop(k)
+    if !h.throws() || h.high < 0.34 || h.lip() + 8.0 < from || h.lip() - 2.0 > from + PIECE { return }
+    for n in 0..CRUMBS {
+        let a = grain.hash(n, k.to_i32(), 95)
+        let b = grain.hash(n, k.to_i32(), 96)
+        let edge = n < CRUMBS * 3 / 5
+        let along = h.lip() + if edge { -0.50 + 0.75 * grain.unit(a, 0) } else { 0.3 + 4.5 * grain.unit(a, 0) * grain.unit(a, 0) }
+        if along < from || along >= from + PIECE { continue }
+        let far = if edge { 2.6 * (grain.unit(a, 1) - 0.5) } else { (0.50 + 0.8 * grain.unit(a, 1)) * if grain.unit(b, 0) < 0.5 { -1.0 } else { 1.0 } }
+        let wide = if edge { 0.020 + 0.055 * grain.unit(a, 2) * grain.unit(b, 1) } else { 0.03 + 0.08 * grain.unit(a, 2) * grain.unit(b, 1) }
+        push(mut words, l, surface.Stone { along, side: l.trail.at(along).lane + far, wide, high: wide * (0.6 + 0.4 * grain.unit(b, 2)), seed: b }, 0.45)
+    }
+}
+
+/// Stones that hold up the shoulders of the way to a broken edge, outside of where anybody rides. For the eye alone, as the crumbs.
+priv fn shoulders(mut words: Vec<u32>, l: land.Land, k: u64, from: f32) {
+    let h = l.trail.hop(k)
+    if h.kind != course.BREAK || h.lip() + 1.0 < from || h.from > from + PIECE { return }
+    for n in 0..SHOULDERS {
+        let a = grain.hash(n, k.to_i32(), 92)
+        let b = grain.hash(n, k.to_i32(), 90)
+        // Most of them near the edge.
+        let along = h.lip() + 0.3 - h.up * 0.9 * grain.unit(a, 0) * grain.unit(b, 0)
+        if along < from || along >= from + PIECE { continue }
+        let p = l.trail.at(along)
+        let far = (p.wide * 0.5 - 0.35).max(0.95) + 0.9 * grain.unit(a, 1) * grain.unit(b, 1)
+        let wide = 0.035 + 0.15 * grain.unit(a, 2) * grain.unit(b, 2) * grain.unit(b, 2)
+        push(mut words, l, surface.Stone { along, side: if grain.unit(b, 3) < 0.5 { -far } else { far }, wide, high: wide * (0.6 + 0.5 * grain.unit(a, 3)), seed: a }, 0.7)
+    }
+}
+
+/// Stones that wheels have thrown out of the way to a jump that throws, and out of the patch where everybody lands: in heaps along the torn edge of the earth,
+/// more on one side, then on the other. For the eye alone, and small enough to give way under a wheel.
+priv fn thrown(mut words: Vec<u32>, l: land.Land, k: u64, from: f32) {
+    let h = l.trail.hop(k)
+    if !h.throws() || h.high < 0.34 { return }
+    for (first, long) in [(h.lip() - 26.0, 27.0f32), (h.lip() + h.flat * 0.6, 16.0f32)] {
+        if first + long < from || first > from + PIECE { continue }
+        for n in 0..THROWN {
+            let a = grain.hash(n, k.to_i32() * 2 + first.to_i32(), 88)
+            let b = grain.hash(n, k.to_i32() * 2 + first.to_i32(), 86)
+            let along = first + long * grain.unit(a, 0).sqrt()
+            if along < from || along >= from + PIECE { continue }
+            let right = grain.unit(b, 0) < 0.5
+            let p = l.trail.at(along)
+            let off = p.bare * 0.72 + 1.15 * grain.unit(a, 1) * grain.unit(b, 1)
+            let side = p.lane + if right { off } else { -off }
+            if grain.unit(a, 2) > 0.15 + 0.85 * grain.step(-0.20, 0.40, grain.at(along / 1.9, side / 0.7, 98)) { continue }
+            let wide = 0.014 + 0.062 * grain.unit(a, 3) * grain.unit(b, 2)
+            push(mut words, l, surface.Stone { along, side, wide, high: (wide * (0.6 + 0.4 * grain.unit(b, 3))).min(0.055), seed: b }, 0.9)
+        }
+    }
+}
+
+/// A pale stone in the meadow now and then, sunk into the turf: too low to stop a wheel, and out of the way of anybody who keeps to the trail.
+priv fn meadow(mut words: Vec<u32>, l: land.Land, from: f32) {
+    for i in 0..STRAYS {
+        let a = grain.hash(i, from.floor().to_i32(), 690)
+        let b = grain.hash(i, from.floor().to_i32(), 691)
+        let along = from + PIECE * grain.unit(a, 0)
+        if l.trail.course.parts[l.trail.at(along).part].wall { continue }
+        let out = 3.5 + 23.0 * grain.unit(a, 1) * (0.4 + 0.6 * grain.unit(b, 0))
+        if grain.unit(a, 2) > 0.12 + 0.75 * grain.step(0.05, 0.45, grain.at(along / 17.0, out / 9.0, 692)) { continue }
+        let side = (l.trail.at(along).wide * 0.5 + out) * if grain.unit(b, 1) < 0.5 { -1.0 } else { 1.0 }
+        // Between two legs of a hairpin a place can belong to the other one, and could lie on it.
+        let p = l.trail.at(along)
+        let .Some(n) = l.beside(p.x - p.hz * side, p.z + p.hx * side) else { continue }
+        if (n.along - along).abs() > 1.0 || (n.side - side).abs() > 0.5 { continue }
+        let wide = 0.06 + 0.30 * grain.unit(b, 2) * grain.unit(b, 2) * grain.unit(a, 3)
+        push(mut words, l, surface.Stone { along, side, wide, high: wide * (0.40 + 0.25 * grain.unit(b, 3)), seed: b | 0xc0000000 }, 1.0)
+    }
+}
+
+/// Every stone, sorted along the trail.
+fn gather(mut d: Loose, l: land.Land) -> Vec<u32> {
+    let words: Vec<u32> = Vec.with_capacity(65536)
+    d.from.clear()
+    let (first, last) = l.trail.ends()
+    let pieces = ((last - first) / PIECE).to_u64()
+    for k in 0..pieces {
+        d.from.push((words.len() / WORDS.to_u64()).to_u32())
+        for big in [false, true] {
+            let net = if big { surface.BIG } else { surface.SMALL }
+            let i = ((first + k.to_f32() * PIECE) / net).ceil().to_i32()
+            while i.to_f32() * net < first + (k + 1).to_f32() * PIECE {
+                let p = l.trail.at((i.to_f32() + 0.5) * net)
+                let half = ((p.wide * 0.5 + 0.6 + 1.2 * p.stony) / net).ceil().to_i32()
+                let left = ((p.wide * 0.5 + 3.2) / net).ceil().to_i32()
+                for j in -left..half { if surface.stone_in(l.trail, p, i, j, big) is .Some(s) { push(mut words, l, s, 1.0) } }
+                i += 1
+            }
+        }
+        for n in 0..chips.tries(PIECE) { if chips.of(l.trail, first + k.to_f32() * PIECE, PIECE, n) is .Some(s) { push(mut words, l, s, 0.8) } }
+        meadow(mut words, l, first + k.to_f32() * PIECE)
+        for h in 0..l.trail.hops() {
+            crumbs(mut words, l, h, first + k.to_f32() * PIECE)
+            shoulders(mut words, l, h, first + k.to_f32() * PIECE)
+            thrown(mut words, l, h, first + k.to_f32() * PIECE)
+        }
+    }
+    d.from.push((words.len() / WORDS.to_u64()).to_u32())
+    words
+}
+
+pub fn make(mut d: Loose, l: land.Land) needs { stage.Card } {
+    let words = gather(mut d, l)
+    // The short approach to the stand lies outside the race trail's strips.
+    if l.place() == .Dolomites {
+        let p = dolomites.stand()
+        let luck: u32 = 317
+        for _ in 0..SCATTER {
+            let x = p.x + 7.0 * (parts.next(mut luck) - 0.5)
+            let z = p.z + 2.4 - 5.2 * parts.next(mut luck)
+            let y = ground.Ground.spot(l, x, z).height
+            let size = parts.next(mut luck)
+            let wide = 0.012 + 0.061 * size * size * size
+            for v in [x, y - wide * 0.18, z, wide, wide * 0.53, parts.next(mut luck) * 6.28, parts.next(mut luck), -2.0, 0.0] { words.push(v.to_bits()) }
+        }
+    }
+    let c: Vec<f32> = []
+    let f: Vec<u32> = []
+    land_things.boulder(mut c, mut f, 4)
+    d.count = f.len().to_u32()
+    stage.Card.floats(CORNERS, stage.VERTICES, c)
+    stage.Card.words(FACES, stage.FACES, f)
+    stage.Card.words(EACH, stage.VERTICES, words)
+    let y = stage.Layout.new()
+    y.corner(0, CORNERS, 4, stage.F32, 16, 0)
+    y.each(1, EACH, 4, stage.F32, WORDS * 4, 0)
+    y.each(2, EACH, 3, stage.F32, WORDS * 4, 16)
+    y.each(3, EACH, 2, stage.F32, WORDS * 4, 28)
+    y.make(MESH, FACES)
+}
+
+/// One of them, for `scene.warm`.
+pub fn warm(mut l: stage.List, dark: bool) {
+    l.tie(2, blood_line.BUFFER)
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    l.draw(if dark { DARK } else { LOOSE }, MESH, 0, 3, 0, 1, [])
+}
+
+pub fn draw(d: Loose, l: land.Land, mut list: stage.List, pass: u32, s: light.Seen) {
+    if pass != light.NEAR && pass != light.SUN_NEAR { return }
+    if s.cover && l.place() == .Dolomites {
+        stones(d, mut list, pass, d.from[d.from.len() - 1], SCATTER)
+        return
+    }
+    let .Some(n) = l.beside(s.eye.x, s.eye.z) else { return }
+    let (first, _) = l.trail.ends()
+    let last = d.from.len() - 1
+    let a = std.num.min(((n.along - BEHIND - first) / PIECE).max(0.0).to_u64(), last)
+    let b = std.num.min(((n.along + AHEAD - first) / PIECE).max(0.0).to_u64() + 1, last)
+    stones(d, mut list, pass, d.from[a], d.from[b] - d.from[a])
+}
+
+fn stones(d: Loose, mut list: stage.List, pass: u32, first: u32, many: u32) {
+    if many == 0 { return }
+    list.tie(2, blood_line.BUFFER)
+    list.how(if pass == light.NEAR { stage.TEST + stage.WRITE } else { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED })
+    list.draw(if pass == light.NEAR { LOOSE } else { DARK }, MESH, 0, d.count, first, many, [])
+}

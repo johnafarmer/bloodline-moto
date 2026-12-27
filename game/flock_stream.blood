@@ -1,0 +1,179 @@
+// The great flock, which goes on crossing the trail while bikes come through: up along it on the left, across, and up the slope on the right. It walks as one body, in which everybody has a place of his
+// own. Whoever is in the way of a bike hops just clear of it and is drawn back to that place, so the gap travels with the bike and closes behind it.
+namespace flock_stream
+
+/// The trail on both sides of where the line crosses: a place and the way it goes there, for every `EACH` meters from `BEFORE` on, and how far the line goes along with it for every meter to the right.
+@derive(Copy)
+pub struct Stream {
+    bits: [[f32; 4]; 20]
+    slant: f32
+}
+
+const BITS: u64 = 20
+const EACH: f32 = 5.0
+const BEFORE: f32 = -65.0
+
+pub const NOWHERE: Stream = Stream { bits: [[0.0, 0.0, 0.0, -1.0]; 20], slant: 1.0 }
+
+pub fn at(t: trail.Trail, along: f32, slant: f32) -> Stream {
+    let f = NOWHERE
+    f.slant = slant
+    for i in 0..BITS {
+        let s = t.at(along + BEFORE + i.to_f32() * EACH)
+        f.bits[i] = [s.x, s.z, s.hx, s.hz]
+    }
+    f
+}
+
+/// Meters along the trail from where the line crosses, meters to the right of its middle, and the way it goes there.
+fn Stream.lies(f: Stream, x: f32, z: f32) -> (f32, f32, f32) {
+    let best: u64 = 0
+    let least: f32 = 1.0e9
+    for i in 0..BITS {
+        let far = (x - f.bits[i][0]) * (x - f.bits[i][0]) + (z - f.bits[i][1]) * (z - f.bits[i][1])
+        if far < least {
+            least = far
+            best = i
+        }
+    }
+    let (hx, hz) = (f.bits[best][2], f.bits[best][3])
+    let (dx, dz) = (x - f.bits[best][0], z - f.bits[best][1])
+    (BEFORE + best.to_f32() * EACH + dx * hx + dz * hz, dz * hx - dx * hz, std.f32.atan2(hx, -hz))
+}
+
+/// The place `ahead` meters along the trail from the crossing and `side` meters to its right.
+pub fn Stream.spot(f: Stream, ahead: f32, side: f32) -> space.V3 {
+    let k = std.f32.clamp((ahead - BEFORE) / EACH, 0.0, (BITS - 1).to_f32() - 0.001)
+    let i = k.to_u64()
+    let far = k - i.to_f32()
+    let (a, b) = (f.bits[i], f.bits[i + 1])
+    let (hx, hz) = (a[2] + (b[2] - a[2]) * far, a[3] + (b[3] - a[3]) * far)
+    space.v3(a[0] + (b[0] - a[0]) * far - hz * side, 0.0, a[1] + (b[1] - a[1]) * far + hx * side)
+}
+
+/// Where the flock turns from along the trail to across it, in meters left of the middle.
+const CORNER: f32 = 3.7
+
+/// The way of the flock: `on` meters from the corner, before it along the trail and after it across, and `out` meters to the right of the middle of the flock. Answers meters along the trail and to its right.
+pub fn Stream.way(f: Stream, on: f32, out: f32) -> (f32, f32) {
+    let from = -CORNER * f.slant
+    if on < 0.0 { return (from + on, -CORNER + out) }
+    let across = 1.0 / std.f32.sqrt(1.0 + f.slant * f.slant)
+    // Coming round, what was to the right of the flock lies ahead of it.
+    let round = std.f32.smoothstep(0.0, 2.5, on)
+    (from + on * f.slant * across - out * across * round, -CORNER + on * across + out * (1.0 - round * (1.0 - f.slant * across)))
+}
+
+/// Meters a second the flock goes on, how fast somebody goes back to his place, and up to how far away a bike makes them walk on. Before that they dawdle.
+const FLOWS: f32 = 1.15
+const CLOSES: f32 = 3.8
+const HEARS: f32 = 75.0
+/// How far to the side of its way nobody stays for a bike, in meters, and how near it has to be at `USUAL` meters a second, some a little sooner than others. For a faster one everybody hops sooner.
+const CLEAR: f32 = 1.20
+const LETS: f32 = 7.0
+const EARLIER: f32 = 2.0
+const USUAL: f32 = 20.0
+/// Between two bikes this much to each side will do.
+const TIGHT: f32 = 0.90
+/// So far behind the middle of a bike the gap closes again.
+const BEHIND: f32 = 1.5
+/// A hop is so fast, in meters a second, and so high.
+const HOPS: f32 = 6.5
+const HIGH: f32 = 0.30
+/// The trail is five meters wide here. Half of it and a step more is on it or right beside it.
+const BY: f32 = 3.0
+
+/// How many meters to the right, or to the left below 0, it is to the nearest place at least `room` from every bike, when one is `offs` to the right of each. Straight before one it is to the right.
+fn out_of(offs: [f32; 6], room: f32) -> f32 {
+    let (left, right) = (0.0f32, 0.0f32)
+    // What one bike takes up may reach into what the next one does.
+    for _ in 0..3 {
+        for off in offs {
+            if -off - room < right + 0.01 && -off + room > left - 0.01 {
+                left = std.f32.min(left, -off - room)
+                right = std.f32.max(right, -off + room)
+            }
+        }
+    }
+    if right < 0.5 - left { right } else { left }
+}
+
+/// Goes on with the flock, hops clear of a bike and goes back to its place.
+pub fn Stream.live(f: Stream, mut s: flock.Sheep, comers: [flock.Comer; 6]) {
+    let near: f32 = 99.0
+    let bikes: u32 = 0
+    for c in comers {
+        if !c.here { continue }
+        let far = std.f32.hypot(c.at.x - s.at.x, c.at.z - s.at.z)
+        near = std.f32.min(near, far)
+        if far < 20.0 { bikes += 1 }
+    }
+    s.clock += ride.STEP
+    let own = ((s.luck >> 5) % 64).to_f32() / 63.0
+    // Now and then one stops for a moment and looks round.
+    let looks = std.f32.rem_euclid(s.clock + own * 19.0, 13.0 + 6.0 * own) < 0.9
+    s.on += (if near < HEARS { FLOWS } else { 0.25 }) * (0.92 + 0.16 * own) * ride.STEP
+    let sways = 0.30 * std.f32.sin(s.clock * (0.7 + 0.5 * own) + own * 40.0)
+    let (ahead, side) = f.way(s.on, s.out + sways)
+    let to = f.spot(ahead, side)
+    let (next_ahead, next_side) = f.way(s.on + 0.5, s.out + sways)
+    let then = f.spot(next_ahead, next_side)
+    // On with the others, and back to its place.
+    let pace = if near < HEARS { FLOWS } else { 0.25 }
+    let v = space.v3((then.x - to.x) * 2.0 * pace + (to.x - s.at.x) * 2.6, 0.0, (then.z - to.z) * 2.0 * pace + (to.z - s.at.z) * 2.6)
+    v = ride.capped(v, CLOSES)
+    let (along, lies, up_trail) = f.lies(s.at.x, s.at.z)
+    let on = ride.way_of(up_trail)
+    let right = space.v3(-on.z, 0.0, on.x)
+    // How far to the side of each bike it will be when he is here. Far off at first.
+    let offs: [f32; 6] = [99.0; 6]
+    let beside_it: f32 = 0.0
+    let soonest: f32 = 2.5
+    // Two bikes can take the whole crossing. Start the hop six meters sooner.
+    let lets = LETS + (if bikes > 1 { 6.0 } else { 0.0 }) + EARLIER * ((s.luck >> 9) % 8).to_f32() / 7.0
+    for k in 0..comers.len() {
+        let c = comers[k]
+        if !c.here || std.f32.hypot(c.at.x - s.at.x, c.at.z - s.at.z) > 14.0 { continue }
+        let (there, beside, _) = f.lies(c.at.x, c.at.z)
+        let far = along - there
+        let quick = std.f32.max(c.going.x * on.x + c.going.z * on.z, 1.0)
+        if far < -BEHIND || far > lets * std.f32.max(quick / USUAL, 1.0) { continue }
+        let off = lies - beside - c.going.dot(right) * std.f32.max(far, 0.0) / quick
+        let turn: f32 = if off > -0.25 { 1.0 } else { -1.0 }
+        offs[k] = off
+        // A wheel that is already here comes first.
+        if std.f32.abs(off) < CLEAR && std.f32.abs(far) < soonest {
+            soonest = std.f32.abs(far)
+            beside_it = turn
+        }
+        // Nobody walks into a bike that is just there: before it one stops for a beat, past it one goes on.
+        let to_him = -v.dot(right) * turn
+        if std.f32.abs(off) < CLEAR + 0.8 && to_him > 0.0 { v = v.along(right, to_him * turn) }
+    }
+    // Of bikes side by side, out on the nearer side of them all, or into the middle when there is room between them.
+    let room: f32 = if bikes > 1 { 2.0 } else { 1.0 }
+    let goes = out_of(offs, CLEAR * room)
+    if std.f32.abs(goes) > CLEAR + 0.25 {
+        let between = out_of(offs, TIGHT * room)
+        if std.f32.abs(between) < std.f32.abs(goes) { goes = between }
+    }
+    let hop: f32 = if beside_it != 0.0 { beside_it } else if goes == 0.0 { 0.0 } else if goes > 0.0 { 1.0 } else { -1.0 }
+    hop_clear(mut s, right, hop)
+    let quick = v.long()
+    let faces = if quick > 0.25 { std.f32.atan2(v.x, -v.z) } else { s.heading }
+    // No two look quite the same way.
+    let goal = faces + (own - 0.5) * 0.42 + (if looks { if s.luck % 2 == 0 { 0.7 } else { -0.7 } } else { 0.0 })
+    s.steer(goal, if looks && near > 12.0 { 0.0 } else { quick }, if quick > 2.0 { 6.0 } else { 3.0 })
+    s.head = ride.ease(s.head, if near > 30.0 && own > 0.8 { 0.8 } else { 0.0 }, 2.5)
+}
+
+/// One step of a hop out of a bike's way.
+pub fn hop_clear(mut s: flock.Sheep, right: space.V3, hop: f32) {
+    s.aside = ride.ease(s.aside, hop * HOPS, if hop != 0.0 { 32.0 } else { 24.0 })
+    s.leaps = std.f32.clamp(s.leaps + ride.STEP * (if hop != 0.0 { 6.0 } else { -5.0 }), 0.0, 1.0)
+    s.up = HIGH * std.f32.sin(s.leaps * std.f32.PI * 0.5) * std.f32.min(std.f32.abs(s.aside) / 3.0 + s.leaps * 0.5, 1.0)
+    s.at = s.at.along(right, s.aside * ride.STEP)
+}
+
+/// Whether somebody stands on the trail or right beside it.
+pub fn Stream.on(f: Stream, at: space.V3) -> bool { std.f32.abs(f.lies(at.x, at.z).1) < BY }

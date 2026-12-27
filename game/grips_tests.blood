@@ -1,0 +1,146 @@
+namespace grips
+
+/// A phone held wide, with these fingers on it: number, across, down, and how wide each presses.
+fn put(mut f: stage.Fingers, all: [f32]) {
+    let n: Vec<f32> = [844.0, 390.0, 0.0, 47.0, 21.0, 47.0, 1.0]
+    for x in all { n.push(x) }
+    let _ = f.put(n)
+}
+
+fn on(mut t: Grips, mut f: stage.Fingers, steps: u32, speed: f32 = 20.0) -> hands.Meaning {
+    let m = hands.Meaning {}
+    for _ in 0..steps {
+        m = t.step(f, speed, true)
+        f.passed()
+    }
+    m
+}
+
+test "a thumb means nothing by where it lands, only by where it goes" {
+    for x in [60.0f32, 200.0f32, 380.0f32] {
+        let (t, f) = (OPEN, stage.Fingers.none())
+        put(mut f, [1.0, x, 300.0, 30.0])
+        assert on(mut t, mut f, 30).lean == 0.0
+        put(mut f, [1.0, x + REACH, 300.0, 30.0])
+        assert on(mut t, mut f, 60).lean == 1.0
+        // Twice as far is no more, and coming back answers at once.
+        put(mut f, [1.0, x + 2.0 * REACH, 300.0, 30.0])
+        let _ = on(mut t, mut f, 60)
+        put(mut f, [1.0, x + REACH, 300.0, 30.0])
+        assert on(mut t, mut f, 60).lean == 0.0
+    }
+}
+
+test "the right thumb rolls the gas up and pulls the brake below" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [1.0, 700.0, 300.0, 30.0])
+    assert on(mut t, mut f, 30).throttle == 0.0
+    put(mut f, [1.0, 700.0, 300.0 - REACH, 30.0])
+    assert on(mut t, mut f, 60).throttle == 1.0
+    put(mut f, [1.0, 700.0, 300.0 + SLACK + PULL, 30.0])
+    let m = on(mut t, mut f, 60)
+    assert m.throttle == 0.0 && m.front > 0.9
+}
+
+test "a lifted thumb closes the gas within a tenth of a second, and so does a page that loses sight of it" {
+    for lifts in [true, false] {
+        let (t, f) = (OPEN, stage.Fingers.none())
+        put(mut f, [1.0, 100.0, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+        let _ = on(mut t, mut f, 1)
+        put(mut f, [1.0, 130.0, 300.0, 30.0, 2.0, 700.0, 200.0, 30.0])
+        assert on(mut t, mut f, 60).throttle == 1.0
+        if lifts { put(mut f, [1.0, 130.0, 300.0, 30.0]) } else { f.release() }
+        assert on(mut t, mut f, 13).throttle == 0.0
+        assert lifts == t.lean > 0.3
+    }
+}
+
+test "a hard pull in a lean throws the back out until the brake is let go, a slow one does not" {
+    let slides = [false, false]
+    for k in 0..2u64 {
+        let (t, f) = (OPEN, stage.Fingers.none())
+        put(mut f, [1.0, 100.0, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+        let _ = on(mut t, mut f, 1)
+        put(mut f, [1.0, 100.0 + REACH, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+        let _ = on(mut t, mut f, 60)
+        let each = if k == 0 { 10.0f32 } else { 1.0f32 }
+        for i in 1..=(50.0 / each).to_u32() {
+            put(mut f, [1.0, 100.0 + REACH, 300.0, 30.0, 2.0, 700.0, 300.0 + each * i.to_f32(), 30.0])
+            if on(mut t, mut f, 1).slide > 0.5 { slides[k] = true }
+        }
+        put(mut f, [1.0, 100.0 + REACH, 300.0, 30.0])
+        assert on(mut t, mut f, 2).slide == 0.0
+    }
+    assert slides[0] && !slides[1]
+}
+
+test "a palm is no thumb: neither beside one, nor before one, nor when the glass cannot tell how wide it is" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [1.0, 100.0, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+    let _ = on(mut t, mut f, 1)
+    put(mut f, [1.0, 130.0, 300.0, 30.0, 2.0, 700.0, 240.0, 30.0])
+    let m = on(mut t, mut f, 60)
+    for breadth in [140.0f32, 0.0f32] {
+        put(mut f, [1.0, 130.0, 300.0, 30.0, 2.0, 700.0, 240.0, 30.0, 3.0, 40.0, 380.0, breadth, 4.0, 800.0, 380.0, breadth])
+        let n = on(mut t, mut f, 60)
+        assert n.lean == m.lean && n.throttle == m.throttle && n.slide == 0.0
+    }
+    // The heel of the hand came first, and the glass says nothing about it. The thumb lands above it.
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [3.0, 800.0, 380.0, 0.0])
+    let _ = on(mut t, mut f, 30)
+    put(mut f, [3.0, 800.0, 380.0, 0.0, 4.0, 700.0, 300.0, 0.0])
+    let _ = on(mut t, mut f, 1)
+    put(mut f, [3.0, 800.0, 380.0, 0.0, 4.0, 700.0, 240.0, 0.0])
+    assert on(mut t, mut f, 60).throttle == 1.0
+}
+
+test "a thumb that presses harder and grows wide stays a thumb" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [2.0, 700.0, 300.0, 30.0])
+    let _ = on(mut t, mut f, 1)
+    put(mut f, [2.0, 700.0, 240.0, 160.0])
+    assert on(mut t, mut f, 60).throttle == 1.0
+}
+
+test "turning the phone holds nothing open and asks for nothing" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [1.0, 100.0, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+    let _ = on(mut t, mut f, 1)
+    put(mut f, [1.0, 150.0, 300.0, 30.0, 2.0, 700.0, 240.0, 30.0])
+    assert on(mut t, mut f, 60).throttle == 1.0
+    // The same two thumbs, now somewhere else altogether.
+    let _ = f.put([390.0, 844.0, 47.0, 0.0, 34.0, 0.0, 1.0, 1.0, 60.0, 700.0, 30.0, 2.0, 330.0, 700.0, 30.0])
+    let m = on(mut t, mut f, 30)
+    assert m.lean == 0.0 && m.throttle == 0.0 && m.front == 0.0
+}
+
+test "pulling the brake anew while standing asks once to be put back, and braking to a stop does not" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    let asked: [u32; 2] = [0, 0]
+    for k in 0..2u64 {
+        put(mut f, [2.0, 700.0, 200.0, 30.0])
+        let _ = on(mut t, mut f, 30, if k == 0 { 12.0 } else { 0.0 })
+        put(mut f, [2.0, 700.0, 300.0, 30.0])
+        if k == 0 { let _ = on(mut t, mut f, 60, 12.0) }
+        for _ in 0..240 { if on(mut t, mut f, 1, 0.0).back { asked[k] += 1 } }
+    }
+    assert asked[0] == 0 && asked[1] == 1
+}
+
+test "whoever knows how far to lean knows how far to go" { for much in [0.1f32, 0.4f32, 0.8f32, 1.0f32] { assert std.f32.abs(far(reached(much)) - much) < 0.001 } }
+
+test "only sliding inward at full gas boosts, without losing the gas or changing the lean" {
+    let (t, f) = (OPEN, stage.Fingers.none())
+    put(mut f, [1.0, 100.0, 300.0, 30.0, 2.0, 700.0, 300.0, 30.0])
+    let _ = on(mut t, mut f, 1)
+    for (x, y, boost) in [(640.0f32, 185.0f32, false), (620.0, 185.0, false), (600.0, 185.0, true), (605.0, 187.0, true), (640.0, 185.0, false), (600.0, 185.0, true)] {
+        put(mut f, [1.0, 156.0, 300.0, 30.0, 2.0, x, y, 30.0])
+        let m = on(mut t, mut f, 24)
+        assert m.boost == boost
+        assert m.lean == 1.0
+        if y < 200.0 { assert m.throttle == 1.0 }
+    }
+    f.release()
+    assert !on(mut t, mut f, 1).boost
+}

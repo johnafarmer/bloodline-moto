@@ -1,0 +1,93 @@
+// Uneven numbers for making land. The same place always gives the same number, and nothing is stored.
+namespace grain
+
+@overflow(wrap)
+pub fn hash(x: i32, z: i32, seed: u32) -> u32 {
+    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 15) * 2246822519
+    h = (h ^ h >> 13) * 3266489917
+    h ^ h >> 16
+}
+
+/// 0 up to 1, from a hash. `part` 0 to 3 gives four numbers that have nothing to do with each other.
+pub fn unit(h: u32, part: u32) -> f32 { (h >> (part * 8) & 255).to_f32() / 256.0 }
+
+/// -1 to 1, from a number already made of the place and the seed. One multiplication, because the graphics card asks for it so often: shifts and number were picked from Hash
+/// Prospector's for the steps `at` takes, which leave no stripes and no lean.
+@inline
+@overflow(wrap)
+pub fn corner(p: u32) -> f32 {
+    let h = (p ^ p >> 15) * 3439954283
+    ((h ^ h >> 16) & 65535).to_f32() * 0.00003051804 - 1.0
+}
+
+pub fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// 0 below `from`, 1 above `to`, and soft between.
+pub fn step(from: f32, to: f32, x: f32) -> f32 { ease(((x - from) / (to - from)).clamp(0.0, 1.0)) }
+
+/// The larger of two, with the edge between them rounded over about `soft`.
+pub fn top(a: f32, b: f32, soft: f32) -> f32 {
+    let h = (soft - (a - b).abs()).max(0.0) / soft
+    a.max(b) + h * h * soft * 0.25
+}
+
+/// Smooth hills and hollows one unit apart, -1 to 1.
+/// The seed decides where they lie. The long seeds were looked for: they put ridge, bank, wall and gravel where the pictures and the races want them.
+@overflow(wrap)
+pub fn at(x: f32, z: f32, seed: u32) -> f32 {
+    let fx = x.floor()
+    let fz = z.floor()
+    let u = ease(x - fx)
+    let v = ease(z - fz)
+    let p = fx.to_i32().to_u32() * 374761393 + fz.to_i32().to_u32() * 668265263 + seed * 2246822519
+    let a = mix(corner(p), corner(p + 374761393), u)
+    let b = mix(corner(p + 668265263), corner(p + 374761393 + 668265263), u)
+    mix(a, b, v)
+}
+
+/// The same with smaller ones on top, each half as high. About -1 to 1.
+pub fn cloud(x: f32, z: f32, layers: u32, seed: u32) -> f32 {
+    let sum: f32 = 0.0
+    let high: f32 = 0.55
+    let px = x
+    let pz = z
+    for k in 0..layers {
+        sum += high * at(px, pz, seed + k)
+        high *= 0.5
+        // Turned a little each time, so the grid never shows.
+        let t = px * 1.62 + pz * 1.18
+        pz = pz * 1.62 - px * 1.18
+        px = t
+    }
+    sum
+}
+
+/// Sharp crests with round valleys between, 0 to 1.
+pub fn crest(x: f32, z: f32, layers: u32, seed: u32) -> f32 {
+    let sum: f32 = 0.0
+    let high: f32 = 0.5
+    let under: f32 = 1.0
+    let px = x
+    let pz = z
+    for k in 0..layers {
+        let c = 1.0 - at(px, pz, seed + k).abs()
+        let c2 = c * c * under
+        sum += high * c2
+        under = c2.min(1.0)
+        high *= 0.5
+        let t = px * 1.62 + pz * 1.18
+        pz = pz * 1.62 - px * 1.18
+        px = t
+    }
+    sum
+}
+
+/// Smooth up and down along a line, once every unit, -1 to 1. Cheaper than a sine and close to one.
+pub fn wave(t: f32) -> f32 {
+    let f = t - t.floor()
+    let h = f * 2.0
+    if h < 1.0 { 4.0 * h * (1.0 - h) } else { -4.0 * (h - 1.0) * (2.0 - h) }
+}

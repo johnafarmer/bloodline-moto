@@ -1,0 +1,59 @@
+namespace title
+
+test "three pushes reach the ground on the last step" {
+    assert third(0) == 0.0
+    for i in 1..race.BEAT * 3 { assert third(i) >= third(i - 1) }
+    for i in 1u32..=3u32 { assert third(i * race.BEAT - 1) == i.to_f32() / 3.0 }
+    assert third(race.BEAT * 3 - 10) < 1.0
+}
+
+test "the tube ends exactly under the time, at a new best too" {
+    let r = race.new()
+    for clock in [30u32, 93u32, 108u32, 200u32] {
+        for record in [false, true] {
+            r.clock = clock
+            r.record = record
+            assert done_line(1.6, r, 0.91, [0.0; 4]).end.0 == 0.91
+        }
+    }
+}
+
+test "the gauge and result stay clear of a notch" {
+    let kept: [f32; 4] = [0.05, 0.12, 0.0, 0.12]
+    let k = ink.blank()
+    k.load()
+    waiting(mut k, 2.0, 60, 0, .Keys, kept)
+    let .Some((x,y)) = mouth(k) else { assert false
+        return
+    }
+    assert x < 2.0 - kept[1] && y < 1.0 - kept[0]
+    let tube = done_line(2.0, race.new(), 0.9, kept)
+    assert tube.end.1 - 1.65 * tube.radius > under(2.0, kept)
+    assert tube.start.0 > kept[3]
+}
+
+test "the hose turns beside the plate before heading down into the tank" {
+    let k = ink.blank()
+    k.load()
+    for across in [0.46f32, 0.56f32, 0.81f32, 1.0f32, 1.33f32, 1.77f32, 2.36f32] {
+        let kept: [f32; 4] = if across < 1.0 { [0.055, 0.0, 0.03, 0.0] } else { [0.0; 4] }
+        let g = page(across, NAME, kept)
+        let r = choose.rooms(across, kept, 0.0, [false, false], 0.0, true)
+        k.begin()
+        choose.write(mut k, across, choose.between(0, 1, 0), 180, 0, .Glass, kept)
+        let .Some(a) = mouth(k) else { assert false
+            return
+        }
+        let e = (across * 0.5, 0.49f32)
+        let b = loop_at(g, a, e)
+        assert b.0 > g.edge + r.title.wide && b.0 <= g.right
+        assert b.1 < a.1 - 0.08 * std.f32.min(1.0, across) && b.1 > e.1 + 0.04
+    }
+}
+
+test "the tube fills with the clock and stops full" {
+    assert poured(0) == 0.0
+    for i in 1u32..120u32 { assert poured(i) >= poured(i - 1) }
+    assert poured(60) > 0.45 && poured(60) < 0.55
+    assert poured(120) == 1.0
+}

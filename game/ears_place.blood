@@ -1,0 +1,187 @@
+// The mountain around the ride: rock walls that give a crack back, the hollow under a beam, sheep bells, a bird now and then, and a marmot's warning.
+namespace ears
+
+struct Place {
+    cliff: Canyon
+    luck: tone.Luck
+    way: tone.Line
+    left: Away
+    right: Away
+    roof: Away
+    stone_left: tone.Soft
+    stone_right: tone.Soft
+    under: tone.Soft
+    want_under: f32
+    above: tone.Soft
+    room: tone.Room
+    per_meter: f32
+    // Bells: a few tin throats, each with its own pitches.
+    bells: Vec<tone.Ring>
+    bell: tone.Soft
+    want_bell: f32
+    side: f32
+    strikes: f32
+    grazing: f32
+    // The bird: how long until it sings, and the note it is on.
+    birds: f32
+    wren: f32
+    rest: f32
+    notes: u32
+    note: f32
+    long: f32
+    from: f32
+    to: f32
+    at: f32
+    where: f32
+    tick: f32
+    // The marmot: seconds since it began to whistle, how loud, and where.
+    warned: f32
+    shrill: f32
+    warns_at: f32
+    warns_from: f32
+}
+
+const FARTHEST: f32 = 400.0
+/// A wall is not a mirror: what comes back comes from its ledges too, some meters farther each.
+const LEDGES: [f32; 4] = [0.0, 2.3, 6.1, 13.7]
+const SHARES: [f32; 4] = [1.0, -0.62, 0.5, 0.42]
+const BELLS: u64 = 4
+const THROATS: [f32; 4] = [742.0, 911.0, 1043.0, 1318.0]
+const PARTS: [f32; 4] = [1.0, 1.47, 2.09, 2.92]
+
+fn place(rate: f32, seed: u32) -> Place {
+    let bells: Vec<tone.Ring> = []
+    for i in 0..BELLS {
+        for j in 0..4 { bells.push(tone.ring(THROATS[i] * PARTS[j], 0.62 / (1.0 + j.to_f32() * 0.7), rate)) }
+    }
+    Place {
+        cliff: canyon(rate, seed),
+        luck: tone.luck(seed + 9000), way: tone.line((rate * (FARTHEST + 20.0) * 2.0 / SOUND).to_u32()),
+        left: away(0.4, rate), right: away(0.4, rate), roof: away(0.6, rate), stone_left: tone.soft(2600.0, rate), stone_right: tone.soft(2600.0, rate),
+        under: tone.glide(0.5, rate, 0.0), want_under: 0.0, above: tone.soft(1500.0, rate), room: tone.room(1.0, 2.8, 1900.0, rate), per_meter: 2.0 * rate / SOUND,
+        bells, bell: tone.glide(0.3, rate, 0.0), want_bell: 0.0, side: 0.0, strikes: 0.0, grazing: 0.0,
+        birds: 0.0, wren: 0.0, rest: rate * 3.0, notes: 0, note: 0.0, long: 1.0, from: 0.0, to: 0.0, at: 0.0, where: 0.0, tick: 1.0 / rate,
+        warned: 99.0, shrill: 0.0, warns_at: 0.0, warns_from: 0.0
+    }
+}
+
+fn Place.look(mut p: Place, told: [f32], rate: f32) {
+    p.left.want = near(told[LEFT])
+    p.right.want = near(told[RIGHT])
+    p.roof.want = near(told[ROOF])
+    p.want_under = tone.within(told[UNDER], 0.0, 1.0)
+    let sheep = told[SHEEP]
+    p.want_bell = if sheep > 0.0 && sheep < 300.0 { 0.24 / (1.0 + sheep / 14.0) } else { 0.0 }
+    p.side = tone.within(told[SHEEP_SIDE], -1.0, 1.0)
+    // A flock grazes in fits and starts.
+    if p.luck.some() < 0.002 { p.grazing = p.luck.some() }
+    p.strikes = (0.6 + 6.0 * p.grazing * p.grazing) / rate
+    p.wren = tone.within(told[WREN], 0.0, 1.0)
+    p.birds = p.wren.max(tone.within(told[BIRDS], 0.0, 1.0))
+}
+
+fn near(meters: f32) -> f32 { if meters <= 0.0 || meters > FARTHEST { 0.0 } else { std.f32.max(meters, 2.0) } }
+
+fn Place.sample(mut p: Place, send: f32) -> Both {
+    p.way.put(send)
+    let left = p.stone_left.low(back(p.way, mut p.left, p.per_meter))
+    let right = p.stone_right.low(back(p.way, mut p.right, p.per_meter))
+    let high = p.roof.go()
+    let under = p.under.low(p.want_under)
+    let down = if p.roof.here.y > 0.0005 { p.above.low(p.way.get(high * p.per_meter + 1.0)) * p.roof.here.y * (0.05 + 0.20 * under) } else { 0.0 }
+    let bell = p.rings()
+    let song = p.sings()
+    let cry = p.warns()
+    let wild = p.cliff.sample()
+    // The open mountain gives a little back, the underside of a city much more.
+    let (a, b) = p.room.hear(send * (0.030 + 0.13 * under) + (left + right) * 0.10 + down * 0.5 + bell * 0.12 + song * 0.3 + cry * 0.3 + wild.send * 0.48)
+    Both {
+        left: left * 0.9 + right * 0.25 + down + a + bell * (0.8 - 0.5 * p.side) + song * (0.7 - p.where) + cry * (0.8 - 0.5 * p.warns_from) + wild.left,
+        right: right * 0.9 + left * 0.25 + down + b + bell * (0.8 + 0.5 * p.side) + song * (0.7 + p.where) + cry * (0.8 + 0.5 * p.warns_from) + wild.right, send: 0.0
+    }
+}
+
+/// What a wall gives back. Nearer than life, because a real one is lost under the engine.
+@inline
+fn back(way: tone.Line, mut wall: Away, per_meter: f32) -> f32 {
+    if wall.want <= 0.0 && wall.here.y < 0.0005 { return 0.0 }
+    let far = wall.go()
+    let sum: f32 = 0.0
+    for i in 0..4 { sum += way.get((far + LEDGES[i]) * per_meter + 1.0) * SHARES[i] }
+    sum * wall.here.y * 0.42 / (1.0 + far / 26.0)
+}
+
+@inline
+fn Place.rings(mut p: Place) -> f32 {
+    let loud = p.bell.low(p.want_bell)
+    if loud < 0.0005 { return 0.0 }
+    let struck: u64 = BELLS
+    let hard: f32 = 0.0
+    if p.luck.some() < p.strikes {
+        struck = std.num.min((p.luck.some() * BELLS.to_f32()).to_u64(), BELLS - 1)
+        hard = 0.10 + 0.25 * p.luck.some()
+    }
+    let sum: f32 = 0.0
+    for i in 0..BELLS {
+        let hit = if i == struck { hard } else { 0.0 }
+        for j in 0..4u64 { sum += p.bells[i * 4 + j].strike(hit / (1.0 + j.to_f32() * 0.5)) }
+    }
+    sum * loud
+}
+
+@inline
+fn Place.sings(mut p: Place) -> f32 {
+    if p.note <= 0.0 {
+        p.rest -= 1.0
+        if p.rest > 0.0 || p.birds <= 0.0 { return 0.0 }
+        if p.notes == 0 {
+            p.notes = 2 + (p.luck.some() * 5.0).to_u32()
+            p.where = p.luck.some() * 1.2 - 0.6
+            if p.wren > 0.0 { p.notes = 10 }
+        }
+        p.notes -= 1
+        p.long = 0.06 + 0.13 * p.luck.some()
+        p.note = p.long
+        p.from = 2700.0 + 1500.0 * p.luck.some()
+        p.to = p.from * (0.72 + 0.6 * p.luck.some())
+        if p.wren > 0.0 {
+            // A pair of high chips gives way to a long staircase of descending whistles.
+            let k = p.notes.to_f32().min(7.0)
+            p.from = 1510.0 + 225.0 * k + 21.0 * k * k
+            p.to = p.from * 0.86
+            p.long = if p.notes >= 8 { 0.048 } else { 0.145 - 0.011 * k }
+            p.note = p.long
+        }
+        p.rest = (if p.notes == 0 { 3.0 + 8.0 * p.luck.some() } else { 0.05 + 0.08 * p.luck.some() }) / p.tick
+    }
+    p.note -= p.tick
+    let t = tone.within(1.0 - p.note / p.long, 0.0, 1.0)
+    p.at += tone.mix(p.from, p.to, t) * (1.0 + 0.02 * tone.sine(t * p.long * 42.0)) * p.tick
+    if p.at >= 1.0 { p.at -= 1.0 }
+    let s = tone.sine(t * 0.5)
+    tone.sine(p.at) * s * s * 0.022 * p.birds
+}
+
+/// A marmot has seen you.
+fn Place.warn(mut p: Place, loud: f32, side: f32) {
+    p.warned = 0.0
+    p.shrill = tone.within(loud, 0.0, 1.0)
+    p.warns_from = tone.within(side, -1.0, 1.0)
+}
+
+const CRIES: f32 = 4.0
+const CRY: f32 = 0.17
+
+/// Four sharp whistles, each falling a little, and lower and softer one after another.
+@inline
+fn Place.warns(mut p: Place) -> f32 {
+    if p.warned > CRIES * 0.30 { return 0.0 }
+    let n = std.f32.floor(p.warned / 0.30)
+    let t = (p.warned - n * 0.30) / CRY
+    p.warned += p.tick
+    if t >= 1.0 { return 0.0 }
+    p.warns_at += (3050.0 - 90.0 * n) * (1.0 - 0.13 * t) * p.tick
+    if p.warns_at >= 1.0 { p.warns_at -= 1.0 }
+    let open = std.f32.min(t * 14.0, 1.0) * (1.0 - t) * (1.0 - 0.14 * n)
+    (tone.sine(p.warns_at) + 0.22 * tone.sine(p.warns_at * 2.0 - std.f32.floor(p.warns_at * 2.0))) * open * p.shrill * 0.16
+}

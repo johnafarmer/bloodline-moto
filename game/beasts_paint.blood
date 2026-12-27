@@ -1,0 +1,346 @@
+// How sheep, people, marmots and birds move and what they are painted with, on the graphics card.
+namespace beasts
+
+/// Up to how far away a sheep shows all of its wool, from where on it shows a third of it, in larger locks, and between which distances the rest goes into the body, in meters.
+const ALL_WOOL: f32 = 15.0
+const LESS_WOOL: f32 = 20.0
+const LAST_WOOL: f32 = 28.0
+const NO_WOOL: f32 = 42.0
+/// The share of the locks that the farther ones still have.
+const FEWER: f32 = 0.34
+
+/// Every corner put where it belongs. `push` holds the joints, then what the paint wants to know about the build: the poll and the size of the head; how thick the fleece is, how high the belly and the
+/// back are, and where the neck begins; and how far back the body reaches and how bright the skin of the fleece is between the locks, and 1 for a body that has all of its wool in it.
+fn corners() -> shade.Piece {
+    shade.piece("beast_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec3 place;
+        layout(location = 1) in vec4 normal;
+        layout(location = 2) in uvec4 what;
+        layout(location = 3) in vec4 off;
+        // Where it stands and which way it looks; stride, how wide, nod, and wave or how much of a step goes around; its color and size; how far the head is turned, its luck, and two marks.
+        layout(location = 4) in vec4 stands;
+        layout(location = 5) in vec4 moves;
+        layout(location = 6) in vec4 looks;
+        layout(location = 7) in vec4 more;
+        // Where the two nearest others stand.
+        layout(location = 8) in vec4 beside;
+        uniform vec4 push[13];
+        out vec3 from, n, here, tint;
+        // How far along its lock, how far across, which lock, and how much of the wool is there.
+        out vec4 lock_;
+        flat out vec4 own, next_;
+        flat out vec2 way_;
+        flat out uint is;
+        vec3 pitched(vec3 p, float a) { float s = sin(a), c = cos(a); return vec3(p.x, p.y * c - p.z * s, p.y * s + p.z * c); }
+        vec3 rolled(vec3 p, float a) { float s = sin(a), c = cos(a); return vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z); }
+        vec3 yawed(vec3 p, float a) { float s = sin(a), c = cos(a); return vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
+        // Now and then, and each at its own time: a beat that dies away.
+        float flick(float luck) { float t = fract(eye.w * (0.13 + 0.12 * luck) + luck * 7.3); return sin(t * 150.0) * exp(-t * 34.0); }
+        void main() {
+          vec4 joint = push[what.y];
+          int how = int(joint.w + 0.5);
+          uint stuff = what.x & 15u;
+          float far = length(stands.xyz), rank = float(what.w) / 255.0;
+          float wool = mix(1.0, $FEWER, smoothstep($ALL_WOOL, $LESS_WOOL, far)) * (1.0 - smoothstep($LAST_WOOL, $NO_WOOL, far)) * (1.0 - push[12].z);
+          vec3 whole = place, m = normal.xyz;
+          if (stuff == uint($LOCK)) whole += off.xyz * $REACH * smoothstep(rank, rank + 0.1, wool * 1.1) * mix(1.40, 1.0, clamp((wool - $FEWER) / (1.0 - $FEWER), 0.0, 1.0));
+          // Where locks are gone, the body is as thick as they were.
+          if (stuff == uint($WOOL)) whole += m * push[11].x * (1.0 - wool);
+          vec3 p = whole - joint.xyz;
+          if (how == 3 && (stuff == uint($BELL) || stuff == uint($LEATHER)) && more.w < 2.0) p = vec3(0.0);
+          // What only some people wear.
+          if (how == 7 && what.z > 0u && float(what.z) != more.z) p = vec3(0.0);
+          float stride = moves.x, wide = moves.y;
+          bool looks_on = moves.z > $PERSON - 5.0;
+          bool wild = push[12].w > 0.5;
+          if (wild && how == 0) {
+            // Forelegs reach for the landing, hind legs kick back. Fade the rotation up each muscle into the spine.
+            float front = -sign(place.z), foot = 1.0 - smoothstep(0.32, push[11].z - 0.10, place.y);
+            float leg = foot * smoothstep(0.09, 0.21, abs(place.z));
+            float flight = sin(stride * 3.14159), beat = cos(stride * 3.14159), apart = sign(place.x);
+            float reach = leg * front * flight * (1.10 - front * beat * 0.58 + 0.17 * apart);
+            float tuck = -front * (0.25 * flight + 0.70 * moves.w + 0.69 * max(0.0, front * beat) * flight) * (1.0 - smoothstep(0.16, 0.30, place.y));
+            vec3 hip = vec3(0.0, 0.49, -front * push[12].x * 0.62);
+            vec3 knee = hip + vec3(0.0, -0.25, front > 0.0 ? -0.024 : 0.097);
+            p = pitched(pitched(p - knee, tuck) + knee - hip, reach) + hip; m = pitched(m, reach + tuck);
+            p.y += moves.w * (1.0 - smoothstep(0.0, 0.42, place.y)) * 0.08;
+            float shoulder = smoothstep(0.24, 0.0, abs(place.z - push[11].w)) * (1.0 - foot);
+            p.x += apart * shoulder * 0.017 * flight;
+            p.z -= shoulder * (flight * 0.048 + moves.w * 0.015);
+            // Turn the whole head and carry the movement down the nape.
+            float neck = smoothstep(push[1].y, push[10].y - 0.09, place.y) * smoothstep(push[1].z + 0.18, push[10].z + 0.12, place.z);
+            neck = max(neck, smoothstep(push[10].z + 0.055, push[10].z - 0.057, place.z) * smoothstep(push[10].y - 0.33, push[10].y - 0.19, place.y));
+            p = yawed(pitched(p - push[1].xyz, moves.z * neck), more.x * neck) + push[1].xyz;
+            m = yawed(pitched(m, moves.z * neck), more.x * neck);
+          } else if ((how == 1 || how == 2) && looks_on && more.w > 0.5) {
+            // Turn the thigh forward, letting the shin hang freely from the knee.
+            float bend = (1.48 + 0.16 * sin(eye.w * 2.5 + joint.x * 17.0)) * (1.0 - smoothstep(-0.425, -0.35, p.y));
+            p.y += 0.385; p = pitched(p, -bend); p.y -= 0.385;
+            p = pitched(p, 1.52); m = pitched(m, 1.52 - bend);
+          } else if (how == 1 || how == 2) {
+            // While it stands, a foot goes back under the body exactly as fast as the body goes on, and stays at the height of the ground. Then the knee bends, and the leg swings ahead.
+            float turn_ = fract((stride + (how == 2 ? 3.14159 : 0.0)) / 6.28319), stands_ = mix(0.56, 0.30, smoothstep(0.30, 0.60, wide)), t = (turn_ - stands_) / (1.0 - stands_);
+            float walks = step(0.001, wide), ahead = (t < 0.0 ? 1.0 - 2.0 * turn_ / stands_ : -cos(t * 3.14159)) * sin(wide) * walks, fold = t < 0.0 ? 0.0 : sin(t * 3.14159) * (0.40 + 1.15 * wide) * walks;
+            // Around: the front legs step to the side it turns to, the hind legs to the other.
+            float around = abs(joint.z) < 0.001 ? 0.0 : moves.w * -sign(joint.z), straight = sqrt(max(1.0 - around * around, 0.0));
+            float a = atan(ahead * straight), b = atan(ahead * around), knee = -0.48 * joint.y, bends = fold * smoothstep(knee + 0.03, knee - 0.03, p.y);
+            // Whoever stands has his weight on one leg. The other knee is loose, and its foot a little ahead.
+            if (looks_on && (how == 2) == (more.y > 0.5)) { float loose = (1.0 - min(wide * 6.0, 1.0)) * (0.7 + 0.6 * fract(more.y * 9.0)); bends += 0.44 * loose * smoothstep(knee + 0.03, knee - 0.03, p.y); a += 0.22 * loose; }
+            p.y -= knee; p = pitched(p, -bends); m = pitched(m, -bends); p.y += knee;
+            p.y /= cos(a) * cos(b);
+            p = rolled(pitched(p, a), b); m = rolled(pitched(m, a), b);
+          }
+          if (how == 13) { float a = sin(eye.w * (5.0 + 6.0 * more.y) + more.y * 40.0) * 0.16 + sin(stride * 2.0) * wide * 0.5; p = pitched(rolled(p, a), -0.7 * wide); m = pitched(rolled(m, a), -0.7 * wide); }
+          if (how == 14) {
+            // An ear flicks at a fly, goes back when its sheep runs, and hangs a little differently on each.
+            float side = sign(joint.x), up_ = side * (flick(fract(more.y * 13.7 + side * 0.31)) * 0.8 + 0.20 - 0.55 * more.y), back = side * smoothstep(0.30, 0.60, wide) * 0.8;
+            if (wild) back = side * (0.36 * sin(stride * 3.14159) + 0.19 * sin(eye.w * 2.8 + more.y * 19.0 + side));
+            p = yawed(rolled(p, up_), back); m = yawed(rolled(m, up_), back);
+            p += joint.xyz - push[1].xyz; joint.xyz = push[1].xyz;
+          }
+          if (how == 3 || how == 14) {
+            p = pitched(p, moves.z); m = pitched(m, moves.z);
+            float turned = more.x * (1.0 - smoothstep(push[10].z + 0.05, push[11].w, how == 14 ? push[10].z : place.z));
+            if (wild) turned = more.x;
+            p = yawed(p, turned); m = yawed(m, turned);
+          }
+          if (how == 7) {
+            if (looks.w < $CHILD) p *= 1.30;
+            // Each holds the head his own way.
+            float rests = 1.0 - min(mod(moves.w, 2.0), 1.0), nods = (fract(more.y * 5.3) - 0.5) * 0.24 * rests, aside = (fract(more.y * 3.1) - 0.5) * 0.7 * rests, tips = (fract(more.y * 11.7) - 0.5) * 0.22;
+            p = yawed(rolled(pitched(p, nods), tips), aside); m = yawed(rolled(pitched(m, nods), tips), aside);
+          }
+          if (how == 4 || (how >= 8 && how <= 12)) {
+            // An arm swings with the legs, or is thrown up to wave: one, or both when 2 is added. The lower arm bends at the elbow and goes to and fro, and the hand follows a little later.
+            bool right_ = how == 4 || how == 9 || how == 11;
+            float both = step(1.5, moves.w), much = (moves.w - both * 2.0) * (right_ ? 1.0 : both), side = right_ ? 1.0 : -1.0, beat = eye.w * 7.5 + stands.w * 7.0 + (right_ ? 0.0 : 0.9);
+            vec3 shoulder = push[right_ ? 5 : 4].xyz, elbow = push[right_ ? 7 : 6].xyz;
+            float raised = side * (0.06 + much * (1.95 + 0.06 * sin(beat - 0.5))), bent = side * sqrt(much) * (0.85 + 0.9 * (1.0 - much) + 0.30 * sin(beat)), shaken = side * much * (0.05 + 0.45 * sin(beat - 0.9)), swung = sin(stride + (right_ ? 0.0 : 3.14159)) * wide * (1.0 - much);
+            // At rest one arm hangs with a loose elbow, and some have a hand on the hip.
+            float own_ = fract(more.y * (right_ ? 7.7 : 4.9)), rests = (1.0 - much) * (1.0 - min(wide * 6.0, 1.0)), hip_ = own_ > 0.68 ? rests : 0.0, loose = (rests - hip_) * (0.10 + 0.75 * own_);
+            raised += side * (0.62 * hip_ + 0.10 * own_ * rests); bent = mix(bent, -side * 1.55, hip_); swung += 0.12 * loose - 0.25 * hip_;
+            if (how >= 11) { p = rolled(p, shaken) + joint.xyz - elbow; m = rolled(m, shaken); }
+            if (how >= 9) { p = rolled(pitched(p, loose), bent) + elbow - shoulder; m = rolled(pitched(m, loose), bent); }
+            p = rolled(pitched(p, swung), raised); m = rolled(pitched(m, swung), raised);
+            joint.xyz = shoulder;
+          }
+          if (how == 5 || how == 6) { float a = (0.12 + sin(stride) * wide) * (how == 5 ? -1.0 : 1.0); p = rolled(p, a); m = rolled(m, a); }
+          p += joint.xyz;
+          // A person turns from the hips up, the head a little farther than the chest.
+          if (moves.z > $PERSON - 5.0) {
+            float turned = (moves.z - $PERSON) * (how >= 4 && how != 7 ? 0.8 : 0.8 * smoothstep(0.88, 1.20, p.y) + 0.2 * smoothstep(1.42, 1.50, p.y));
+            p = yawed(p, turned); m = yawed(m, turned);
+          }
+          if (wild) {
+            float pitch = 0.36 * sin(stride * 6.28319);
+            p.y -= 0.58; p = pitched(p, pitch); m = pitched(m, pitch); p.y += 0.58 - moves.w * 0.080;
+          }
+          if (stuff == uint($FUR) && more.w > 0.5) {
+            p.x += (0.008 + 0.14 * max(p.z, 0.0)) * sin(stride + p.z * 28.0);
+            p = pitched(p, moves.z); m = pitched(m, moves.z);
+          }
+          if (looks_on) {
+            // The hip goes out over the leg that carries, and the shoulders tilt the other way.
+            float rests = 1.0 - min(wide * 6.0, 1.0), over = more.y > 0.5 ? -1.0 : 1.0;
+            p.x += over * rests * 0.045 * sin(clamp(p.y / 0.95, 0.0, 1.25) * 1.5708); p.y += over * rests * 0.10 * p.x * (smoothstep(0.60, 0.95, p.y) - 2.0 * smoothstep(1.05, 1.40, p.y));
+          }
+          here = whole;
+          if (how != 1 && how != 2) p.y += abs(sin(stride)) * wide * 0.06;
+          p *= looks.w;
+          from = yawed(p, stands.w) + stands.xyz;
+          n = yawed(m, stands.w);
+          is = stuff; tint = looks.rgb; own = vec4(more.yzw, eye.w); next_ = beside; way_ = vec2(sin(stands.w), -cos(stands.w));
+          lock_ = vec4(float(what.z) / 255.0, float(what.x >> 4) - 1.0, rank, wool);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+}
+
+/// The fleece, and everything else on a sheep.
+fn sheep_paint() -> shade.Piece {
+    shade.piece("sheep_paint", [sky.surface(), sky.chance()], shade.Glsl"""
+        uniform vec4 push[13];
+        in vec4 lock_;
+        flat in vec4 own, next_;
+        flat in vec2 way_;
+        // How dark it is beside another one, whose body lies `to` away and about the same way as this one: most between their flanks and low down.
+        float beside_(vec2 to, vec3 m, float high) {
+          float along = dot(to, way_); to -= way_ * clamp(along, -0.38, 0.38);
+          float far = length(to);
+          return smoothstep(0.75, 0.24, far) * smoothstep(-0.35, 0.55, dot(m.xz, to / max(far, 0.01))) * smoothstep(1.02, 0.60, high);
+        }
+        // Locks with shade between them, dirty and matted below and behind, the paint of its owner on some. Answers how much of the sky the place sees.
+        float fleece(bool grown, vec3 here, vec3 tint, float far, inout vec3 m, out vec3 c) {
+          // At the edge of a thin face the card reads on past its corners.
+          float t = clamp(lock_.x, 0.0, 1.0), over = clamp(lock_.y, -1.0, 1.0), rank = lock_.z, near_ = 1.0 - smoothstep(7.0, 24.0, far), belly = push[11].y, back = push[11].z, rump = push[12].x;
+          float clear = smoothstep(0.30, 0.95, lock_.w), blot = noise(here * 6.5 + own.x * 31.0);
+          float deep = grown ? mix(0.56, 1.0, smoothstep(0.0, 0.60, t)) * (1.0 - 0.12 * over * over) : push[12].y;
+          deep = mix(0.80, deep, clear);
+          float tone = grown ? mix(1.0, 0.80 + 0.36 * fract(rank * 61.7 + own.x), 0.4 + 0.6 * clear) : 1.0;
+          c = tint * tone * (0.84 + 0.30 * blot);
+          if (near_ > 0.0) {
+            // Strands along the lock, and the fine waves across them.
+            vec2 q = grown ? vec2(over * 4.5 + rank * 173.0, t * 4.0) : vec2(here.z * 130.0 + here.x * 60.0, here.y * 34.0 + here.x * 40.0);
+            float strands = noise(q), finer = noise(q * vec2(2.7, 1.6) + 40.0), waves = sin(t * 34.0 + rank * 71.0 + over * 1.5);
+            c *= 1.0 + near_ * (0.80 * (strands - 0.5) + 0.45 * (finer - 0.5) + (grown ? 0.08 * waves : 0.0));
+            // Strands lie side by side down the lock, so they turn the light to the left and right.
+            vec3 side = normalize(cross(m, vec3(0.05, 1.0, 0.13)) + vec3(0.00001));
+            m = normalize(m + side * near_ * ((strands - 0.5) * 1.1 + (finer - 0.5) * 0.9));
+          }
+          float low = smoothstep(belly + 0.20, belly - 0.05, here.y), behind = smoothstep(rump - 0.13, rump + 0.03, here.z) * smoothstep(back + 0.02, back - 0.16, here.y);
+          float dirt = clamp((low * 0.85 + behind * 0.65) * (0.45 + 0.85 * blot), 0.0, 0.88);
+          c = mix(c, dot(tint, vec3(0.5)) * vec3(0.62, 0.43, 0.25), dirt);
+          // Dust of the trail on what stands out.
+          c = mix(c, vec3(0.42, 0.27, 0.16), 0.16 * smoothstep(0.35, 0.75, noise(here * 4.0 + own.x * 57.0 + 9.0)));
+          if (own.y > 0.5) {
+            float smear = length((here - vec3(0.05, back + 0.02, own.y > 1.5 ? -0.20 : rump * 0.52)) * vec3(1.0, 0.75, 1.0)) + 0.09 * (noise(here * 19.0) - 0.5);
+            c = mix(c, (own.y > 1.5 ? vec3(0.030, 0.095, 0.34) : vec3(0.42, 0.032, 0.030)) * (0.7 + 0.5 * tone), 0.80 * smoothstep(0.155, 0.075, smear) * (grown ? smoothstep(0.05, 0.40, t) : 0.6));
+          }
+          c *= deep;
+          return mix(0.42, 1.0, smoothstep(belly - 0.05, belly + 0.32, here.y)) * mix(1.0, deep, 0.5);
+        }
+        // Short hair on face and ears, the eye with its lying pupil, nostrils and mouth.
+        vec3 face_(vec3 here, vec3 tint, float far, float dark_, inout vec3 m, out float wet) {
+          vec3 q = (here - push[10].xyz) / push[10].w; float side = sign(q.x); q.x = abs(q.x) * $NARROW;
+          float near_ = 1.0 - smoothstep(4.0, 14.0, far), hair = noise(here * vec3(260.0, 120.0, 260.0));
+          vec3 c = mix(mix(tint, vec3(0.60, 0.475, 0.32), 0.75), vec3(0.042, 0.034, 0.030), dark_);
+          c *= 0.86 + near_ * 0.42 * (hair - 0.35) - 0.16 * smoothstep(-0.04, -0.17, q.y);
+          float ear_ = smoothstep(0.066, 0.085, q.x);
+          c = mix(c, c * vec3(1.02, 0.74, 0.62), ear_ * 0.7);
+          float nose = smoothstep(0.034, 0.020, length((q - vec3(0.0, -0.127, -0.232)) * vec3(0.9, 1.0, 1.0))), hole = smoothstep(0.011, 0.006, length(q - vec3(0.016, -0.124, -0.234)));
+          c = mix(c, mix(vec3(0.26, 0.135, 0.105), vec3(0.030, 0.026, 0.026), max(dark_, step(0.6, own.x))), nose * 0.85);
+          float mouth = smoothstep(0.0030, 0.0008, abs(q.y + 0.1465 - 0.10 * (q.z + 0.215))) * smoothstep(-0.150, -0.175, q.z);
+          c *= 1.0 - 0.9 * hole; c *= 1.0 - 0.65 * mouth;
+          vec3 e = q - vec3(${EYE.x}, ${EYE.y}, ${EYE.z}); float d = length(e); wet = 0.0;
+          c *= 1.0 - 0.72 * smoothstep(0.0225, 0.0155, d);
+          float blink = fract(own.w * (0.10 + 0.09 * own.x) + own.x * 11.0) < 0.012 ? -0.02 : 0.0065;
+          if (d < 0.0158 && e.y < blink) {
+            vec2 pupil = vec2(e.z + 0.002, e.y + 0.001) / vec2(0.0072, 0.0033);
+            c = mix(vec3(0.33, 0.185, 0.045), vec3(0.008), smoothstep(1.25, 0.85, length(pupil)));
+            m = normalize(mix(m, normalize(m + vec3(0.0, e.y, 0.0) * 40.0), 0.3)); wet = 1.0;
+          }
+          return c;
+        }
+        """)
+}
+
+/// What people wear and are made of, and fur and feathers.
+fn folk_paint() -> shade.Piece {
+    shade.piece("folk_paint", [sky.chance()], shade.Glsl"""
+        // Folds of cloth turn the light: `along` is how they lie.
+        vec3 folded(vec3 m, vec3 p, float much) { return normalize(m + (vec3(noise(p), noise(p + 9.0), noise(p + 21.0)) - 0.5) * much); }
+        vec3 skin_(vec3 here, float luck, float near_, inout vec3 m, inout float wet) {
+          vec3 c = mix(vec3(0.60, 0.335, 0.225), vec3(0.34, 0.165, 0.092), luck * luck);
+          c *= 0.90 + 0.20 * noise(here * 30.0);
+          if (here.y < 1.50) return c * mix(1.0, 0.86, smoothstep(0.42, 0.50, here.y) * smoothstep(0.56, 0.50, here.y));
+          vec3 q = vec3(abs(here.x), here.yz), e = q - vec3(${LOOK.x}, ${LOOK.y}, ${LOOK.z});
+          // Sun on cheeks, nose and ears; lips; the shade under the brow; eyebrows; and eyes that look out from between lids.
+          c = mix(c, c * vec3(1.12, 0.70, 0.62), 0.35 * smoothstep(0.040, 0.010, length(q - vec3(0.038, 1.615, -0.078))) + 0.4 * smoothstep(0.024, 0.010, length(q - vec3(0.0, 1.615, -0.112))) + 0.6 * step(0.076, q.x));
+          float smile = q.y - 1.5835 - 7.0 * q.x * q.x, mouth = smoothstep(0.031, 0.025, q.x) * step(q.z, -0.055);
+          c = mix(c, c * vec3(0.86, 0.60, 0.56), 0.75 * mouth * smoothstep(0.0095, 0.0060, abs(smile)));
+          c = mix(c, vec3(0.055, 0.018, 0.015), mouth * smoothstep(0.0022, 0.0008, abs(smile)));
+          c *= 1.0 - 0.45 * smoothstep(0.024, 0.012, length(e * vec3(0.8, 1.0, 1.0))) * step(q.z, -0.05);
+          c = mix(c, c * 0.28, 0.75 * smoothstep(0.0062, 0.0035, abs(q.y - 1.6765 + 9.0 * (q.x - 0.030) * (q.x - 0.030))) * smoothstep(0.022, 0.016, abs(q.x - 0.031)) * step(q.z, -0.04));
+          float open_ = abs(e.y + 0.0012) - 0.0036 + 26.0 * e.x * e.x;
+          if (length(e) < 0.0135 && q.z < -0.07 && open_ < 0.0) {
+            float iris = length(e.xy);
+            c = iris < 0.0026 ? vec3(0.006) : iris < 0.0054 ? mix(vec3(0.10, 0.052, 0.024), vec3(0.12, 0.20, 0.25), step(0.6, fract(luck * 7.0))) : vec3(0.27, 0.235, 0.205); wet = 0.3;
+          }
+          return c;
+        }
+        vec3 folk(uint is, vec3 here, vec3 tint, float far, float luck, bool hat, inout vec3 m, inout float soft, inout float wet) {
+          float near_ = 1.0 - smoothstep(10.0, 30.0, far);
+          if (is == uint($SHIRT)) {
+            // Plain, striped or checked.
+            float kind = fract(luck * 5.7), line = smoothstep(0.40, 0.60, abs(fract(here.y * 17.0) - 0.5) * 2.0), post = smoothstep(0.40, 0.60, abs(fract(here.x * 17.0) - 0.5) * 2.0);
+            vec3 other = kind > 0.62 ? mix(vec3(0.060, 0.095, 0.19), vec3(0.45, 0.10, 0.06), step(0.8, kind)) : tint;
+            m = folded(m, here * vec3(17.0, 9.0, 17.0), 0.75 * near_);
+            soft = 0.22;
+            vec3 c = mix(tint, other, kind > 0.80 ? 0.45 * (line + post) : 0.85 * line * step(0.62, kind));
+            // Darker in the folds.
+            c *= 0.80 + 0.36 * noise(here * vec3(15.0, 6.0, 15.0) + luck * 50.0);
+            // And where the collar sits.
+            return c * (0.84 + 0.30 * noise(here * vec3(11.0, 24.0, 11.0))) * (1.0 - 0.30 * smoothstep(0.012, 0.004, abs(length(here.xz - vec2(0.0, 0.010)) - 0.076)) * step(1.42, here.y));
+          }
+          if (is == uint($SHORTS)) {
+            float n = fract(tint.r * 37.0 + luck * 3.0); m = folded(m, here * vec3(20.0, 13.0, 20.0), 0.9 * near_);
+            vec3 c = n < 0.35 ? vec3(0.040, 0.050, 0.075) : n < 0.7 ? vec3(0.230, 0.172, 0.102) : vec3(0.085, 0.092, 0.060);
+            return c * (0.75 + 0.5 * noise(here * 21.0)) * (1.0 - 0.35 * smoothstep(0.018, 0.012, abs(here.y - 0.566)) * near_);
+          }
+          if (is == uint($SKIN)) { soft = 0.22; vec3 c = skin_(here, luck, near_, m, wet); return hat && here.y > 1.5 ? c * mix(0.48, 1.0, smoothstep(1.665, 1.590, here.y)) : c; }
+          if (is == uint($HAIR)) {
+            float n = fract(tint.r * 91.0 + luck * 7.0), s = noise(here * vec3(150.0, 14.0, 150.0)); soft = 0.35; m = folded(m, here * vec3(120.0, 14.0, 120.0), 0.9 * near_);
+            return (n < 0.4 ? vec3(0.040, 0.024, 0.014) : n < 0.7 ? vec3(0.135, 0.070, 0.030) : n < 0.9 ? vec3(0.36, 0.23, 0.10) : vec3(0.25, 0.24, 0.23)) * (0.30 + 1.25 * s * s + 0.35 * noise(here * vec3(320.0, 22.0, 320.0)));
+          }
+          if (is == uint($STRAW)) { float a = atan(here.x, here.z - 0.01), r = length(here.xz); soft = 0.3; return mix(vec3(0.52, 0.38, 0.18) * (0.72 + 0.28 * sin(r * 520.0)) * (0.85 + 0.3 * noise(vec2(a * 30.0, r * 60.0))), vec3(0.10, 0.030, 0.026), smoothstep(0.003, 0.0, abs(here.y - 1.722) - 0.010) * step(r, 0.118)); }
+          if (is == uint($SHOE)) return here.y < 0.021 ? vec3(0.30, 0.27, 0.23) : here.y > 0.108 ? vec3(0.40, 0.38, 0.35) * (0.8 + 0.2 * sin(here.y * 900.0)) : mix(vec3(0.085, 0.055, 0.036), vec3(0.20, 0.13, 0.085), noise(here * 30.0));
+          if (is == uint($LEATHER)) return vec3(0.075, 0.055, 0.045);
+          if (is == uint($PACK)) {
+            vec3 c = fract(tint.r * 53.0) < 0.7 ? vec3(0.42, 0.030, 0.034) : vec3(0.030, 0.090, 0.230);
+            m = folded(m, here * 22.0, 0.8 * near_);
+            if (here.y < 1.069) c = vec3(0.10, 0.12, 0.13) * (0.8 + 0.2 * sin(here.x * 60.0));
+            return c * (0.80 + 0.4 * noise(here * 18.0)) * (1.0 - 0.6 * smoothstep(0.010, 0.006, abs(abs(here.x) - 0.075)) * step(here.y, 1.5) * step(0.2, here.z));
+          }
+          if (is == uint($FUR)) {
+            // Grizzled brown, rusty below, a dark crown and a pale muzzle with a black nose.
+            float s = noise(here * vec3(170.0, 42.0, 170.0)), fine = noise(here * vec3(320.0, 90.0, 320.0)); soft = 0.35; m = folded(m, here * vec3(150.0, 45.0, 150.0), 1.1);
+            vec3 c = mix(vec3(0.070, 0.045, 0.027), vec3(0.25, 0.175, 0.105), s * 0.75 + fine * 0.35);
+            c = mix(c, vec3(0.31, 0.165, 0.070) * (0.6 + 0.7 * s), 0.8 * smoothstep(-0.01, -0.07, here.z) * smoothstep(0.40, 0.33, here.y));
+            c = mix(c, vec3(0.045, 0.034, 0.028) * (0.6 + 0.8 * s), smoothstep(0.445, 0.470, here.y) + smoothstep(0.17, 0.25, here.z));
+            c = mix(c, vec3(0.33, 0.27, 0.20) * (0.7 + 0.5 * s), smoothstep(-0.075, -0.095, here.z) * step(0.37, here.y));
+            float nose = smoothstep(0.013, 0.009, length(here - vec3(0.0, 0.428, -0.114))), eye_ = smoothstep(0.0115, 0.0095, length(vec3(abs(here.x), here.yz) - vec3(0.038, 0.444, -0.056)));
+            wet = max(nose * 0.4, eye_); return mix(c, vec3(0.010), max(nose, eye_));
+          }
+          // Feathers: barred on a brown bird, and plain on a black one.
+          float bars = smoothstep(0.35, 0.65, noise(vec3(here.x * 14.0, here.y * 50.0, here.z * 75.0))); soft = 0.15;
+          return tint * (tint.r > 0.05 ? mix(0.55, 1.7, bars) : 0.8 + 0.4 * bars);
+        }
+        """)
+}
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    parts.program(mut book, DARK, "beasts dark", corners(), light.dark())
+    parts.program(mut book, SOLID, "beasts", corners(), shade.piece("beast_points", [buck_paint(), folk_paint()], shade.Glsl"""
+        in vec3 from, n, here, tint;
+        flat in uint is;
+        out vec4 color;
+        void main() {
+          vec3 m = normalize(n + vec3(0.00001)), c = tint, toward = -normalize(from);
+          float far = length(from), soft = 0.0, open = 1.0, wet = 0.0;
+          if (push[12].w > 0.5) {
+            c = hide_(is, here, tint, far, m, wet);
+            soft = is == uint($HORN) ? 0.0 : 0.28;
+            open = mix(0.55, 1.0, smoothstep(0.30, 0.62, here.y));
+          }
+          else if (is == uint($WOOL) || is == uint($LOCK)) { open = fleece(is == uint($LOCK), here, tint, far, m, c); soft = 0.42;
+            vec3 broad = normalize(n + vec3(0.00001));
+            float hid = max(beside_(next_.xy - from.xz, broad, here.y), beside_(next_.zw - from.xz, broad, here.y)) * (1.0 - smoothstep(11.0, 19.0, far));
+            // Where a fleece turns away, one looks between the locks.
+            hid = max(hid, 0.45 * smoothstep(0.50, 1.0, 1.0 - max(dot(broad, toward), 0.0)));
+            c *= 1.0 - 0.72 * hid; soft *= 1.0 - 0.8 * hid; }
+          else if (is == uint($FACE)) { c = face_(here, tint, far, own.z >= 2.0 ? own.z - 2.0 : own.z, m, wet); soft = 0.18; }
+          else if (is == uint($HOOF)) {
+            float dark_ = own.z >= 2.0 ? own.z - 2.0 : own.z;
+            c = mix(vec3(0.034, 0.029, 0.026), mix(mix(tint, vec3(0.50, 0.385, 0.25), 0.8) * 0.85, vec3(0.036, 0.030, 0.027), dark_), smoothstep(0.046, 0.060, here.y));
+            c = mix(c, vec3(0.20, 0.125, 0.075), 0.75 * smoothstep(0.30, 0.03, here.y) * noise(here * 34.0)); c *= 0.80 + 0.40 * noise(here * vec3(170.0, 50.0, 170.0)); open = mix(0.7, 0.35, smoothstep(0.20, 0.42, here.y)); soft = 0.12;
+          }
+          else if (is == uint($HORN)) { vec2 q = here.yz - push[10].yz; c = vec3(0.30, 0.235, 0.145) * (0.72 + 0.28 * sin(atan(q.y - 0.05, q.x + 0.025) * 26.0)) * (0.8 + 0.4 * noise(here * 40.0)); }
+          else if (is == uint($BELL)) c = vec3(0.20, 0.135, 0.050) * (0.6 + 0.7 * noise(here * 60.0));
+          else if (is == uint($FUR) && own.z > 0.5) {
+            c = tint * (0.72 + 0.35 * noise(here * 180.0) + 0.32 * sin(here.z * 166.0));
+            c *= 1.0 - 0.94 * smoothstep(0.010, 0.006, length(vec3(abs(here.x), here.yz) - vec3(0.023, 0.056, -0.102)));
+          }
+          else c = folk(is, here, tint, far, own.x, own.y > 1.5, m, soft, wet);
+          float sunny = sunlit(from, m), facing_ = dot(m, sun.xyz);
+          vec3 l = lit(c, m, sunny, open);
+          // Light goes into wool and fur and comes out again: a softer edge between sun and shade, and a bright rim, brightest against the sun.
+          float edge = pow(clamp(1.0 - dot(m, toward), 0.0, 1.0), 2.5), against = max(dot(-toward, sun.xyz), 0.0);
+          l += c * SUNLIGHT * soft * sunny * (0.45 * (smoothstep(-0.55, 0.60, facing_) - max(facing_, 0.0)) + edge * (0.15 + 1.9 * against * against));
+          // Inside a fleece everything is lit by wool, so its shade is warm.
+          l += c * c * soft * open * vec3(0.95, 0.78, 0.55);
+          if (wet > 0.0) l += shine(m, toward, vec3(0.05), 0.16, sunny, 0.9) * wet;
+          if (is == uint($BELL)) l += shine(m, toward, vec3(0.55, 0.38, 0.15), 0.38, sunny, 0.7);
+          color = vec4(air(l, from), far);
+        }
+        """))
+}

@@ -1,0 +1,177 @@
+// A wheel: the ground under it, the suspension over it, and how its tire holds.
+namespace ride
+
+/// What one wheel remembers from step to step, and what others may read from it.
+@derive(Copy)
+pub struct Wheel {
+    /// How far the suspension is pushed in, in meters, and how fast that changes.
+    pub travel: f32
+    pub rate: f32
+    /// How fast the wheel turns, in radians a second, and how far it has turned.
+    pub spin: f32
+    pub angle: f32
+    pub touching: bool
+    /// Where it touches the ground, which way up that is, and what it is made of.
+    pub at: space.V3
+    pub normal: space.V3
+    pub kind: u32
+    /// Newtons on the ground.
+    pub load: f32
+    /// The slip in shares of the best one. Past 1 the tire slides.
+    pub slip: f32
+    /// Meters a second the tire rubs over the ground, along and to the side.
+    pub rub_along: f32
+    pub rub_side: f32
+    /// How much of the load the tire pushes with, along and to the side.
+    pub push_along: f32
+    pub push_side: f32
+    /// How the ground leans from side to side under it, in meters down for each to the right, without the flanks of single stones.
+    pub tilt: f32
+}
+
+pub const HANGING: Wheel = Wheel {
+    travel: 0.0, rate: 0.0, spin: 0.0, angle: 0.0, touching: false, at: space.ZERO, normal: space.UP, kind: 0, load: 0.0, slip: 0.0, rub_along: 0.0,
+    rub_side: 0.0, push_along: 0.0, push_side: 0.0, tilt: 0.0,
+}
+
+/// The ground as a round wheel feels it: a flat piece it can rest on.
+@derive(Copy)
+pub struct Footing {
+    pub at: space.V3
+    pub normal: space.V3
+    pub kind: u32
+    /// How far the ground ahead stands above the wheel, when it is more of a wall than a bump.
+    pub wall: f32
+}
+
+/// How far ahead and behind the wheel asks, and how much higher its rim is there than at the bottom.
+const REACH: f32 = 0.24
+const RIM: f32 = 0.1035
+
+/// Fine bumps that belong to the place, between -1 and 1.
+@overflow(wrap)
+fn grain(x: f32, z: f32) -> f32 {
+    let u = x * 1.4
+    let v = z * 1.4
+    let fu = std.f32.floor(u)
+    let fv = std.f32.floor(v)
+    let i = fu.to_i32()
+    let j = fv.to_i32()
+    let s = u - fu
+    let t = v - fv
+    let a = std.f32.lerp(lot(i, j), lot(i + 1, j), s)
+    let b = std.f32.lerp(lot(i, j + 1), lot(i + 1, j + 1), s)
+    std.f32.lerp(a, b, t)
+}
+
+/// The chance of the land, so that there is only one.
+@inline
+@overflow(wrap)
+fn lot(i: i32, j: i32) -> f32 { grain.corner(i.to_u32() * 374761393 + j.to_u32() * 668265263) }
+
+/// Asks the ground at, before and behind a place. `way` is the way the wheel rolls, level and of length 1. `tilt` is how the ground leaned across
+/// before: a tire is wide and soft, and lies on a stone's flank only if the flank stays.
+pub fn footing<G: ground.Ground>(g: G, x: f32, z: f32, way: space.V3, mut tilt: f32) -> Footing {
+    let mid = g.spot(x, z)
+    let front = g.spot(x + way.x * REACH, z + way.z * REACH).height - mid.height
+    let back = g.spot(x - way.x * REACH, z - way.z * REACH).height - mid.height
+    let even = (front - back) / (2.0 * REACH)
+    // Over an edge the wheel stays on the side it stands on until it has rolled past.
+    let edge = std.f32.clamp((front + back) * -0.5 / 0.05, 0.0, 1.0)
+    let flatter = if front * back >= 0.0 { 0.0 } else if std.f32.abs(front) < std.f32.abs(back) { front / REACH } else { -back / REACH }
+    let slope = std.f32.clamp(std.f32.lerp(even, flatter, edge), -1.6, 1.6)
+    let long = std.f32.sqrt(1.0 + slope * slope)
+    // A step in reach lifts the wheel before its middle gets there, and pushes it back a little.
+    let lift = std.f32.max(0.0, std.f32.max(front, back) - RIM - WHEEL * (long - 1.0))
+    let fine = grain(x, z) * earth(mid.kind).grain
+    let steep = slope + std.f32.clamp(lift * 3.0, 0.0, 0.4) * std.f32.signum(front - back)
+    tilt = ease(tilt, std.f32.clamp((mid.nx * -way.z + mid.nz * way.x) / std.f32.max(mid.ny, 0.2), -TILT_MOST, TILT_MOST), TILT_QUICK)
+    let across = -tilt
+    let normal = space.v3(-way.x * steep + way.z * across, 1.0, -way.z * steep - way.x * across).unit()
+    Footing { at: space.v3(x, mid.height + std.f32.min(lift, 0.3) + fine, z), normal, kind: mid.kind, wall: front }
+}
+
+/// How hard the spring pushes when it is pushed in by `travel`, on its way in or out.
+fn spring(travel: f32, rate: f32) -> f32 {
+    let deep = travel / TRAVEL
+    let force = SPRING * travel * (1.0 + SPRING_GROWS * deep * deep)
+    if travel > STOP_AT { force + STOP_SPRING * (travel - STOP_AT) * if rate < 0.0 { STOP_BACK } else { 1.0 } } else { force }
+}
+
+fn damper(travel: f32, rate: f32) -> f32 {
+    let much = if rate > 0.0 { DAMP_IN } else { DAMP_OUT }
+    let fast = std.f32.abs(rate)
+    let bent = if fast > DAMP_KNEE { DAMP_KNEE + (fast - DAMP_KNEE) * if rate > 0.0 { DAMP_PAST_IN } else { DAMP_PAST_OUT } } else { fast }
+    let force = std.f32.copysign(much * bent, rate)
+    if travel > STOP_AT && rate > 0.0 { force + STOP_DAMP * rate } else { force }
+}
+
+/// Moves the suspension to where the ground puts the wheel. `axle` is the axle hanging free, `strut` the way it is pushed in. Returns the push of
+/// the suspension in newtons.
+fn Wheel.press(mut w: Wheel, foot: Footing, axle: space.V3, strut: space.V3, right: space.V3) -> f32 {
+    let down = foot.normal.flat(right).unit()
+    let gap = axle.along(down, -WHEEL).minus(foot.at).dot(foot.normal)
+    let into = strut.dot(foot.normal)
+    let pushed = if into > 0.25 { -gap / into } else { -1.0 }
+    // Left alone the wheel drops back out as fast as the damper lets it.
+    let out = std.f32.min(5.0, spring(w.travel, 0.0) / DAMP_OUT + DROPS)
+    let free = std.f32.max(0.0, w.travel - out * STEP)
+    let before = w.travel
+    w.touching = pushed > free
+    w.travel = if w.touching { std.f32.min(pushed, 0.6) } else { free }
+    let raw = (w.travel - before) / STEP
+    w.rate = ease(w.rate, std.f32.clamp(raw, -9.0, 9.0), DAMP_QUICK)
+    w.at = axle.along(strut, w.travel).along(down, -WHEEL)
+    w.normal = foot.normal
+    w.kind = foot.kind
+    if !w.touching { return 0.0 }
+    std.f32.clamp(spring(w.travel, raw) + damper(w.travel, w.rate), 0.0, 14000.0)
+}
+
+/// How well a tire holds at a slip, in shares of the best slip: up to 1 at 1, then slowly down to what a slide keeps.
+fn hold(slip: f32) -> f32 {
+    if slip <= 1.0 { return slip * (2.0 - slip) }
+    let past = slip - 1.0
+    SLIDE_KEEPS + (1.0 - SLIDE_KEEPS) / (1.0 + SLIDE_SOFT * past * past)
+}
+
+/// What turns a wheel, in newton meters.
+@derive(Copy)
+struct Drive {
+    /// From the clutch, already through the gears.
+    turn: f32
+    /// How much that falls for each radian a second the wheel gains.
+    firm: f32
+    /// The most the brake can hold against.
+    brake: f32
+    weight: f32
+}
+
+/// Lets the tire work for one step: `along` and `side` are how fast the bike moves over the spot where it touches. Fills in slips and pushes.
+fn Wheel.roll(mut w: Wheel, load: f32, grip: f32, along: f32, side: f32, drive: Drive) {
+    w.load = load
+    let most = load * grip
+    let speed = std.f32.max(std.f32.abs(along), SLOW)
+    let slip_along = (w.spin * WHEEL - along) / (speed * PEAK_ALONG)
+    let slip_side = -side / (speed * PEAK_SIDE)
+    let slip = std.f32.sqrt(slip_along * slip_along + slip_side * slip_side)
+    let each = if slip > 0.001 { most * hold(slip) / slip } else { most * 2.0 }
+    // The tire answers the wheel's own turning far faster than a step, so its answer is worked out together with it.
+    let stiff = each * WHEEL / (speed * PEAK_ALONG)
+    let push = each * slip_along
+    let heavy = drive.weight + STEP * (stiff * WHEEL + drive.firm)
+    let spin = w.spin + STEP * (drive.turn - push * WHEEL) / heavy
+    let braked = toward_by(spin, 0.0, STEP * drive.brake / heavy)
+    let forward = push + stiff * (braked - w.spin)
+    let sideways = each * slip_side
+    let whole = std.f32.sqrt(forward * forward + sideways * sideways)
+    let keep = if whole > most && whole > 0.0 { most / whole } else { 1.0 }
+    w.spin = std.f32.clamp(braked, -40.0, 400.0)
+    w.angle = wrapped(w.angle + w.spin * STEP)
+    w.slip = if w.touching { slip } else { 0.0 }
+    w.rub_along = if w.touching { w.spin * WHEEL - along } else { 0.0 }
+    w.rub_side = if w.touching { side } else { 0.0 }
+    let share = if load > 1.0 { keep / load } else { 0.0 }
+    w.push_along = forward * share
+    w.push_side = sideways * share
+}

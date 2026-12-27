@@ -1,0 +1,181 @@
+// What the rider's hands do on the bars: the right wrist turns with the throttle, two fingers take the lever and pull it, both hands hold tighter where the ground is
+// rough, and in a fall they let go. Measured like bike_saddle.blood, from the middle of the crossbar pad.
+namespace bike_hands
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// How the hands hold, eased from step to step. Everything runs from 0 to 1.
+@derive(Copy)
+pub struct Hold {
+    pub throttle: f32
+    /// Fingers on their way to the lever, and how far it is pulled.
+    pub reach: f32
+    pub pull: f32
+    pub tight: f32
+    /// Both hands off the bars, and for how long, in seconds.
+    pub off: f32
+    pub time: f32
+    /// Elbows out and down, for a tall picture whose bars stand high: the end of a sleeve would be seen there.
+    pub hangs: f32 = 0.0
+}
+
+pub const RESTS: Hold = Hold { throttle: 0.0, reach: 0.0, pull: 0.0, tight: 0.0, off: 0.0, time: 0.0 }
+
+const STEP: f32 = ride.STEP
+
+pub fn Hold.step(mut h: Hold, p: ride.Pose) {
+    let down = p.phase is .Falling
+    h.throttle = ride.ease(h.throttle, if down { 0.0 } else { p.throttle }, 16.0)
+    // The fingers are there before the brake is.
+    h.reach = ride.ease(h.reach, if p.braking > 0.02 && !down { 1.0 } else { 0.0 }, if p.braking > 0.02 { 26.0 } else { 9.0 })
+    h.pull = ride.ease(h.pull, if down { 0.0 } else { p.braking }, 20.0)
+    let shaken = if p.front.touching { std.f32.abs(p.front.load - 1.0) * 1.1 + p.landing * 0.12 * std.f32.max(0.0, 1.0 - p.landed * 2.0) } else { 0.7 }
+    h.tight = ride.ease(h.tight, std.f32.min(shaken, 1.0), if shaken > h.tight { 18.0 } else { 2.5 })
+    h.off = ride.ease(h.off, if down { 1.0 } else { 0.0 }, if down { 15.0 } else { 11.0 })
+    h.time = if down { h.time + STEP } else if h.off < 0.01 { 0.0 } else { h.time }
+}
+
+// The right hand. The left one is its mirror.
+/// On the middle of the grip, and the three ways of the hand: out along the grip, up, and back to the rider.
+pub const HAND: space.V3 = space.V3 { x: 0.396, y: -0.004, z: 0.057 }
+pub const OUT: space.V3 = space.V3 { x: 0.948, y: -0.099, z: 0.300 }
+pub const BACK: space.V3 = space.V3 { x: -0.302, y: 0.0, z: 0.953 }
+pub const WRIST: space.V3 = space.V3 { x: 0.430, y: -0.002, z: 0.128 }
+pub const ELBOW: space.V3 = space.V3 { x: 0.655, y: -0.058, z: 0.345 }
+/// Beside and behind the eye, wherever that is put, so that the end of a sleeve is never seen.
+pub const SHOULDER: space.V3 = space.V3 { x: 0.215, y: 0.370, z: 0.810 }
+
+/// Where a shoulder is when the elbows hang.
+const HANGS: space.V3 = space.V3 { x: 1.420, y: -0.270, z: 1.160 }
+
+/// A place on the hand: so far out along the grip, up, and back.
+@inline
+pub fn on_hand(a: f32, u: f32, b: f32) -> space.V3 { HAND.along(OUT, a).along(space.UP, u).along(BACK, b) }
+
+/// The lever turns around this, and pulled all the way it has come so far, in radians.
+pub const PIVOT: space.V3 = space.V3 { x: 0.284, y: 0.006, z: -0.008 }
+const PULLED: f32 = 0.27
+
+// Bones. The right hand first, then the left one the same way.
+pub const PALM: u32 = 0
+/// Four fingers from the pointer to the small one, each with three bones.
+pub const FINGER: u32 = 1
+pub const THUMB: u32 = 13
+pub const ARM: u32 = 14
+pub const UPPER: u32 = 15
+pub const SIDE: u32 = 16
+/// The right grip and the right lever.
+pub const TWIST: u32 = 32
+pub const LEVER: u32 = 33
+pub const BONES: u32 = 34
+
+pub const FINGERS: u64 = 4
+/// Where the fingers sit along the grip, how long they are against the pointer, and how thick.
+pub const SITS: [f32; 4] = [-0.0360, -0.0120, 0.0122, 0.0350]
+const LONG: [f32; 4] = [1.0, 1.08, 1.03, 0.86]
+pub const THICK: [f32; 4] = [0.0134, 0.0138, 0.0134, 0.0122]
+/// From the knuckle to the next joint, to the last joint, to the tip.
+const PARTS: [f32; 3] = [0.0350, 0.0255, 0.0185]
+
+/// The angles of a finger, from pointing ahead downward: around the grip, holding tight, on the lever, pulling it, and thrown open.
+const ROUND: [f32; 3] = [0.44, 1.74, 2.86]
+const FIRM: [f32; 3] = [0.60, 1.92, 3.02]
+const REACHES: [f32; 3] = [0.12, 0.34, 1.25]
+const PULLS: [f32; 3] = [0.36, 1.24, 2.36]
+const FREE: [f32; 3] = [-0.10, 0.22, 0.46]
+
+fn knuckle(i: u64) -> (f32, f32) { (0.0245 + [0.0f32, 0.0015f32, 0.0010f32, -0.0015f32][i], -0.0120) }
+
+fn mixed(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] { [std.f32.lerp(a[0], b[0], t), std.f32.lerp(a[1], b[1], t), std.f32.lerp(a[2], b[2], t)] }
+
+/// The four joints of a finger with these angles, in the hand at rest. `apart` spreads it to the side.
+fn joints(i: u64, bent: [f32; 3], apart: f32) -> [space.V3; 4] {
+    let (u, b) = knuckle(i)
+    let all: [space.V3; 4] = [on_hand(SITS[i], u, b), space.ZERO, space.ZERO, space.ZERO]
+    let a = SITS[i]
+    for k in 0..3 {
+        let (s, c) = std.f32.sin_cos(bent[k])
+        let long = PARTS[k] * LONG[i]
+        u -= s * long
+        b -= c * long
+        a += apart * long
+        all[k + 1] = on_hand(a, u, b)
+    }
+    all
+}
+
+/// A finger as it was made: around the grip.
+pub fn finger(i: u64) -> [space.V3; 4] { joints(i, ROUND, 0.0) }
+
+pub const THUMB_AT: space.V3 = space.V3 { x: 0.3462, y: 0.004, z: 0.0725 }
+
+fn limb(a: space.V3, b: space.V3, up: space.V3) -> bike_whole_move.Bone {
+    let z = a.minus(b).unit()
+    let x = up.cross(z).unit()
+    bike_whole_move.Bone { x, y: z.cross(x), z, at: a }
+}
+
+/// What a bone does when the thing between `a` and `b` comes to lie between `c` and `d`.
+fn brought(a: space.V3, b: space.V3, c: space.V3, d: space.V3, up: space.V3) -> bike_whole_move.Bone { limb(c, d, up).after(limb(a, b, up).back()) }
+
+/// The same, longer or shorter where the two are farther from each other or closer.
+fn stretched(a: space.V3, b: space.V3, c: space.V3, d: space.V3) -> bike_whole_move.Bone {
+    let to = limb(c, d, space.UP)
+    bike_whole_move.Bone { z: to.z.times(d.minus(c).long() / b.minus(a).long()), ..to }.after(limb(a, b, space.UP).back())
+}
+
+/// How far the hand is from where it holds, thrown up and ahead, and how it is turned there.
+fn thrown(h: Hold, late: f32) -> (space.V3, f32) {
+    let t = std.f32.max(h.time - late, 0.0)
+    let off = h.off * std.f32.smoothstep(0.0, 0.16, t + (1.0 - std.f32.min(h.time * 20.0, 1.0)))
+    let wave = std.f32.sin(t * 9.0 + late * 40.0)
+    (v(0.045 + 0.030 * wave, 0.150 + 0.030 * std.f32.sin(t * 7.0 + 1.0 + late * 30.0), -0.085 - 0.030 * wave).times(off), off * (0.85 + 0.20 * wave))
+}
+
+/// All bones, in the frame of the bars. `rest` turns the frame of the bike, in which the elbows stay, into that of the bars.
+pub fn bones(h: Hold, rest: bike_whole_move.Bone, mut all: [bike_whole_move.Bone]) {
+    let side = SIDE.to_u64()
+    hand(h, true, rest, mut all[0..side])
+    hand(h, false, rest, mut all[side..side * 2])
+    for i in side..side * 2 { all[i] = flipped(all[i]) }
+    all[TWIST.to_u64()] = bike_whole_move.around(space.turn(OUT, turned(h)), HAND)
+    all[LEVER.to_u64()] = bike_whole_move.around(space.turn(space.UP, -PULLED * h.pull * h.reach), PIVOT)
+}
+
+/// How far the throttle has turned the wrist.
+fn turned(h: Hold) -> f32 { 0.56 * h.throttle - 0.08 }
+
+/// The same on the other side of the middle.
+fn flipped(b: bike_whole_move.Bone) -> bike_whole_move.Bone {
+    bike_whole_move.Bone { x: v(b.x.x, -b.x.y, -b.x.z), y: v(-b.y.x, b.y.y, b.y.z), z: v(-b.z.x, b.z.y, b.z.z), at: v(-b.at.x, b.at.y, b.at.z) }
+}
+
+fn hand(h: Hold, right: bool, rest: bike_whole_move.Bone, mut all: [bike_whole_move.Bone]) {
+    let (away, open) = thrown(h, if right { 0.05 } else { 0.0 })
+    let twist = (if right { turned(h) } else { 0.0 }) * (1.0 - h.off) + open
+    let palm = bike_whole_move.moved(away).after(bike_whole_move.around(space.turn(OUT, twist), HAND))
+    all[PALM.to_u64()] = palm
+    let braking = if right { h.reach } else { 0.0 }
+    for i in 0..FINGERS {
+        let bent = mixed(ROUND, FIRM, h.tight)
+        // Two fingers brake, the others hold on.
+        if i < 2 {
+            // The wrist has turned the hand; the lever has not turned with it.
+            let on = mixed(REACHES, PULLS, h.pull)
+            for k in 0..3 { on[k] += twist * 0.75 }
+            bent = mixed(bent, on, braking)
+        }
+        let spread = (i.to_f32() - 1.5) * 0.16 * h.off
+        let bent = mixed(bent, [FREE[0] + 0.10 * i.to_f32(), FREE[1] + 0.16 * i.to_f32(), FREE[2] + 0.20 * i.to_f32()], h.off)
+        let (was, is) = (finger(i), joints(i, bent, spread))
+        for k in 0..3 { all[FINGER.to_u64() + i * 3 + k] = palm.after(brought(was[k], was[k + 1], is[k], is[k + 1], OUT)) }
+    }
+    all[THUMB.to_u64()] = palm.after(bike_whole_move.around(space.turn(space.v3(0.30, 0.10, 0.95).unit(), 0.75 * h.off - 0.06 * h.tight).after(space.turn(OUT, -0.30 * h.off)), THUMB_AT))
+    // The arm lies between the wrist, which the hand takes along, and the elbow, which stays with the rider.
+    let wrist = palm.apply(WRIST)
+    let elbow = (if right { rest.apply(ELBOW) } else { flipped(rest).apply(ELBOW) }).plus(away.times(0.55))
+    all[ARM.to_u64()] = stretched(WRIST, ELBOW, wrist, elbow)
+    let shoulder = SHOULDER.toward(HANGS, h.hangs)
+    all[UPPER.to_u64()] = stretched(ELBOW, SHOULDER, elbow, if right { rest.apply(shoulder) } else { flipped(rest).apply(shoulder) })
+}

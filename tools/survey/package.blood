@@ -1,0 +1,5 @@
+Package {
+    name: "survey"
+    entry: "survey.main"
+    deps: [Dep { name: "bloodline", allow_ffi: true }]
+}

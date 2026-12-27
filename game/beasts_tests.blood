@@ -1,0 +1,28 @@
+namespace beasts
+
+test "while a foot stands, the body goes on exactly as far as the foot goes back" {
+    for (long, wide) in [(0.42f32, flock.stride(0.45)), (0.42f32, flock.stride(3.0)), (0.42f32, flock.stride(7.0)), (0.86f32, people.stride(1.2)), (0.86f32, people.stride(4.0))] {
+        // From one end of the swing to the other, in meters, and what the body makes in that part of the round.
+        let back = 2.0 * long * std.f32.sin(wide)
+        let on = std.f32.TAU * stands(wide) / paces(wide, long)
+        assert std.f32.abs(back - on) < 0.0001
+    }
+}
+
+@tag("native")
+test "a lamb has all its wool in the order in which it goes" {
+    let m = Making { corners: [], faces: [], bench: shape.Bench.new(), rough: 1.0, only: 0 }
+    let plain = sheep(mut m, LAMB).to_u64()
+    let locks = (m.faces.len() - plain) / LOCK_FACES
+    assert (m.faces.len() - plain) % LOCK_FACES == 0
+    assert locks > 400
+    // A farther one draws the first part of the same faces: every lock goes no sooner than the one before it.
+    let last: u32 = 0
+    for i in 0..locks {
+        let corner = m.faces[plain + i * LOCK_FACES].to_u64()
+        let rank = m.corners[corner * WORDS + 4] >> 24
+        assert rank >= last
+        last = rank
+    }
+    assert last > 250
+}

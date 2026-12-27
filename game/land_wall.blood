@@ -1,0 +1,371 @@
+// The pale wall beside the rock garden, as real rock: beds of uneven thickness lying on each other, cut into blocks by joints that have depth, with ledges
+// where one bed stands back behind the one below. It is for the eye alone. It is carved out of the wall that a wheel would meet (`surface.wall`) and stands
+// nowhere before its foot, and the ground of `land_field.blood` stays out of the way behind it.
+namespace land_wall
+
+const ROCK: u32 = 240
+const DARK: u32 = 241
+const SKIN: u32 = 241
+const CORNERS: u32 = 2080
+const FACES: u32 = 2081
+const WORDS: u32 = 6
+
+/// How many columns of corners there are for each place where a joint may open, and how many rows a bed has.
+const COLUMNS: u64 = 5
+const ROWS: u64 = 7
+
+/// The wall as a wheel would meet it: for every meter along, how high it stands over the trail at steps going out from the trail's edge.
+const STEPS: u64 = 44
+const GAP: f32 = 0.16
+/// The skin goes up to where the wall is this far out, and then back under the turf. On the bank before it people stand on top, a little farther out than that.
+const BRINK: f32 = 5.3
+const BROW: f32 = 2.6
+
+pub struct Wall {
+    from: f32
+    high: Vec<f32>
+    /// How many columns there are, and for every fiftieth where it is and which of the faces is its first.
+    many: u32
+    marks: Vec<[f32; 3]>
+    starts: Vec<u32>
+}
+
+pub fn blank() -> Wall { Wall { from: 0.0, high: [], many: 0, marks: [], starts: [] } }
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    let corners = shade.piece("wall_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec3 place;
+        // Along the wall and up it, in meters.
+        layout(location = 1) in vec2 where;
+        // How deep in a crack, which of many tones, how much turf could hold here, and how wet it is.
+        layout(location = 2) in vec4 more;
+        out vec3 from;
+        out vec2 on;
+        out vec4 kind;
+        void main() { from = place - eye.xyz; on = where; kind = more; gl_Position = see * vec4(from, 1.0); }
+        """)
+    parts.program(mut book, DARK, "wall dark", corners, light.dark())
+    parts.program(mut book, ROCK, "wall", corners, shade.piece("wall_points", [sky.surface(), land_field.grains()], shade.Glsl"""
+        in vec3 from;
+        in vec2 on;
+        in vec4 kind;
+        out vec4 color;
+        // Chips and pits: a height whose slope turns the light.
+        float pits(vec2 q) { return 0.036 * seen(q, 0.62, 601u) + 0.022 * seen(q * vec2(0.7, 1.3), 0.23, 602u) + 0.022 * seen(q, 0.085, 603u) + 0.009 * seen(q, 0.034, 604u); }
+        void main() {
+          float far = length(from);
+          // At the edge of a sliver these run past what its corners say.
+          vec4 told = clamp(kind, 0.0, 1.0);
+          vec3 dx = dFdx(from), dy = dFdy(from), n = cross(dx, dy);
+          // A sliver seen edge on has no side of its own.
+          n = dot(n, n) > 1.0e-18 ? normalize(n) : vec3(0.0, 1.0, 0.0);
+          if (dot(n, from) > 0.0) n = -n;
+          foot = clamp(0.5 * (length(dx) + length(dy)), 0.002, 40.0);
+          // What lies flat is read from above, and each side of a block along itself.
+          vec3 p = from + eye.xyz;
+          vec2 q = abs(n.y) > 0.75 ? p.xz : vec2(abs(n.x) > abs(n.z) ? p.z : p.x + 900.0, on.y);
+          float cave = told.x, e = max(foot * 0.8, 0.008), here = pits(q), flat_ = smoothstep(0.55, 0.85, n.y);
+          vec3 along = normalize(vec3(-n.z, 0.0001, n.x)), up = cross(n, along); if (up.y < 0.0) up = -up;
+          float way = sign(dot(along, abs(n.x) > abs(n.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+          vec3 bent = normalize(n - (along * way * (pits(q + vec2(e, 0.0)) - here) + up * (pits(q + vec2(0.0, e)) - here)) / e * 1.1 * (1.0 - flat_));
+          // Cream where rock broke off lately, grey where it has long stood in the weather, and every block a little different.
+          float broad = grain(q / vec2(9.0, 3.1), 605u), blotch = seen(q, 1.1, 606u), grit = 0.5 * seen(q, 0.17, 607u) + 0.5 * seen(q, 0.05, 608u);
+          vec3 c = mix(vec3(0.225, 0.222, 0.218), vec3(0.560, 0.475, 0.372), clamp(told.y + 0.30 * broad + 0.18 * blotch, 0.0, 1.0));
+          c = mix(c, vec3(0.44, 0.275, 0.150), 0.45 * smoothstep(0.15, 0.65, grain(q / vec2(3.7, 1.3), 609u) + 0.3 * blotch));
+          c *= 1.0 + 0.20 * grit + 0.12 * blotch;
+          // Hairlines, short and few.
+          float line = abs(grain(q / vec2(0.55, 0.9) + 0.3 * blotch, 610u)) * 0.30;
+          c *= 1.0 - 0.45 * (1.0 - smoothstep(0.004, 0.014 + foot, line)) * smoothstep(0.1, 0.5, grain(q / 1.7, 611u)) * fine(0.16);
+          // Water comes out over the beds and runs down, black in the middle and rusty at its edges.
+          float run = grain(vec2(q.x / 0.75 + 0.20 * grain(q / vec2(0.7, 1.9), 612u), on.y / 14.0), 613u) + 0.45 * grain(vec2(q.x / 0.21, on.y / 7.0), 614u);
+          float wet = smoothstep(0.02, 0.60, run + 1.5 * told.w - 0.80) * (1.0 - 0.7 * flat_);
+          c = mix(c, vec3(0.200, 0.125, 0.068), 0.55 * smoothstep(0.0, 0.35, wet));
+          c = mix(c, vec3(0.062, 0.060, 0.056), 0.82 * smoothstep(0.30, 0.95, wet));
+          // Lichen, and turf where a ledge is broad enough to hold it.
+          c = mix(c, vec3(0.135, 0.140, 0.075), 0.40 * smoothstep(0.42, 0.75, grain(q / 1.3, 615u) + 0.35 * grit));
+          vec3 rubble = vec3(0.335, 0.290, 0.225) * (0.90 + 0.7 * grit + 0.3 * blotch);
+          float turf = smoothstep(0.30, 0.62, told.z + 0.30 * seen(from.xz + eye.xz, 0.27, 616u));
+          vec3 green = mix(vec3(0.040, 0.082, 0.022), vec3(0.118, 0.158, 0.046), 0.5 + 0.5 * seen(from.xz + eye.xz, 0.11, 617u) + 0.3 * grit);
+          c = mix(c, mix(rubble, green, turf), max(flat_, turf * smoothstep(0.35, 0.7, n.y)));
+          // Moss and grass grow out of the rubble and up into the cracks.
+          float moss = (1.0 - smoothstep(0.5, 3.4, on.y - 2.4 * cave + 0.9 * blotch)) * smoothstep(-0.05, 0.40, 0.75 * cave + 0.55 * seen(q, 0.42, 618u) + 0.30 * grain(q / 2.3, 619u) - 0.10);
+          c = mix(c, green * mix(0.75, 1.0, told.z), 0.80 * moss);
+          // Soil and splashes at the foot.
+          c = mix(c, vec3(0.120, 0.078, 0.046), 0.55 * (1.0 - smoothstep(0.05, 0.55, on.y + 0.25 * blotch)));
+          float open = 1.0 - 0.80 * cave;
+          color = vec4(air(lit(c * (1.0 - 0.55 * cave * cave), bent, sunlit(from + n * 0.03, n), open), from), far);
+        }
+        """))
+}
+
+/// How much of the wall there is, from 0 where it begins and ends to 1. The same numbers are in `skinned` and `banked` of `land_field.blood`.
+pub fn skinned(l: land.Land, along: f32) -> f32 {
+    let t = (along - l.wall_from) / (l.wall_to - l.wall_from)
+    if t <= 0.0 || t >= 1.0 { return 0.0 }
+    grain.step(0.08, 0.30, grain.step(0.0, 0.14, t) * (1.0 - grain.step(0.82, 1.0, t)))
+}
+
+/// How much of the bank before the wall is rock: outcrops of ten to thirty meters with grass between them.
+pub fn banked(l: land.Land, along: f32) -> f32 {
+    let ahead = l.wall_from - along
+    if ahead <= 4.0 || ahead >= 168.0 { return 0.0 }
+    grain.step(4.0, 10.0, ahead) * (1.0 - grain.step(156.0, 168.0, ahead)) * grain.step(-0.34, -0.10, grain.at(along / 15.0, 0.5, 164719187))
+}
+
+/// How much lower the ground is drawn than a wheel would find it, `out` meters left of the trail's edge, to leave room for the rock.
+pub fn hidden(l: land.Land, along: f32, out: f32) -> f32 {
+    if out <= 0.25 { return 0.0 }
+    let wall = surface.wall(along, out, (along - l.wall_from) / (l.wall_to - l.wall_from)) * skinned(l, along) * (1.0 - grain.step(BRINK, BRINK + 0.8, out))
+    let bank = 2.6 * banked(l, along) * grain.step(1.2, 1.9, out) * (1.0 - grain.step(BROW, BROW + 0.5, out))
+    (wall + bank) * grain.step(0.25, surface.REACH, out)
+}
+
+/// How high the drawn ground is at a place beside the trail, or nothing where a rock stands on it: its skin is not where a wheel would meet it.
+pub fn lies(l: land.Land, along: f32, side: f32) -> Option<f32> {
+    let p = l.trail.at(along)
+    let (x, z) = (p.x - p.hz * side, p.z + p.hx * side)
+    let y = ground.Ground.spot(l, x, z).height
+    for t in l.trail.teeth { if t.height(x, z) > y - 0.6 { return .None } }
+    if towers.height(l.form.of.rocks, x, z) > y - 0.6 { return .None }
+    .Some(if side < 0.0 { y - hidden(l, along, -side - p.wide * 0.5) } else { y })
+}
+
+/// Where a stone that reaches `wide` meters to each side rests, or nothing where it could not lie.
+pub fn rests(l: land.Land, along: f32, side: f32, wide: f32) -> Option<f32> {
+    let .Some(middle) = lies(l, along, side) else { return .None }
+    let (low, sum) = (middle, 0.0f32)
+    let high = middle
+    for (a, b) in [(1.0f32, 0.0f32), (-1.0f32, 0.0f32), (0.0f32, 1.0f32), (0.0f32, -1.0f32)] {
+        let .Some(y) = lies(l, along + a * wide, side + b * wide) else { return .None }
+        low = low.min(y)
+        high = high.max(y)
+        sum += y * 0.25
+    }
+    // Over an edge it would fall.
+    if high - low > 0.08 + 3.2 * wide { .None } else { .Some(middle.min(sum)) }
+}
+
+/// Where rock is drawn, and how far out it goes at the top.
+priv fn stands(l: land.Land, along: f32) -> f32 { skinned(l, along).max(banked(l, along)) }
+priv fn brink_of(l: land.Land, along: f32) -> f32 { if along < l.wall_from { BROW } else { BRINK } }
+
+pub fn measure(mut w: Wall, l: land.Land) {
+    w.from = l.wall_from.floor() - 172.0
+    w.high.clear()
+    let meters = (l.wall_to - w.from).ceil().to_u64() + 4
+    for i in 0..meters {
+        let p = l.trail.at(w.from + i.to_f32())
+        let most: f32 = -99.0
+        for k in 0..STEPS {
+            let side = -(p.wide * 0.5 + k.to_f32() * GAP)
+            most = most.max(ground.Ground.spot(l, p.x - p.hz * side, p.z + p.hx * side).height - p.y)
+            w.high.push(most)
+        }
+    }
+}
+
+/// How far out from the trail's edge the wall is `h` high, at one of the meters it was measured at.
+priv fn reached(w: Wall, i: u64, h: f32) -> f32 {
+    let before = w.high[i * STEPS]
+    for k in 1..STEPS {
+        let now = w.high[i * STEPS + k]
+        if now >= h { return ((k - 1).to_f32() + ((h - before) / (now - before).max(0.001)).clamp(0.0, 1.0)) * GAP }
+        before = now
+    }
+    (STEPS - 1).to_f32() * GAP
+}
+
+priv fn Wall.meter(w: Wall, along: f32) -> (u64, f32) {
+    let s = (along - w.from).max(0.0)
+    let i = std.num.min(s.floor().to_u64(), w.high.len() / STEPS - 2)
+    (i, (s - i.to_f32()).clamp(0.0, 1.0))
+}
+
+/// Where the wall is `h` high, in meters out from the trail's edge.
+pub fn Wall.out_at(w: Wall, along: f32, h: f32) -> f32 {
+    let (i, t) = w.meter(along)
+    grain.mix(reached(w, i, h), reached(w, i + 1, h), t)
+}
+
+/// How high the wall stands over the trail, `out` meters from the trail's edge.
+pub fn Wall.high_at(w: Wall, along: f32, out: f32) -> f32 {
+    let (i, t) = w.meter(along)
+    let k = (out / GAP).clamp(0.0, (STEPS - 2).to_f32())
+    let n = k.floor().to_u64()
+    let f = k - k.floor()
+    grain.mix(grain.mix(w.high[i * STEPS + n], w.high[i * STEPS + n + 1], f), grain.mix(w.high[(i + 1) * STEPS + n], w.high[(i + 1) * STEPS + n + 1], f), t)
+}
+
+/// No rock stands back farther than this, or the ground behind it would show.
+priv fn farthest(l: land.Land, along: f32) -> f32 { if along < l.wall_from { BROW - 0.10 } else { BRINK + 0.25 } }
+
+/// 1 in the middle, 0 from one away.
+priv fn mound(d: f32) -> f32 {
+    let t = 1.0 - d * d
+    if t > 0.0 { t * t } else { 0.0 }
+}
+
+/// One place where the wall leans out over the rider, well above him, and one where it is hollow, as meters back from where it would be.
+priv fn swells(l: land.Land, along: f32, y: f32) -> f32 {
+    let after = along - l.wall_from
+    1.15 * mound((after - 101.0) / 9.0) * mound((y - 1.7) / 2.6) - 0.70 * mound((after - 72.0) / 10.0) * grain.step(2.7, 3.7, y) * (1.0 - grain.step(5.5, 7.5, y))
+}
+
+/// How far out the face of the bed `k` stands, which goes from `low` to `high`.
+priv fn Wall.face(w: Wall, l: land.Land, along: f32, i: i32, k: u64, low: f32, high: f32) -> f32 {
+    let middle = (low + high) * 0.5
+    let one = grain.mix(beds.block(along, i, k).0, beds.block(along, i, std.num.max(k, 1) - 1).0, beds.whole(along, k)) + beds.piece(i).back
+    let bay = 0.50 * grain.step(-0.25, 0.45, grain.at(along / 6.5, middle / 7.0, 637) + 0.4 * grain.at(along / 2.4, middle / 3.0, 640))
+    // Many of the lowest blocks have broken away, or they would line the trail like a kerb, and thin plates over them have gone too.
+    let lost = if (middle < 1.1 || high - low < 0.45 && middle < 2.6) && grain.unit(grain.hash(i >> 1, 3, 648), 0) < 0.45 { 0.55 } else { 0.0 }
+    let much: f32 = if along < l.wall_from { 0.6 } else { 1.0 }
+    // The lowest rock goes straight down into the ground.
+    (w.out_at(along, middle.max(0.40)) + much * (one + lost + bay * grain.step(0.2, 1.6, middle) + swells(l, along, middle))).min(farthest(l, along))
+}
+
+/// A ledge on top of the bed `k`, if it is broad enough to stand on: how high it is over the trail, how far out it begins, and how broad it is.
+pub fn Wall.ledge(w: Wall, l: land.Land, along: f32, k: u64) -> Option<(f32, f32, f32)> {
+    if k + 2 >= beds.BEDS || stands(l, along) < 1.0 { return .None }
+    let i = beds.before(along)
+    let s = beds.stack(beds.piece(i), along)
+    let (low, high, top) = (s[k], s[k + 1], s[k + 2])
+    if high < 0.3 || high - low < 0.05 || top - high < 0.05 || top > w.high_at(along, brink_of(l, along)) - 0.7 { return .None }
+    let out = w.face(l, along, i, k, low, high)
+    let wide = w.face(l, along, i, k + 1, high, top) - out
+    if wide < 0.20 { .None } else { .Some((high, out, wide)) }
+}
+
+/// The corners of one column. `i` is the last joint before it, and `split` whether the column stands in the joint itself.
+priv fn column(mut words: Vec<u32>, w: Wall, l: land.Land, along: f32, i: i32, split: bool) {
+    let p = l.trail.at(along)
+    let sunk = 0.8 * (1.0 - stands(l, along))
+    let edge = brink_of(l, along)
+    let brink = w.high_at(along, edge) - 0.10
+    let soaked = grain.step(0.05, 0.55, grain.at(along / 8.5, 0.5, 626) + 0.4 * grain.at(along / 2.9, 0.5, 627)) * 0.9
+    let leans = beds.leans(along)
+    let piece = beds.piece(i)
+    let all = beds.stack(piece, along)
+    let behind: f32 = 0.0
+    // The crest is broken: no two blocks reach equally high.
+    let torn = grain.hash(i, 5, 628)
+    let crest = brink - 0.75 * grain.unit(torn, 0) * grain.unit(torn, 1)
+    for k in 0..beds.BEDS {
+        let tone = 0.55 * beds.block(along, i, k).1 + 0.25 * piece.tone
+        let open = split && beds.opens(i, k)
+        let low = if k == 0 { -0.9 } else { all[k].clamp(-0.9, crest) }
+        let high = if k + 1 == beds.BEDS { crest } else { all[k + 1].clamp(-0.9, crest) }
+        let d = high - low
+        let face = w.face(l, along, i, k, low, high)
+        if open { face = (face.max(w.face(l, along, i - 1, k, low, high)) + if beds.great(i) { 0.80 } else { 0.24 }).min(farthest(l, along) + if along < l.wall_from { 0.0 } else { 0.6 }) }
+        let seam = (d * 0.18).min(0.10)
+        let parted = 1.0 - beds.whole(along, k)
+        let deep = (0.12 + 0.16 * grain.unit(grain.hash(k.to_i32(), 7, 629), 0) + 0.08 * grain.at(along / 0.9, k.to_f32() + 0.5, 630)) * parted
+        let ledge = if k == 0 { 0.0 } else { face - behind }
+        let holds = grain.step(0.16, 0.42, ledge) * (0.55 + 0.6 * grain.at(along / 1.9, k.to_f32() * 1.7, 631)).clamp(0.0, 1.0)
+        for r in 0..ROWS {
+            let (y, out, cave): (f32, f32, f32) = match r {
+                0 => (low, (face + deep).min(farthest(l, along) + 0.1), 0.55 * parted), 1 => (low + seam, (face + deep * 0.85).min(farthest(l, along) + 0.1), 0.95 * parted), 2 => (low + seam + d * 0.02, face + 0.02, 0.22 * parted)
+                3 => (low + d * 0.42, face, 0.0), 4 => (low + d * 0.68, face, 0.0), 5 => (high - (d * 0.12).min(0.07), face + 0.02, 0.0), _ => (high, face + (d * 0.3).min(0.11) * parted, 0.0)
+            }
+            let up = if r == 0 || r == 6 { 0.0 } else { 0.035 * grain.at(along / 0.37, k.to_f32() * 2.0 + r.to_f32(), 634) * d.min(1.0) }
+            if open { cave = cave.max(0.92) }
+            cave = cave.max(0.45 * (1.0 - grain.step(0.0, 0.5, y)))
+            corner(mut words, p, along, leans * y.max(0.0), y + up, out + beds.rough(along, y).max(-0.04), sunk, [cave, tone + 0.22 * grain.unit(grain.hash(k.to_i32(), 9, 635), 0), if r == 0 { holds } else { 0.0 }, soaked])
+        }
+        if d > 0.02 { behind = face }
+    }
+    // Over the brink and back under the turf.
+    for (out, down) in [(edge + 0.35, 0.06f32), (edge + 1.25, 0.7f32)] {
+        corner(mut words, p, along, leans * brink.max(0.0), w.high_at(along, out) - down, out, sunk, [0.0, 0.5, 0.75, 0.0])
+    }
+}
+
+/// `aside` is how far along the wall the corner is moved from its column.
+priv fn corner(mut words: Vec<u32>, p: trail.Stretch, along: f32, aside: f32, y: f32, out: f32, sunk: f32, more: [f32; 4]) {
+    let side = -(p.wide * 0.5 + out)
+    for v in [p.x - p.hz * side + p.hx * aside, p.y + y - sunk - p.fall * aside, p.z + p.hx * side + p.hz * aside, along, y] { words.push(v.to_bits()) }
+    words.push(stage.bytes(more[0].clamp(0.0, 1.0), more[1].clamp(0.0, 1.0), more[2].clamp(0.0, 1.0), more[3].clamp(0.0, 1.0)))
+}
+
+/// How high over the trail the corner `i` is.
+priv fn tall(words: [u32], i: u32) -> f32 { std.f32.from_bits(words[(i * WORDS + 4).to_u64()]) }
+/// How far along it is.
+priv fn far(words: [u32], i: u32) -> f32 { std.f32.from_bits(words[(i * WORDS + 3).to_u64()]) }
+
+pub fn make(mut w: Wall, l: land.Land) needs { stage.Card } {
+    measure(mut w, l)
+    let words: Vec<u32> = []
+    let faces: Vec<u32> = []
+    let (first, last) = (((l.wall_from - 170.0) / beds.SITE).floor().to_i32(), (l.wall_to / beds.SITE).ceil().to_i32())
+    w.many = 0
+    w.marks.clear()
+    w.starts.clear()
+    for i in first..last {
+        let a = beds.joint(i)
+        let b = beds.joint(i + 1)
+        if stands(l, a) <= 0.0 && stands(l, b) <= 0.0 { continue }
+        // The columns nearest a joint stand this far beside it.
+        let left: f32 = if beds.great(i) { 0.13 } else { 0.045 }
+        let gap = b - a - left - if beds.great(i + 1) { 0.13 } else { 0.045 }
+        for c in 0..COLUMNS {
+            let along = match c { 0 => a - left, 1 => a, 2 => a + left, 3 => a + left + gap * 0.36, _ => a + left + gap * 0.70 }
+            column(mut words, w, l, along, if c == 0 { i - 1 } else { i }, c == 1)
+            if w.many % 50 == 0 {
+                let p = l.trail.at(along)
+                w.marks.push([p.x + p.hz * 4.0, p.y + 4.0, p.z - p.hx * 4.0])
+            }
+            w.many += 1
+        }
+    }
+    let rows = (beds.BEDS * ROWS + 2).to_u32()
+    for c in 1..w.many {
+        let (a, b) = ((c - 1) * rows, c * rows)
+        if (c - 1) % 50 == 0 { w.starts.push(faces.len().to_u32()) }
+        // Grass between two outcrops.
+        if far(words, b) - far(words, a) > 1.6 { continue }
+        for r in 0..rows - 1 {
+            // Beds that are buried, or that end below the brink, have nothing to show.
+            let (p, q) = (tall(words, a + r), tall(words, a + r + 1))
+            let (s, t) = (tall(words, b + r), tall(words, b + r + 1))
+            if p.max(q).max(s.max(t)) < -0.45 || r > 0 && r % ROWS.to_u32() < ROWS.to_u32() - 1 && (p - q).abs() < 0.0005 && (s - t).abs() < 0.0005 { continue }
+            for v in [a + r, a + r + 1, b + r, b + r, a + r + 1, b + r + 1] { faces.push(v) }
+        }
+    }
+    w.starts.push(faces.len().to_u32())
+    stage.Card.words(CORNERS, stage.VERTICES, words)
+    stage.Card.words(FACES, stage.FACES, faces)
+    let y = stage.Layout.new()
+    y.corner(0, CORNERS, 3, stage.F32, WORDS * 4, 0)
+    y.corner(1, CORNERS, 2, stage.F32, WORDS * 4, 12)
+    y.corner(2, CORNERS, 4, stage.U8_NORMAL, WORDS * 4, 20)
+    y.make(SKIN, FACES)
+}
+
+/// One corner, for `scene.warm`.
+pub fn warm(mut l: stage.List, dark: bool) {
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    l.draw(if dark { DARK } else { ROCK }, SKIN, 0, 3, 0, 0, [])
+}
+
+pub fn draw(w: Wall, ridge: land_ridge.Ridge, mut l: stage.List, pass: u32, s: light.Seen) {
+    let eye = s.eye
+    let view = land_tiles.view_of(s, 0.0, 1.0e6)
+    // From the first to the last fifty columns that this pass can see.
+    let (first, last) = (w.marks.len(), 0u64)
+    for i in 0..w.marks.len() {
+        let far = space.v3(w.marks[i][0], w.marks[i][1], w.marks[i][2]).minus(eye).long()
+        let seen = match pass { light.SUN_WORLD => true, light.FAR => far + 16.0 > light.FAR_BEGINS && far < 3000.0, light.NEAR => far - 16.0 < light.NEAR_ENDS, light.SUN_NEAR => far - 16.0 < light.NEAR_WIDE * 2.0, _ => far - 16.0 < light.MID_WIDE * 1.7 }
+        let at = w.marks[i]
+        if seen && (pass <= light.SUN_MID || view.sees(space.v3(at[0], at[1], at[2]), 30.0) && !ridge.hides(at[0], at[2], at[1] + 12.0, 26.0)) {
+            first = std.num.min(first, i)
+            last = i + 1
+        }
+    }
+    if first >= last { return }
+    let a = w.starts[std.num.min(first, w.starts.len() - 1)]
+    let b = w.starts[std.num.min(last, w.starts.len() - 1)]
+    if b <= a { return }
+    let dark = pass <= light.SUN_MID
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    l.draw(if dark { DARK } else { ROCK }, SKIN, a, b - a, 0, 0, [])
+}

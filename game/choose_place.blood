@@ -1,0 +1,143 @@
+// The place where the game is not, behind the same bike and past the line of blood. Only one place is shown, so the other one is a picture that the game has drawn of itself before:
+// `tools/still.mjs` takes it from the same eye, without the bike and with its shade.
+namespace choose
+
+const SPLIT: u32 = 720
+const TINT: u32 = 721
+const STILL: u32 = 722
+const STRAND: u32 = 723
+const KEEP: u32 = 724
+/// The picture: how many points it has on a side, and how far it reaches to every side of its middle, one meter ahead.
+pub const POINTS: u32 = 1024
+pub const REACHES: f32 = 1.13
+/// How far the line leans to the right from its foot to its head, like a bike in a bend.
+const LEANS: f32 = 0.20
+
+/// What has to be known to draw it.
+pub struct Scenery {
+    pub choice: Choice
+    /// Whether the other place is the one on the right.
+    pub right: bool
+    /// Turns what the eye sees into what the picture was taken with.
+    pub turn: space.Turn
+    /// How much of each color the sun of the other place has against this one.
+    pub tint: [f32; 3]
+}
+
+fn seen() -> shade.Piece {
+    shade.piece("choose_seen", [], shade.Glsl"""
+        // Nine fours for the strand, then: 1 when the other place is on the right, else -1, and whether its picture is there.
+        uniform vec4 push[14];
+        #define STRAND(i) push[i]
+        """)
+}
+
+pub fn programs(mut book: shade.Book, still: bool) needs { stage.Card } {
+    let shared: Vec<shade.Piece> = [light.frame(), seen(), blood_strand.piece()]
+    parts.program(mut book, SPLIT, "choose split", finish.whole(), shade.piece("choose_split", shared.clone(), shade.Glsl"""
+        out vec4 color;
+        // Everything on the other side and under the line is as far away as can be, so that only the bike, drawn once more, stands before it.
+        void main() { vec3 skin; float d = strand_near(gl_FragCoord.xy / size.y, skin); gl_FragDepth = d * push[9].x > -9.0 ? 1.0 : 0.0; if (gl_FragDepth < 1.0) discard; color = vec4(0.0); }
+        """))
+    parts.program(mut book, TINT, "choose tint", finish.whole(), shade.piece("choose_tint", shared.clone(), shade.Glsl"""
+        out vec4 color;
+        void main() { vec3 skin; if (strand_near(gl_FragCoord.xy / size.y, skin) * push[9].x < 0.0) discard; color = vec4(push[10].rgb, 1.0); }
+        """))
+    parts.program(mut book, STILL, "choose still", finish.whole(), shade.piece("choose_still", shared.clone(), shade.Glsl"""
+        uniform sampler2D t0_still;
+        in vec2 at;
+        out vec4 color;
+        // A large screen shows few points of the picture, each many times as wide as its own. Four looks, weighed so that no point has an edge, leave it soft like what lies far behind a sharp bike.
+        vec3 soft(vec2 p) {
+          vec2 many = vec2($POINTS), q = p * many - 0.5, f = fract(q), g = 1.0 - f; q -= f;
+          vec2 a = g * g * g / 6.0, b = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, c = (4.0 - 6.0 * g * g + 3.0 * g * g * g) / 6.0, d = f * f * f / 6.0, u = a + b, v = c + d;
+          vec4 at_ = vec4(q - 0.5 + b / u, q + 1.5 + d / v) / many.xyxy;
+          return (texture(t0_still, at_.xy).rgb * u.x + texture(t0_still, at_.zy).rgb * v.x) * u.y + (texture(t0_still, at_.xw).rgb * u.x + texture(t0_still, at_.zw).rgb * v.x) * v.y;
+        }
+        void main() {
+          vec3 skin; if (strand_near(gl_FragCoord.xy / size.y, skin) * push[9].x < 0.0) discard;
+          vec3 way = vec3(at * lens.xy, -1.0), p = push[11].xyz * way.x + push[12].xyz * way.y + push[13].xyz * way.z;
+          vec2 q = p.xy / max(-p.z, 0.01) / $REACHES;
+          // Light is kept as x / (x + 1), with a bend, so that the sky and the shade both fit.
+          vec3 c = pow(soft(vec2(0.5 + 0.5 * q.x, 0.5 - 0.5 * q.y)), vec3(2.2)); c = c / max(1.0 - c, 0.02);
+          color = vec4(push[9].y > 0.5 ? c : sky(vec3(0.0, 0.25 + 0.2 * at.y, -1.0)) * 0.12, 0.0);
+        }
+        """))
+    if still { parts.program(mut book, KEEP, "choose keep", finish.whole(), shade.piece("choose_keep", [], shade.Glsl"""
+        uniform sampler2D t0_picture;
+        in vec2 at;
+        out vec4 color;
+        void main() { vec3 c = max(texture(t0_picture, at * 0.5 + 0.5).rgb, 0.0); color = vec4(pow(c / (c + 1.0), vec3(1.0 / 2.2)), 1.0); }
+        """)) }
+    parts.program(mut book, STRAND, "choose strand", finish.whole(), shade.piece("choose_strand", shared, shade.Glsl"""
+        in vec2 at;
+        out vec4 color;
+        void main() {
+          vec2 p = gl_FragCoord.xy / size.y; vec3 skin; float d = strand_near(p, skin), soft = fwidth(d);
+          float solid = clamp(0.5 + (1.0 - abs(d)) / max(soft, 1.0e-5), 0.0, 1.0);
+          // It has weight: a little shade lies on both places close beside it, and a little of its red.
+          float shade_ = 0.42 * exp(-max(abs(d) - 1.0, 0.0) * 0.55);
+          vec3 right = vec3(see[0][0], see[1][0], see[2][0]) * lens.x, up = vec3(see[0][1], see[1][1], see[2][1]) * lens.y, back = cross(right, up);
+          vec3 way = right * at.x * lens.x + up * at.y * lens.y - back;
+          vec3 c = strand_light(p, d, skin, right, up, back, way, vec3(0.6));
+          color = vec4(mix(vec3(0.055, 0.0010, 0.0014) * shade_, c, solid), mix(shade_, 1.0, solid));
+        }
+        """))
+}
+
+/// Puts the picture that was just taken on the canvas once more, in the form in which `STILL` reads it, for `tools/still.mjs`.
+pub fn keep(mut l: stage.List) {
+    l.pass(0, 0)
+    l.how(0)
+    l.bind(0, finish.STREAKED)
+    l.draw(KEEP, finish.NOTHING, 0, 3, 0, 0, [])
+}
+
+/// Takes in the picture of the other place: `POINTS` rows of as many points of four bytes, from the upper left corner.
+pub fn picture(bytes: [u8]) -> bool needs { stage.Card } {
+    let many = (POINTS * POINTS).to_u64()
+    if bytes.len() != many * 4 { return false }
+    let all: Vec<u32> = Vec.with_capacity<u32>(many)
+    for i in 0..many { all.push(bytes[i * 4].to_u32() | bytes[i * 4 + 1].to_u32() << 8 | bytes[i * 4 + 2].to_u32() << 16 | 255u32 << 24) }
+    stage.Card.picture(STILL, stage.RGBA8, stage.SMOOTH, POINTS, POINTS, 0, 1)
+    stage.Card.texels(STILL, 0, 0, POINTS, POINTS, all)
+    true
+}
+
+/// All of it into one point, for `scene.warm`: a race can end at the choice.
+pub fn warm(mut l: stage.List) {
+    let none: [f32; 56] = [0.0; 56]
+    for (how, program) in [(stage.WRITE + stage.BLIND, SPLIT), (stage.TIMES, TINT), (stage.TEST, STILL), (stage.TEST + stage.OVER, STRAND)] {
+        l.how(how)
+        l.draw(program, finish.NOTHING, 0, 3, 0, 0, none)
+    }
+}
+
+/// After everything of this place, and before the last passes.
+pub fn draw(s: Scenery, mut w: bike_whole.Crew, mut l: stage.List, e: light.Seen) {
+    let push: [f32; 56] = [0.0; 56]
+    let line = blood_strand.places(s.choice.line, s.choice.seam(e.across) * e.across, LEANS)
+    for i in 0..line.len() { push[i] = line[i] }
+    push[36] = if s.right { 1.0 } else { -1.0 }
+    push[37] = if s.choice.pictured { 1.0 } else { 0.0 }
+    let ways = [s.turn.apply(space.RIGHT), s.turn.apply(space.UP), s.turn.apply(space.v3(0.0, 0.0, 1.0))]
+    for i in 0..3u64 {
+        push[40 + i] = s.tint[i]
+        push[44 + i * 4] = ways[i].x
+        push[45 + i * 4] = ways[i].y
+        push[46 + i * 4] = ways[i].z
+    }
+    l.depths(0.0, 1.0)
+    l.how(stage.WRITE + stage.BLIND)
+    l.draw(SPLIT, finish.NOTHING, 0, 3, 0, 0, push)
+    finish.within(mut l, light.NEAR)
+    bike_whole.draw(mut w, mut l, light.NEAR, e)
+    l.depths(0.0, 1.0)
+    l.how(stage.TIMES)
+    l.draw(TINT, finish.NOTHING, 0, 3, 0, 0, push)
+    l.how(stage.TEST)
+    if s.choice.pictured { l.bind(0, STILL) }
+    l.draw(STILL, finish.NOTHING, 0, 3, 0, 0, push)
+    l.how(stage.TEST + stage.OVER)
+    l.draw(STRAND, finish.NOTHING, 0, 3, 0, 0, push)
+}

@@ -1,0 +1,192 @@
+// Solids of a place's own, for what is more than one height over a place on the map: an arch, a fin of rock, a wall that leans over the trail. A place makes
+// them once as `Bodies`: a mesh to draw, and rounded bars that bikes and riders meet. The mesh and the bars say the same thing, one for the eye and one for a
+// handlebar. The ground knows nothing of them.
+namespace body
+
+/// A stretch of the mesh that is drawn or left out as one: a ball around it, and its faces.
+@derive(Copy)
+pub struct Part {
+    pub at: space.V3
+    pub round: f32
+    /// Small things that nobody sees from far away.
+    pub small: bool
+    pub first: u32
+    pub many: u32
+}
+
+pub struct Bodies {
+    /// `EACH` numbers for each corner: its place and what it is made of, then the way it looks and one more number. Only `place.skin` knows what the two of its
+    /// own mean. A corner that looks nowhere is flat, as its face is.
+    pub corners: Vec<f32>
+    pub faces: Vec<u32>
+    pub parts: Vec<Part>
+    pub bars: Vec<ride.Solid>
+    begun: u32
+}
+
+pub const EACH: u32 = 8
+
+pub fn none() -> Bodies { Bodies { corners: [], faces: [], parts: [], bars: [], begun: 0 } }
+
+/// The number the next corner will have.
+pub fn Bodies.next(b: Bodies) -> u32 { (b.corners.len() / EACH.to_u64()).to_u32() }
+
+pub fn Bodies.put(mut b: Bodies, p: space.V3, stuff: f32, mark: f32) { for v in [p.x, p.y, p.z, stuff, 0.0, 0.0, 0.0, mark] { b.corners.push(v) } }
+
+pub fn Bodies.place(b: Bodies, i: u32) -> space.V3 {
+    let k = (i * EACH).to_u64()
+    space.v3(b.corners[k], b.corners[k + 1], b.corners[k + 2])
+}
+
+/// Makes everything from corner `start` on round: rows of `n` corners, where each looks the way its neighbors in the row and in the rows beside it say.
+pub fn Bodies.smooth(mut b: Bodies, start: u32, n: u32, closed: bool) {
+    let end = b.next()
+    let row = start
+    while row < end {
+        let before = if row == start { row } else { row - n }
+        let after = if row + n >= end { row } else { row + n }
+        for i in 0..n {
+            let p = if i > 0 { i - 1 } else if closed { n - 1 } else { 0 }
+            let q = if i + 1 < n { i + 1 } else if closed { 0 } else { i }
+            let way = b.place(after + i).minus(b.place(before + i)).cross(b.place(row + q).minus(b.place(row + p))).unit()
+            let k = ((row + i) * EACH + 4).to_u64()
+            b.corners[k] = way.x
+            b.corners[k + 1] = way.y
+            b.corners[k + 2] = way.z
+        }
+        row += n
+    }
+}
+
+pub fn Bodies.quad(mut b: Bodies, p: u32, q: u32, r: u32, s: u32) { for k in [p, q, r, p, r, s] { b.faces.push(k) } }
+
+/// Joins a row of `n` corners, from number `a` on, with the row right after it. A row that is `closed` goes all the way round.
+pub fn Bodies.join(mut b: Bodies, a: u32, n: u32, closed: bool) {
+    for i in a..a + n - 1 { b.quad(i, i + 1, i + n + 1, i + n) }
+    if closed { b.quad(a + n - 1, a, a + n, a + 2 * n - 1) }
+}
+
+/// Closes a flat row like a lid.
+pub fn Bodies.cap(mut b: Bodies, a: u32, n: u32) { for i in 1..n - 1 { for k in [a, a + i, a + i + 1] { b.faces.push(k) } } }
+
+/// Everything since the last part is one part, no farther than `round` meters from `at`.
+pub fn Bodies.part(mut b: Bodies, at: space.V3, round: f32, small: bool) {
+    let end = b.faces.len().to_u32()
+    b.parts.push(Part { at, round, small, first: b.begun, many: end - b.begun })
+    b.begun = end
+}
+
+/// A bar from `a` to `c`, `round` meters thick each way, that reaches from `low` to `high`. A wall that leans over is a few of them, one above the other.
+pub fn Bodies.bar(mut b: Bodies, a: space.V3, c: space.V3, round: f32, low: f32, high: f32) {
+    b.bars.push(ride.Solid { bx: c.x, bz: c.z, ..ride.Solid.post(a.x, a.z, round, low, high, 0.0) })
+}
+
+/// The bars, sorted into squares of the map, so that a step looks at the few that are close.
+pub struct Walls {
+    bars: Vec<ride.Solid>
+    west: f32
+    north: f32
+    wide: u64
+    deep: u64
+    /// Where the bars of each square begin in `which`, and one more for the end.
+    first: Vec<u32>
+    which: Vec<u32>
+}
+
+const SQUARE: f32 = 16.0
+/// The most a bike or somebody lying there reaches from its middle, in meters, with some to spare.
+const REACH: f32 = 1.6
+
+pub fn walls(move bars: Vec<ride.Solid>) -> Walls {
+    let w = Walls { bars, west: 0.0, north: 0.0, wide: 0, deep: 0, first: [], which: [] }
+    if w.bars.len() == 0 { return w }
+    let (west, east, north, south): (f32, f32, f32, f32) = (99999.0, -99999.0, 99999.0, -99999.0)
+    for b in w.bars {
+        let (x0, x1, z0, z1) = box(b)
+        west = west.min(x0)
+        east = east.max(x1)
+        north = north.min(z0)
+        south = south.max(z1)
+    }
+    w.west = west
+    w.north = north
+    w.wide = ((east - west) / SQUARE).to_u64() + 1
+    w.deep = ((south - north) / SQUARE).to_u64() + 1
+    for j in 0..w.deep {
+        for i in 0..w.wide {
+            w.first.push(w.which.len().to_u32())
+            let (x, z) = (west + i.to_f32() * SQUARE, north + j.to_f32() * SQUARE)
+            for k in 0..w.bars.len() {
+                let (x0, x1, z0, z1) = box(w.bars[k])
+                if x1 >= x && x0 <= x + SQUARE && z1 >= z && z0 <= z + SQUARE { w.which.push(k.to_u32()) }
+            }
+        }
+    }
+    w.first.push(w.which.len().to_u32())
+    w
+}
+
+/// The part of the map from which a bar can be touched.
+fn box(b: ride.Solid) -> (f32, f32, f32, f32) {
+    let r = b.round + REACH
+    (b.ax.min(b.bx) - r, b.ax.max(b.bx) + r, b.az.min(b.bz) - r, b.az.max(b.bz) + r)
+}
+
+/// From where to where in `which` the bars near a place are. Nothing for most of the map.
+fn Walls.close(w: Walls, x: f32, z: f32) -> (u64, u64) {
+    let u = (x - w.west) / SQUARE
+    let v = (z - w.north) / SQUARE
+    if !(u >= 0.0 && v >= 0.0 && u < w.wide.to_f32() && v < w.deep.to_f32()) { return (0, 0) }
+    let at = v.to_u64() * w.wide + u.to_u64()
+    (w.first[at].to_u64(), w.first[at + 1].to_u64())
+}
+
+/// Lets a bike meet them, riding or lying. Answers how hard it hit, in meters a second, or 0. It never allocates.
+pub fn Walls.touch(w: Walls, mut r: ride.Ride) -> f32 {
+    let (from, to) = w.close(r.at.x, r.at.z)
+    let hard: f32 = 0.0
+    for i in from..to { hard = hard.max(r.meet_wall(w.bars[w.which[i].to_u64()])) }
+    hard
+}
+
+/// Keeps somebody who came off his bike out of them.
+pub fn Walls.hold(w: Walls, mut f: rider_fall.Fall) {
+    if !f.off { return }
+    let m = f.middle()
+    let (from, to) = w.close(m.x, m.z)
+    for i in from..to { f.out_of(w.bars[w.which[i].to_u64()]) }
+}
+
+/// Leave space for the eye beside a wall. Each square includes bars up to REACH beyond its edges.
+pub fn Walls.clear_for_eye(w: Walls, eye: space.V3, rider: space.V3, room: f32 = 0.86) -> space.V3 {
+    if w.bars.len() == 0 { return eye }
+    let at = eye
+    for t in [0.4f32, 0.6f32, 0.8f32, 1.0f32] {
+        if t < 1.0 && eye == rider { continue }
+        let p = rider.toward(at, t)
+        let (from, to) = w.close(p.x, p.z)
+        for i in from..to {
+            let q = rider.toward(at, t)
+            let ball = ride.Solid.post(q.x, q.z, room, q.y - room, q.y + room, 0.0)
+            let bar = w.bars[w.which[i].to_u64()]
+            let .Some(m) = ball.meets(bar) else { continue }
+            // Over the top or under a ledge it may take only a slight rise or dip to clear it.
+            if eye == rider {
+                let up = bar.high - ball.low
+                let down = ball.high - bar.low
+                if up.min(down) < m.deep {
+                    at.y = if up < down { bar.high + room } else { bar.low - room }
+                    continue
+                }
+            }
+            // Exactly on the middle line there is no nearer side.
+            let way = space.v3(m.out_x, 0.0, m.out_z)
+            if way == space.ZERO {
+                way = space.v3(bar.az - bar.bz, 0.0, bar.bx - bar.ax).unit()
+                if way == space.ZERO { way = space.RIGHT }
+            }
+            at = at.along(way, m.deep / t)
+        }
+    }
+    at
+}

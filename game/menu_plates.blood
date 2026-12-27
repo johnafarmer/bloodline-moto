@@ -1,0 +1,71 @@
+// The feed runs behind the tin to the raised plate. The sun still reaches the rest of the trail.
+namespace menu
+
+pub fn backing() -> shade.Piece {
+    shade.piece("menu_back", [tin.metal()], shade.Glsl"""
+        uniform vec4 push[2];
+        vec4 behind(vec2 at) {
+          vec2 pos = (at*0.5+0.5)*vec2(push[0].x,1.);
+          float solid = push[0].y, time = push[0].z;
+          float shade = 0.19+0.33*(1.-smoothstep(0.,0.9,length((pos-vec2(push[0].w,0.5))*vec2(1.,0.42))));
+          vec4 base = vec4(vec3(0.026,0.038,0.074),1.)*shade;
+          // Two elbows, with a pulse travelling through the clear hose.
+          float r = push[1].w;
+          if (r <= 0.) return base*solid;
+          vec2 p = (pos-vec2(push[1].x,push[1].y))/r;
+          float height = (push[1].z-push[1].y)/r, px = max(fwidth(p.y),0.001);
+          float arc = min(3.2,height*0.38);
+          vec2 d = vec2(p.x+arc, abs(p.y-height*0.5)-height*0.5+arc);
+          float side = length(max(d,0.))+min(0.,max(d.x,d.y))-arc;
+          float edge = max(abs(side)-1.,-p.x-26.);
+          float beat = glint(0.64*(p.y-height+fract(time*0.74)*(height+12.)-6.));
+          vec3 ruby = vec3(0.43+0.46*abs(side)+beat*0.42,0.003,0.034);
+          ruby *= 1.-0.45*smoothstep(0.61,1.,abs(side));
+          ruby += vec3(1.,0.76,0.55)*glint(9.*(side-0.44));
+          ruby += vec3(1.,0.36,0.17)*line_(side+0.82,0.058,px);
+          float band = abs(p.x+4.4);
+          if (band<1.38 && abs(d.y-arc)<2.) {
+            float h = band<0.92 ? 1.57 : 1.21;
+            edge = abs(side)-h;
+            ruby = chrome(side/h)*(1.-0.76*line_(band-0.94,0.18,px));
+          }
+          vec4 hose = mix(vec4(0.044,0.018,0.026,1.),vec4(ruby,1.),mask_(edge,px));
+          return mix(base,hose,mask_(edge-0.17,px))*solid;
+        }
+        """)
+}
+
+/// Marks pressed beside each choice. The switch has a steel thumb piece and a ruby window.
+pub fn marks() -> shade.Piece {
+    shade.piece("menu_marks", [], shade.Glsl"""
+        vec3 marked(vec3 c,vec2 p,float w,float kind,float px) {
+          if (kind<0.) c = c*vec3(0.74,0.69,0.61)+vec3(0.05,0.038,0.027);
+          float tag = abs(kind);
+          vec3 ink = vec3(0.031,0.029,0.04);
+          if (tag==1. && kind>0.) {
+            vec2 q = p-vec2(w-0.53,0.51);
+            float arrow = max(abs(abs(q.y)+q.x*0.78)-0.073,abs(q.y)-0.204);
+            c = mix(c,vec3(0.56,0.,0.022),mask_(arrow,px));
+          }
+          if (tag==2. || tag==3.) {
+            vec2 q = vec2((p.x/w-0.36)*w,p.y-0.62);
+            float tip = abs(q.x)-0.445*w;
+            float arrow = max(abs(q.y)+0.79*tip, -tip-min(0.15,0.056*w));
+            c = mix(c,ink,mask_(arrow,px));
+          }
+          if (tag==4. || tag==5.) {
+            vec2 q = (p-vec2(0.59*w,0.623))/min(1.,w*0.42);
+            float slot = box_(q,vec2(0.38,0.172),0.166);
+            c = mix(c,vec3(1.,0.92,0.54),mask_(slot-0.023,px));
+            c = mix(c,ink,mask_(slot,px));
+            if (tag==5.) c = mix(c,vec3(0.74,0.,0.024)+vec3(0.23)*glint((q.y-0.055)*29.),mask_(slot+0.044,px));
+            q.x += tag==4. ? 0.198 : -0.198;
+            float d = length(q);
+            c = mix(c,ink,mask_(d-0.178,px));
+            c = mix(c,chrome((q.y-q.x*0.33)*5.)*0.93,mask_(d-0.154,px));
+            c *= 1.-0.44*line_(d-0.114,0.011,px);
+          }
+          return c;
+        }
+        """)
+}

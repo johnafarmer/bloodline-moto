@@ -1,0 +1,4 @@
+minimumReleaseAge: 10080
+# Its install script only fetches a binary that already comes as a package.
+allowBuilds:
+  esbuild: false

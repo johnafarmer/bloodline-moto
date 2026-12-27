@@ -1,0 +1,78 @@
+// The solids of a place's own on the graphics card. What they look like is the place's: `place.skin` brings the paint and
+// `place.picture` a picture to paint with.
+namespace body
+
+const FACE: u32 = 280
+const DARK: u32 = 281
+const MESH: u32 = 280
+const CORNERS: u32 = 2090
+const FACES: u32 = 2091
+
+pub struct Drawn {
+    parts: Vec<Part>
+    /// A picture of the place's own, or 0. The skin reads it as `t5_own`.
+    picture: u32
+}
+
+pub fn blank() -> Drawn { Drawn { parts: [], picture: 0 } }
+
+/// Only when a place has some. The skin gets `from`, the way from the eye, `stuff`, and `looks`: which way the corner looks and its mark.
+pub fn programs(mut book: shade.Book, skin: shade.Piece) needs { stage.Card } {
+    let grid = if skin.name == "utah_points" { utah.mesa_grid() } else { "void markTrail() {}" }
+    let corners = shade.piece("body_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        layout(location = 1) in vec4 way;
+        out vec3 from;
+        out float stuff;
+        out vec4 looks;
+        $grid
+        void main() { markTrail(); from = place.xyz - eye.xyz; stuff = place.w; looks = way; gl_Position = see * vec4(from, 1.0); }
+        """)
+    parts.program(mut book, DARK, "body dark", corners, light.dark())
+    parts.program(mut book, FACE, "body", corners, skin)
+}
+
+/// The way a point looks, always toward the eye, so a thin wall is right from both sides. For skins.
+pub fn way() -> shade.Piece {
+    shade.piece("body_way", [], shade.Glsl"""
+        vec3 way_of(vec3 from, vec3 looks) {
+          vec3 n = normalize(dot(looks, looks) > 0.001 ? looks : cross(dFdx(from), dFdy(from)));
+          return dot(n, from) > 0.0 ? -n : n;
+        }
+        """)
+}
+
+/// How far a tall rock throws its shade when the sun is low, in meters.
+const THROWS: f32 = 140.0
+/// Small things are drawn up to here, in meters.
+const SMALL: f32 = 154.0
+
+/// Hands the mesh over and keeps its parts.
+pub fn make(mut d: Drawn, move b: Bodies, picture: u32) needs { stage.Card } {
+    d.picture = picture
+    if b.parts.len() == 0 { return }
+    stage.Card.floats(CORNERS, stage.VERTICES, b.corners)
+    stage.Card.words(FACES, stage.FACES, b.faces)
+    let l = stage.Layout.new()
+    l.corner(0, CORNERS, 4, stage.F32, EACH * 4, 0)
+    l.corner(1, CORNERS, 4, stage.F32, EACH * 4, 16)
+    l.make(MESH, FACES)
+    d.parts = b.parts
+}
+
+pub fn draw(all: Drawn, mut l: stage.List, pass: u32, s: light.Seen) {
+    if all.parts.len() == 0 { return }
+    let dark = pass <= light.SUN_MID
+    let (from, to): (f32, f32) = match pass { light.SUN_WORLD => (-99999.0, 99999.0), light.SUN_NEAR => (-99999.0, THROWS + light.NEAR_WIDE * 1.5), light.SUN_MID => (-99999.0, THROWS + light.MID_WIDE * 2.6), light.FAR => (light.FAR_BEGINS, 99999.0), _ => (0.0, light.NEAR_ENDS) }
+    let ahead = s.look.apply(space.AHEAD)
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    if all.picture != 0 && !dark { l.bind(5, all.picture) }
+    for p in all.parts {
+        let d = p.at.minus(s.eye)
+        if p.small && (pass == light.SUN_WORLD || d.long() > SMALL + p.round) { continue }
+        // The slices of a picture lie one behind the other along the look, the shade lies round the eye.
+        let deep = if dark { d.long() } else { d.dot(ahead) }
+        if deep - p.round > to || deep + p.round < from { continue }
+        l.draw(if dark { DARK } else { FACE }, MESH, p.first, p.many, 0, 0, [])
+    }
+}

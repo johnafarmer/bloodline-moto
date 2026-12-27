@@ -1,0 +1,42 @@
+// What stands on the mountain, as something to ride into: trunks and boulders stop a bike, mountain pine holds it like a hedge, and so do the place's own solids.
+namespace solid
+
+/// A boulder that stands lower than this over the grass is ridden over.
+priv const LOW: f32 = 0.24
+/// A bush gives way: it holds a bike as something this heavy would, in kilograms.
+priv const BUSH: f32 = 70.0
+/// The most a bike and a thing together reach from their middles, in meters.
+priv const REACH: f32 = 3.1
+/// Nothing stands closer to the edge of the trail than this, and a bike lies at most this far across.
+priv const ROOM: f32 = 0.5
+priv const ACROSS: f32 = 1.1
+
+/// The solid part of a thing, or nothing when it is too low to stop a wheel.
+pub fn of(t: life.Thing) -> Option<ride.Solid> {
+    if t.kind == life.BOULDER {
+        let high = t.size * 0.62
+        if high < LOW { return .None }
+        return .Some(ride.Solid.post(t.x, t.z, t.size * 0.86, t.y - 1.0, t.y + high, 0.0))
+    }
+    if t.kind == life.PINE { return .Some(ride.Solid.post(t.x, t.z, t.size * 0.8, t.y - 1.0, t.y + t.size * 0.9, BUSH)) }
+    .Some(ride.Solid.post(t.x, t.z, 0.06 + t.size * 0.016, t.y - 1.0, t.y + t.size, 0.0))
+}
+
+/// Lets a bike meet whatever stands where it is. `near` is where it is on the trail. Answers how hard it hit, in meters a second, or 0. Call it once for each
+/// bike after its step. On the trail it costs next to nothing, beside it a look at up to four squares, and it never allocates.
+pub fn touch(l: land.Land, mut r: ride.Ride, near: trail.Near) -> f32 {
+    let wall = l.walls.touch(mut r)
+    if !place.turf(l.place()) { return wall }
+    if near.side.abs() + ACROSS < l.trail.at(near.along).wide * 0.5 + ROOM { return wall }
+    let (west, north) = life.square(r.at.x - REACH, r.at.z - REACH)
+    let (east, south) = life.square(r.at.x + REACH, r.at.z + REACH)
+    let hard = wall
+    for j in north..south + 1 {
+        for i in west..east + 1 {
+            let .Some(t) = life.standing(l, i, j) else { continue }
+            let .Some(s) = of(t) else { continue }
+            hard = hard.max(if s.mass == 0.0 { r.meet_wall(s) } else { r.meet(s) })
+        }
+    }
+    hard
+}

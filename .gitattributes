@@ -1,0 +1,6 @@
+# GitHub does not know Blood yet, and would name this repository after the little that carries the game to a browser. So none of that is counted.
+# Blood files are never marked as another language.
+web/** -linguist-detectable
+tools/** -linguist-detectable
+tests/** -linguist-detectable
+dist/** linguist-generated

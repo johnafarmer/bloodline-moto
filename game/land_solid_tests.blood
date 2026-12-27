@@ -1,0 +1,70 @@
+namespace solid
+
+priv fn thing(kind: u32, size: f32) -> life.Thing { life.Thing { kind, x: 5.0, y: 100.0, z: -5.0, size, turn: 0.0, seed: 1 } }
+
+test "a tree is as thick as its trunk, a boulder as thick as it is, and a pebble is nothing" {
+    let .Some(tree) = of(thing(life.SPRUCE, 15.0)) else { fail NotFound {} }
+    assert tree.round > 0.2 && tree.round < 0.45 && tree.high > 110.0 && tree.mass == 0.0
+    let .Some(rock) = of(thing(life.BOULDER, 1.0)) else { fail NotFound {} }
+    assert rock.round > 0.7 && rock.round < 1.0 && rock.high < 101.0
+    assert of(thing(life.BOULDER, 0.3)) is .None
+    let .Some(bush) = of(thing(life.PINE, 1.2)) else { fail NotFound {} }
+    assert bush.mass > 0.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn quiet(l: land.Land, mut r: ride.Ride, near: trail.Near) -> f32 { touch(l, mut r, near) }
+
+/// The first thing of a kind beside the trail, from `along` on.
+priv fn find(l: land.Land, kind: u32, along: f32) -> life.Thing fails { NotFound } {
+    let s = along
+    while s < l.trail.length() {
+        let p = l.trail.at(s)
+        let (i, j) = life.square(p.x, p.z)
+        for a: i32 in 0..7 {
+            for b: i32 in 0..7 {
+                if life.standing(l, i + a - 3, j + b - 3) is .Some(t) && t.kind == kind && of(t) is .Some(_) { return t }
+            }
+        }
+        s += 6.0
+    }
+    fail NotFound {}
+}
+
+@tag("native")
+test "trunks and boulders throw a fast rider and stop a slow one, bushes slow him, and the trail is free" {
+    let l = works.make(dolomites.all())
+    for (kind, speed, falls) in [(life.SPRUCE, 14.0f32, true), (life.BOULDER, 14.0f32, true), (life.SPRUCE, 3.0f32, false), (life.PINE, 9.0f32, false)] {
+        let t = find(l, kind, 0.0)?
+        // Straight at it over flat ground, from so far away that the rider can fall again, which he cannot just after he was set down.
+        let flat = ground.Slope { top: t.y, drop: 0.0 }
+        let r = ride.Ride.new(flat, ride.Place { x: t.x, z: t.z + 60.0, heading: 0.0, speed }, 5)
+        while r.is_safe() { r.step(flat, hands.Meaning {}) }
+        let .Some(it) = of(t) else { fail NotFound {} }
+        r.at = space.v3(t.x, r.at.y, t.z + it.round + 1.3)
+        r.going = space.v3(0.0, 0.0, -speed)
+        let hard: f32 = 0.0
+        for _ in 0..90 {
+            r.step(flat, hands.Meaning {})
+            hard = hard.max(quiet(l, mut r, trail.Near { along: 0.0, side: 30.0 }))
+        }
+        assert hard > 1.0
+        assert (r.falls > 0) == falls
+        // Nobody gets through what does not move.
+        if kind != life.PINE { assert r.at.z > t.z }
+    }
+    // Along the trail, out to its very edges, and where riders are put back, there is nothing to hit.
+    let bad: u64 = 0
+    let s: f32 = 0.0
+    while s < l.trail.length() {
+        let p = l.trail.at(s)
+        let b = l.trail.back(s)
+        for (q, side) in [(p, 0.0f32), (p, p.wide * 0.5), (p, -p.wide * 0.5), (b, 0.0f32)] {
+            let r = ride.Ride.new(l, ride.Place { x: q.x - q.hz * side, z: q.z + q.hx * side, heading: q.hx.atan2(-q.hz), speed: 5.0 }, 5)
+            // Asked as if it were far off the trail, so that every square is looked at.
+            if quiet(l, mut r, trail.Near { along: s, side: 30.0 }) > 0.0 { bad += 1 }
+        }
+        s += 3.0
+    }
+    assert bad == 0
+}

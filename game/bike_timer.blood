@@ -1,0 +1,291 @@
+// The race on the bars: on the left a tin card with the place, on the right a rally timer whose digits stand on drums, with a flag that rolls up to say how you stand against your
+// best. Both sit low and far out, where they leave the way ahead free. Solids are measured as in bike_saddle, the card and the flag around their own middles.
+namespace bike_timer
+
+// What a surface is made of, after those of bike_saddle.
+pub const TIN: u32 = 12
+pub const CRACKLE: u32 = 13
+pub const DRUMS: u32 = 14
+pub const FLAG: u32 = 15
+
+const X: space.V3 = space.RIGHT
+const Z: space.V3 = space.V3 { x: 0.0, y: 0.0, z: 1.0 }
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The middles of card and timer, and half their sizes.
+const PLATE: space.V3 = space.V3 { x: -0.240, y: 0.052, z: 0.018 }
+pub const PLATE_HALF: (f32, f32) = (0.066, 0.060)
+pub const TIMER: space.V3 = space.V3 { x: 0.212, y: 0.026, z: 0.049 }
+pub const HALF: space.V3 = space.V3 { x: 0.1035, y: 0.0625, z: 0.0150 }
+/// Each looks at the rider: `x` to the right, `y` up and `z` toward the eyes.
+fn plate_turn() -> space.Turn { space.turn(X, -0.66).after(space.turn(space.UP, 0.13)) }
+pub fn timer_turn() -> space.Turn { space.turn(X, -0.66).after(space.turn(space.UP, -0.13)) }
+
+/// The windows: how high their middles are and half their sizes. And the drums behind them: how thick, and how far their front lies behind the front of the box. The flag lies deeper.
+const TIME: (f32, f32, f32) = (0.0225, 0.0900, 0.0305)
+pub const SPLIT: (f32, f32, f32) = (-0.0365, 0.0900, 0.0185)
+const BIG: f32 = 0.0880
+pub const SMALL: f32 = 0.0215
+const BEHIND: f32 = 0.0060
+const DEEPER: f32 = 0.0095
+/// Where the digits stand, minutes to tenths, and half the width of a drum.
+const PLACES: [f32; 4] = [-0.0680, -0.0185, 0.0175, 0.0680]
+const DRUM: f32 = 0.0172
+/// Right of this the drum is white.
+pub const TENTHS: f32 = 0.0500
+
+/// The cards hang on a pin by two rings each. Around it they turn over, all the way until they lie behind the others: so high over the middle of a card, so far from its middle are the
+/// rings and their holes, and so far before the one that shows lies one that is about to turn.
+const PIN: f32 = 0.0640
+pub const RINGS: f32 = 0.0340
+pub const HOLES: f32 = 0.0530
+const ON_TOP: f32 = 0.0036
+
+/// A card of tin with round corners and a bead pressed along its edge, a little bent from a fall. Around its middle. Its holes have eyes of brass.
+pub fn card(p: space.V3) -> f32 {
+    let r = 0.022
+    let (x, y) = (std.f32.abs(p.x) - PLATE_HALF.0 + r, std.f32.abs(p.y) - PLATE_HALF.1 + r)
+    let d = std.f32.hypot(std.f32.max(x, 0.0), std.f32.max(y, 0.0)) + std.f32.min(std.f32.max(x, y), 0.0) - r
+    let bead = 0.0011 * std.f32.max(0.0, 1.0 - std.f32.abs(d + 0.0056) / 0.0030)
+    let hole = v(std.f32.abs(p.x) - RINGS, p.y - HOLES, p.z)
+    let sheet = shape.raised(d, p.z - 0.0008 * std.f32.sin(p.x * 38.0 + 1.0) * std.f32.sin(p.y * 31.0), 0.0012 + bead, 0.0008)
+    shape.cut(shape.join(sheet, shape.disk(hole, Z, 0.0056, 0.0021, 0.0008)), shape.disk(hole, Z, 0.0028, 0.01, 0.0002))
+}
+
+/// The two rings of a card, which go round with it.
+pub fn rings(p: space.V3) -> f32 { shape.ring(v(std.f32.abs(p.x) - RINGS, p.y - 0.0597, p.z), X, 0.0068, 0.0014) }
+
+/// What holds both: straps around the bar, posts, the pin of the cards with a washer on each side of every ring, and screws and knob of the timer.
+pub fn irons(p: space.V3) -> f32 {
+    let q = shape.seen_from(p, PLATE, plate_turn())
+    let pin = shape.stick(q, v(-0.0470, PIN, 0.0), v(0.0735, PIN, 0.0), 0.0027)
+    let washers = shape.disk(v(std.f32.abs(std.f32.abs(q.x) - RINGS) - 0.0048, q.y - PIN, q.z), X, 0.0064, 0.0011, 0.0005)
+    let nut = shape.disk(q.minus(v(-0.0470, PIN, 0.0)), X, 0.0052, 0.0026, 0.0010)
+    let k = shape.seen_from(p, TIMER, timer_turn())
+    let head = v(std.f32.abs(k.x) - 0.0988, k.y + 0.0130, k.z - HALF.z)
+    let screws = shape.cut(shape.disk(head, Z, 0.0037, 0.0017, 0.0009), shape.block(head.minus(v(0.0, 0.0, 0.0017)), v(0.0045, 0.0007, 0.0011), 0.0001))
+    // The knob that winds it, on the right side.
+    let knob = shape.disk(k.minus(v(0.1100, 0.0240, 0.0)), X, 0.0110 + 0.0005 * std.f32.sin(std.f32.atan2(k.y - 0.024, k.z) * 22.0), 0.0050, 0.0015)
+    shape.join(shape.join(shape.join(pin, washers), nut), shape.join(shape.join(screws, knob), posts(p)))
+}
+
+fn posts(p: space.V3) -> f32 {
+    let best: f32 = 1.0
+    for (x, to) in [(-0.168f32, PLATE.plus(plate_turn().apply(v(0.0735, PIN, 0.0)))), (0.164f32, v(0.164, 0.032, 0.018)), (0.198f32, v(0.198, 0.032, 0.018))] {
+        best = std.f32.min(best, shape.stick(p, v(x, 0.010, 0.007), to, 0.0048))
+        best = std.f32.min(best, shape.disk(p.minus(v(x, 0.002, 0.007)), X, 0.0205, 0.0060, 0.0020))
+    }
+    best
+}
+
+/// The box of the timer with its two windows.
+pub fn box(p: space.V3) -> f32 {
+    let q = shape.seen_from(p, TIMER, timer_turn())
+    // Behind, it is round where the flag's drum turns.
+    let d = shape.join(shape.block(q, HALF, 0.0070), shape.disk(q.minus(v(0.0, SPLIT.0, HALF.z - DEEPER - SMALL)), X, SMALL + 0.0025, HALF.x - 0.0010, 0.0020))
+    // The flag's window goes down to where its color ends.
+    for (at, deep) in [(TIME, 0.0140f32), (SPLIT, 0.0220f32)] { d = shape.cut(d, shape.block(q.minus(v(0.0, at.0, HALF.z)), v(at.1, at.2, deep), 0.0035)) }
+    d
+}
+
+/// A round lip of metal about each window.
+pub fn lips(p: space.V3) -> f32 {
+    let q = shape.seen_from(p, TIMER, timer_turn())
+    let best: f32 = 1.0
+    for (y, w, h) in [TIME, SPLIT] {
+        let e = q.minus(v(0.0, y, HALF.z))
+        best = std.f32.min(best, shape.cut(shape.block(e, v(w + 0.0046, h + 0.0046, 0.0027), 0.0025), shape.block(e, v(w, h, 0.01), 0.0035)))
+    }
+    best
+}
+
+/// The digits' drums, and between them what holds the colon and the point.
+pub fn drums(p: space.V3) -> f32 {
+    let q = shape.seen_from(p, TIMER, timer_turn())
+    let c = q.minus(v(0.0, TIME.0, HALF.z - BEHIND - BIG))
+    let best = shape.disk(c.minus(v(0.0, 0.0, -0.0022)), X, BIG, 0.0980, 0.0002)
+    for x in PLACES { best = std.f32.min(best, shape.disk(c.minus(v(x, 0.0, 0.0)), X, BIG, DRUM, 0.0010)) }
+    shape.both(best, shape.block(q.minus(v(0.0, TIME.0, 0.0)), v(0.0940, 0.0345, 0.0140), 0.0))
+}
+
+/// The flag, lying around zero so that it can turn.
+pub fn flag(p: space.V3) -> f32 { shape.disk(p, X, SMALL, 0.0930, 0.0008) }
+
+/// Card and timer as plain blocks, for the light they keep from everything around them.
+pub fn near(p: space.V3) -> f32 {
+    shape.join(shape.block(shape.seen_from(p, TIMER, timer_turn()), HALF, 0.0070), shape.block(shape.seen_from(p, PLATE, plate_turn()), v(PLATE_HALF.0, PLATE_HALF.1, 0.0040), 0.0010))
+}
+
+/// The corners of the card and of the front of the timer, on the bars.
+pub fn corners() -> [space.V3; 8] {
+    let (a, b) = (PLATE_HALF, HALF)
+    [
+        on_card(-a.0, -a.1), on_card(a.0, -a.1), on_card(-a.0, a.1), on_card(a.0, a.1)
+        on_timer(-b.x, -b.y), on_timer(b.x, -b.y), on_timer(-b.x, b.y), on_timer(b.x, b.y)
+    ]
+}
+
+fn on_card(x: f32, y: f32) -> space.V3 { PLATE.plus(plate_turn().apply(v(x, y, 0.0))) }
+fn on_timer(x: f32, y: f32) -> space.V3 { TIMER.plus(timer_turn().apply(v(x, y, HALF.z))) }
+
+/// Whether the card or the timer lies in the way of a look from `eye` toward `way`, on the bars.
+pub fn hides(eye: space.V3, way: space.V3) -> bool {
+    let (a, b) = (plate_turn().back().apply(eye.minus(PLATE)), plate_turn().back().apply(way))
+    let on = a.along(b, -a.z / b.z)
+    if std.f32.abs(on.x) < PLATE_HALF.0 && std.f32.abs(on.y) < PLATE_HALF.1 { return true }
+    a = timer_turn().back().apply(eye.minus(TIMER))
+    b = timer_turn().back().apply(way)
+    for z in [HALF.z, -HALF.z] {
+        on = a.along(b, (z - a.z) / b.z)
+        if std.f32.abs(on.x) < HALF.x && std.f32.abs(on.y) < HALF.y { return true }
+    }
+    false
+}
+
+/// What the race says to card and timer.
+@derive(Copy)
+pub struct Shows {
+    /// Your place, the one before it, and the seconds since it changed.
+    pub place: u32
+    pub before: u32
+    pub age: f32
+    /// The time in steps.
+    pub time: u32
+    /// How far behind your best, in steps, and how far the flag has rolled up, 0 to 1.
+    pub split: i32
+    pub up: f32
+}
+
+pub fn shows(r: race.Race) -> Shows {
+    let age = r.split_age.to_f32() * ride.STEP
+    Shows {
+        place: r.place, before: r.place_before, age: since(r).to_f32() * ride.STEP, time: if r.phase is .Done { r.time - r.time % 12 } else { r.time }, split: r.split
+        up: if r.has_split && r.phase is .Riding { std.f32.smoothstep(0.0, 0.25, age) * (1.0 - std.f32.smoothstep(3.1, 3.5, age)) } else { 0.0 }
+    }
+}
+
+/// How long a card takes to turn over, in seconds, and the part of that after which it lies and rattles once.
+const TURNS: f32 = race.TURNS.to_f32() * ride.STEP
+const LIES: f32 = 0.76
+
+/// Whether a card comes to lie in this step.
+pub fn claps(r: race.Race) -> bool { r.place != r.place_before && since(r) == (TURNS * LIES / ride.STEP).to_u32() }
+
+/// Steps since the place changed.
+fn since(r: race.Race) -> u32 { r.place_age + if r.phase is .Done { r.clock } else { 0 } }
+
+/// The card that shows, and the one that turns if there is one: the number on it, and how far it has gone around the pin, from 0 before the others to once around, behind them. When you
+/// pass somebody your card goes up, over, and folds down behind the others, and leaves the better one. When somebody passes you the old one comes back the same way.
+fn cards(s: Shows) -> (u32, Option<(u32, f32)>) {
+    let t = std.f32.clamp(s.age / TURNS, 0.0, 1.0)
+    if t >= 1.0 || s.place == s.before { return (s.place, .None) }
+    // It leaves slowly and comes down fast.
+    let rattle = if t > LIES { 0.22 * std.f32.sin((t - LIES) / (1.0 - LIES) * std.f32.PI) } else { 0.0 }
+    let over = std.f32.TAU * std.f32.pow(std.f32.min(1.0, t / LIES), 1.3) - rattle
+    if s.place < s.before { (s.place, .Some((s.before, over))) } else { (s.before, .Some((s.place, std.f32.TAU - over))) }
+}
+
+/// Where a card's middle is on the bars, and how it is turned. `turned` is how far it has gone around the pin. It begins before the card that shows and ends behind it.
+fn card_place(turned: f32) -> (space.V3, space.Turn) { hung(turned, ON_TOP * std.f32.cos(turned * 0.5)) }
+
+fn hung(turned: f32, before: f32) -> (space.V3, space.Turn) {
+    let over = space.turn(X, -turned)
+    let middle = v(0.0, PIN, 0.0).plus(over.apply(v(0.0, -PIN, before)))
+    (PLATE.plus(plate_turn().apply(middle)), plate_turn().after(over))
+}
+
+/// The places of all cards for the one who draws them: the one that shows, one of those behind it, and the one that turns, if there is one.
+pub fn card_places(s: Shows) -> [(bool, space.V3, space.Turn); 3] {
+    let (a, b) = (hung(0.0, 0.0), card_place(std.f32.TAU))
+    let (there, c) = if cards(s).1 is .Some((_, turned)) { (true, card_place(turned)) } else { (false, a) }
+    [(true, a.0, a.1), (true, b.0, b.1), (there, c.0, c.1)]
+}
+
+/// Where the flag is and how it is turned, on the bars. At rest its dark enamel looks out, with the name of the towers, then the white one when you are ahead and the red one when you are behind.
+pub fn flag_place(s: Shows) -> (space.V3, space.Turn) {
+    let at = TIMER.plus(timer_turn().apply(v(0.0, SPLIT.0, HALF.z - DEEPER - SMALL)))
+    (at, timer_turn().after(space.turn(X, s.up * std.f32.TAU / 3.0 * side(s))))
+}
+
+fn side(s: Shows) -> f32 { if s.split < 0 { -1.0 } else { 1.0 } }
+
+const BLACK: [f32; 3] = [0.012, 0.011, 0.011]
+const IVORY: [f32; 3] = [0.80, 0.76, 0.66]
+/// What is cut into the enamel of the resting flag, dull from years of dust.
+pub const BRASS: [f32; 3] = [0.265, 0.205, 0.105]
+/// How high the numbers are: on the card, on the drums and on the flag.
+const NUMBER: f32 = 0.0840
+const DIGIT: f32 = 0.0490
+const WORDS: f32 = 0.0265
+const NAME: f32 = 0.0135
+
+/// A spot to write on something that is at `on`, turned by `way`, on bars that are at `at`, turned by `t`.
+fn spot(at: space.V3, t: space.Turn, on: space.V3, way: space.Turn) -> ink.Spot {
+    let turned = t.after(way)
+    ink.Spot { at: at.plus(t.apply(on)), right: turned.apply(X), up: turned.apply(space.UP) }
+}
+
+/// The front of a drum `r` thick, turned up by `a`, where letters `high` have their middle. They end at the edges of the drum's window: what is painted farther round is behind the
+/// front of the box, or would stand out over it.
+fn on_drum(at: space.V3, t: space.Turn, x: f32, window: (f32, f32, f32), deep: f32, r: f32, a: f32, high: f32) -> ink.Spot {
+    let around = timer_turn().after(space.turn(X, -a))
+    let axle = TIMER.plus(timer_turn().apply(v(x, window.0, HALF.z - deep - r)))
+    let (sn, cs) = std.f32.sin_cos(a)
+    let middle = high * 0.5 - r * sn / cs
+    ink.Spot { from: middle - window.2 / cs, to: middle + window.2 / cs, ..spot(at, t, axle.plus(around.apply(v(0.0, -high * 0.5, r + 0.0003))), around) }
+}
+
+/// How far a drum has turned on the way to its next digit, 0 to 1, when so much of the last tenth is over. It stands still as long as it can and then snaps over. The last one is
+/// the quickest: in twelve steps it stands for eleven.
+fn turned(over: f32, last: bool) -> f32 { std.f32.smoothstep(if last { 0.86 } else { 0.72 }, 1.0, over) }
+
+fn pen(high: f32, color: [f32; 3]) -> ink.Pen { ink.Pen { high, color, stretch: 0.74 } }
+
+/// A number on a card that hangs at `on`.
+fn number_on(mut k: ink.Ink, n: u32, on: (space.V3, space.Turn), at: space.V3, t: space.Turn) {
+    let _ = k.write(ink.BIKE, ink.number(n), spot(at, t, on.0.plus(on.1.apply(v(0.0, -NUMBER * 0.5 - 0.0030, 0.0024))), on.1), ink.Pen { high: NUMBER, color: BLACK }, 0.5)
+}
+
+/// Writes the numbers, and the name of the place. `at` and `t` are where the bars are, from the eye.
+pub fn write(mut k: ink.Ink, s: Shows, at: space.V3, t: space.Turn, name: str) {
+    let (number, turns) = cards(s)
+    number_on(mut k, number, hung(0.0, 0.0), at, t)
+    if turns is .Some((n, turned)) { number_on(mut k, n, card_place(turned), at, t) }
+    // Each drum rolls on while the one after it goes from 9 to 0.
+    let tenths = s.time.to_f32() / 12.0
+    let whole = std.f32.floor(tenths)
+    let n = whole.to_u32()
+    let digits: [(u32, u32, bool); 4] = [(n / 600 % 10, 10, n % 600 == 599), (n / 100 % 6, 6, n % 100 == 99), (n / 10 % 10, 10, n % 10 == 9), (n % 10, 10, true)]
+    for i in 0..4 {
+        let (digit, many, moves) = digits[i]
+        let p = pen(DIGIT, if i == 3 { BLACK } else { IVORY })
+        let a = if moves { turned(tenths - whole, i == 3) * std.f32.TAU / 10.0 } else { 0.0 }
+        let _ = k.write(ink.BIKE, ink.number(digit), on_drum(at, t, PLACES[i], TIME, BEHIND, BIG, a, DIGIT), p, 0.5)
+        if a > 0.0 { let _ = k.write(ink.BIKE, ink.number((digit + 1) % many), on_drum(at, t, PLACES[i], TIME, BEHIND, BIG, a - std.f32.TAU / 10.0, DIGIT), p, 0.5) }
+    }
+    let colon = type.EMPTY
+    colon.sign(type.COLON)
+    let _ = k.write(ink.BIKE, colon, on_drum(at, t, (PLACES[0] + PLACES[1]) * 0.5, TIME, BEHIND, BIG, 0.0, DIGIT * 0.75), pen(DIGIT * 0.75, IVORY), 0.5)
+    let _ = k.write(ink.BIKE, ink.words("."), on_drum(at, t, (PLACES[2] + PLACES[3]) * 0.5, TIME, BEHIND, BIG, 0.0, DIGIT), pen(DIGIT * 0.75, IVORY), 0.5)
+    // The name on the resting side of the flag goes out of sight as the flag rolls up.
+    let away = -s.up * std.f32.TAU / 3.0 * side(s)
+    if std.f32.abs(away) < 0.9 { let _ = k.write(ink.BIKE, ink.words(name), on_drum(at, t, 0.0, SPLIT, DEEPER, SMALL, away, NAME), ink.Pen { high: NAME, color: BRASS, apart: 0.05 }, 0.5) }
+    let a = (1.0 - s.up) * std.f32.TAU / 3.0 * side(s)
+    if s.up <= 0.0 || std.f32.abs(a) > 0.9 { return }
+    let l = difference(s)
+    let p = pen(WORDS, if s.split < 0 { BLACK } else { IVORY })
+    p.high *= std.f32.min(1.0, (SPLIT.1 * 2.0 - 0.012) / k.wide(l, p))
+    let _ = k.write(ink.BIKE, l, on_drum(at, t, 0.0, SPLIT, DEEPER, SMALL, a, p.high), p, 0.5)
+}
+
+/// What the flag says on the bars and under the chase plate.
+pub fn difference(s: Shows) -> type.Line {
+    let l = type.EMPTY
+    if std.i32.abs(s.split) < 6 { l.text("Level") } else {
+        ink.seconds(mut l, s.split)
+        l.text(if s.split < 0 { " ahead" } else { " behind" })
+    }
+    l
+}

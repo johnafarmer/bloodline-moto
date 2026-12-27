@@ -1,0 +1,67 @@
+namespace music
+
+test "the count, impacts and the pause leave room for the bike, and the finish fades to silence" {
+    let r = race.new()
+    let m = Mix {}
+    let t = place.song(.Utah)
+    assert m.song(t, r, false, 6).take == 0
+    r.count()
+    let count = m.song(t, r, false, 6)
+    assert count.take == 0 && count.loud == 0.0
+    r.phase = .Riding
+    let loud = m.song(t, r, false, 6).loud
+    assert loud > count.loud && m.song(t, r, false, 0).loud == 0.0
+    for hit in [ride.SAID_LAND, ride.SAID_FALL, ride.SAID_THUD] {
+        m.step(r.phase, hit)
+        assert m.song(t, r, false, 6).loud < loud
+        for _ in 0..RECOVER { m.step(r.phase, 0) }
+        assert m.song(t, r, false, 6).loud == loud
+    }
+    m.step(r.phase, 0, true)
+    assert m.song(t, r, false, 6).loud < loud
+    for _ in 0..RECOVER { m.step(r.phase, 0, true) }
+    assert m.song(t, r, false, 6).loud == loud
+    let pause = m.song(t, r, true, 6)
+    assert pause.take == 1 && pause.hold == 0.10 && pause.loud == 0.0 && pause.ramp == 0.12
+    assert m.song(t, r, false, 0).hold == 0.0
+    r.phase = .Done
+    r.clock = 120
+    let half = m.song(t, r, false, 6)
+    assert half.loud > 0.0 && half.loud < loud
+    r.clock = 240
+    assert m.song(t, r, false, 6).take == 0
+    r.count()
+    assert m.song(t, r, false, 6).take == 0
+    r.phase = .Riding
+    assert m.song(t, r, false, 6).take == 2
+}
+
+test "each step above silence adds the same number of decibels" {
+    let r = race.new()
+    r.count()
+    r.phase = .Riding
+    let m = Mix {}
+    let t = place.song(.Dolomites)
+    let last = m.song(t, r, false, 1).loud
+    assert last > 0.0 && last < 0.3
+    for i in 2..=settings.LOUDEST {
+        let next = m.song(t, r, false, i).loud
+        assert (next / last - 1.14815).abs() < 0.0001
+        last = next
+    }
+    assert last == 1.0
+}
+
+test "the sum bends loud peaks together, silent music passes each bit straight through" {
+    let m = Mixer { l: channel(48000.0), r: channel(48000.0) }
+    let l: [f32; 4] = [0.86, -0.86, 0.75, -0.0]
+    let r: [f32; 4] = [0.43, -0.43, -0.83, 0.0]
+    let (a, b) = (l, r)
+    m.add(mut l, mut r, [1.0, -1.0], [0.5, -0.5])
+    assert l[0] > 0.8 && l[0] < 0.86 && l[1] < -0.8 && l[1] > -0.86
+    assert r[0] == l[0] * 0.5 && r[1] == l[1] * 0.5
+    let silence: [f32; 4] = [0.0; 4]
+    m.add(mut a, mut b, silence, silence)
+    assert a[0] == 0.86 && a[1] == -0.86 && a[2] == 0.75 && a[3].to_bits() == l[3].to_bits()
+    assert b[0] == 0.43 && b[1] == -0.43 && b[2] == -0.83 && b[3].to_bits() == r[3].to_bits()
+}

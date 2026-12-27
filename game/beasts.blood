@@ -1,0 +1,380 @@
+// Sheep, people, marmots and birds, drawn. Each kind is one solid made once in a few sizes of detail, cut into a few parts that swing around a joint, and placed many times. `beasts_sheep.blood`,
+// `beasts_people.blood` and `beasts_solid.blood` have the shapes, `beasts_paint.blood` the movements and the paint.
+namespace beasts
+
+const SOLID: u32 = 500
+const DARK: u32 = 501
+const MESH: u32 = 500
+const BUFFERS: u32 = 5000
+const PLACED: u32 = 5060
+
+/// The four builds of sheep come first, in the order of the breeds of the place and of `flock.Sheep.build`.
+const SHEEP: u64 = 0
+const FAMILY: u64 = 4
+const HIKER: u64 = 5
+const MARMOT: u64 = 6
+const BIRD: u64 = 7
+const KINDS: u64 = 8
+/// Near, farther and far, and how many meters away each of them ends, for each kind. Beyond the last nobody is drawn. The first two of a sheep are one mesh with more or less wool.
+const SIZES: u64 = 3
+const SHEEP_ENDS: [f32; 3] = [LESS_WOOL, NO_WOOL, 900.0]
+const PEOPLE_END: [f32; 3] = [15.0, 40.0, 700.0]
+const ENDS: [[f32; 3]; 8] = [SHEEP_ENDS, SHEEP_ENDS, SHEEP_ENDS, SHEEP_ENDS, PEOPLE_END, PEOPLE_END, [130.0, 130.0, 130.0], [420.0, 420.0, 420.0]]
+const RING: f32 = 2.0
+const ROUGH: [f32; 3] = [1.0, 1.5, 2.3]
+
+// What a part is made of.
+const WOOL: u32 = 0
+const FACE: u32 = 1
+const HOOF: u32 = 2
+const SHIRT: u32 = 3
+const SHORTS: u32 = 4
+const SKIN: u32 = 5
+const LEATHER: u32 = 6
+const PACK: u32 = 7
+const FUR: u32 = 8
+const FEATHER: u32 = 9
+const HAIR: u32 = 10
+const LOCK: u32 = 11
+const HORN: u32 = 12
+const BELL: u32 = 13
+const STRAW: u32 = 14
+const SHOE: u32 = 15
+
+// How a part moves, in the fourth number of its joint.
+const STIFF: f32 = 0.0
+const STRIDE: f32 = 1.0
+const OTHER_STRIDE: f32 = 2.0
+const NODS: f32 = 3.0
+const WAVES: f32 = 4.0
+const LEFT_WING: f32 = 5.0
+const RIGHT_WING: f32 = 6.0
+/// A head that is bigger on a child.
+const GROWS: f32 = 7.0
+/// Whoever is smaller than this is one.
+const CHILD: f32 = 0.8
+/// What the third number of a person has more than an animal's, to tell them apart. For a person it is how far the chest is turned.
+const PERSON: f32 = 20.0
+const WAVES_TOO: f32 = 8.0
+/// The lower arms and the hands, right and left. They hang on the arm before them.
+const BENDS: f32 = 9.0
+const BENDS_TOO: f32 = 10.0
+const SHAKES: f32 = 11.0
+const SHAKES_TOO: f32 = 12.0
+/// A tail, and an ear, which hangs on the head.
+const WAGS: f32 = 13.0
+const FLICKS: f32 = 14.0
+/// The most parts a kind has.
+const PARTS: u64 = 10
+
+/// Where each part of a kind hangs, and how it moves.
+const PLAIN: [f32; 4] = [0.0, 0.0, 0.0, STIFF]
+const BODY: [[f32; 4]; 10] = [
+    PLAIN, [0.0, 1.47, 0.0, GROWS], [-0.09, 0.86, 0.0, STRIDE], [0.09, 0.86, 0.0, OTHER_STRIDE], [-0.185, 1.385, 0.0, WAVES_TOO], [0.185, 1.385, 0.0, WAVES], [-0.262, 1.12, 0.015, BENDS_TOO], [0.262, 1.12, 0.015, BENDS],
+    [-0.275, 0.90, -0.055, SHAKES_TOO], [0.275, 0.90, -0.055, SHAKES],
+]
+const MARMOTS: [[f32; 4]; 10] = [PLAIN, [0.0, 0.36, 0.0, NODS], PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN]
+const BIRDS: [[f32; 4]; 10] = [PLAIN, [-0.03, 0.0, 0.0, LEFT_WING], [0.03, 0.0, 0.0, RIGHT_WING], PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN]
+/// Sets of four numbers that go along with a draw: the joints, and three about the build.
+const TOLD: u64 = 13
+
+fn told(breeds: [Breed], kind: u64) -> [f32; 52] {
+    let push: [f32; 52] = [0.0; 52]
+    let joints = if kind < FAMILY { breeds[kind].joints() } else if kind < MARMOT { BODY } else if kind == MARMOT { MARMOTS } else { BIRDS }
+    for i in 0..PARTS { for j in 0..4u64 { push[i * 4 + j] = joints[i][j] } }
+    let rest: [f32; 12] = [0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if kind < FAMILY {
+        let b = breeds[kind]
+        rest = [b.poll.x, b.poll.y, b.poll.z, b.head, b.lock * 0.30, b.belly, b.back, b.root.z, b.long, if b.lock > 0.06 { 0.76 } else { 0.82 }, 0.0, if b.wild { 1.0 } else { 0.0 }]
+    }
+    for i in 0..12u64 { push[PARTS * 4 + i] = rest[i] }
+    push
+}
+
+/// How much of a round a foot stands: more than half when walking, less and less when running. The program says the same.
+fn stands(wide: f32) -> f32 { std.f32.lerp(0.56, 0.30, std.f32.smoothstep(0.30, 0.60, wide)) }
+
+/// How far through their round the legs go for every meter, in radians, so that a foot on the ground stays where it is. `wide` is how far a leg `long` meters long swings to each side.
+pub fn paces(wide: f32, long: f32) -> f32 { std.f32.PI * stands(wide) / (long * std.f32.sin(wide)) }
+
+const EACH: u64 = 20
+/// Room for everybody there is.
+const MOST: u64 = 288
+
+pub struct Beasts {
+    breeds: [Breed; 4]
+    faces: Vec<u32>
+    /// Those of each build of sheep without its wool.
+    plain: [u32; 4]
+    rows: Vec<f32>
+    /// Where each size of each kind begins in the rows, and how many there are now.
+    from: [u32; 24]
+    many: [u32; 24]
+    /// Where each group of `group` ends in them, counted from there, and room to put them in that order.
+    ends: [[u32; 8]; 24]
+    order: Vec<f32>
+}
+
+pub fn blank() -> Beasts { Beasts { breeds: BREEDS, faces: [0 for _ in 0..KINDS * SIZES], plain: [0; 4], rows: Vec.with_capacity<f32>(MOST * EACH), from: [0; 24], many: [0; 24], ends: [[0; 8]; 24], order: Vec.with_capacity<f32>(MOST * EACH) } }
+
+fn lay_out(mesh: u32, buffer: u32) needs { stage.Card } {
+    let l = stage.Layout.new()
+    l.corner(0, buffer, 3, stage.F32, 24, 0)
+    l.corner(1, buffer, 4, stage.TENS, 24, 12)
+    l.corner(2, buffer, 4, stage.U8, 24, 16)
+    l.corner(3, buffer, 4, stage.TENS, 24, 20)
+    for n in 0..5u32 { l.each(4 + n, PLACED, 4, stage.F32, (EACH * 4).to_u32(), n * 16) }
+    l.make(mesh, buffer + 1)
+}
+
+/// What `warm` needs, before anybody is made.
+pub fn begin() needs { stage.Card } {
+    stage.Card.room(PLACED, stage.VERTICES, (MOST * EACH * 4).to_u32())
+    lay_out(MESH, BUFFERS)
+}
+
+/// Makes every kind in every size, once. `breeds` are those of the place.
+pub fn make(mut b: Beasts, breeds: [Breed; 4], lizards: bool) needs { stage.Card } {
+    b.breeds = breeds
+    for kind in 0..KINDS {
+        for size in 0..SIZES {
+            let k = kind * SIZES + size
+            // The same mesh again, or nobody ever so far away.
+            if size == 1 && kind < FAMILY || size > 0 && ENDS[kind][size] <= ENDS[kind][size - 1] { continue }
+            let m = Making { corners: [], faces: [], bench: shape.Bench.new(), rough: ROUGH[size], only: 0 }
+            let plain = build(mut m, breeds, kind, lizards)
+            let i = k.to_u32()
+            stage.Card.words(BUFFERS + i * 2, stage.VERTICES, m.corners)
+            stage.Card.words(BUFFERS + i * 2 + 1, stage.FACES, m.faces)
+            b.faces[k] = m.faces.len().to_u32()
+            if size == 0 && kind < FAMILY {
+                b.plain[kind] = plain
+                b.faces[k + 1] = if breeds[kind].wild { plain } else { plain + ((m.faces.len() - plain.to_u64()) / LOCK_FACES * 2 / 5).to_u32() * LOCK_FACES.to_u32() }
+            }
+            for same in 0..if size == 0 && kind < FAMILY { 2u32 } else { 1u32 } {
+                lay_out(MESH + i + same, BUFFERS + i * 2)
+            }
+        }
+    }
+}
+
+/// Where one of them is, how it moves, and how it looks: four numbers each. `own` is how far the head is turned, its luck from 0 to 1, and two marks that `beasts_paint` reads. `beside` is where the two
+/// nearest others stand, x and z from the eye.
+fn Beasts.put(mut b: Beasts, at: space.V3, heading: f32, stride: f32, wide: f32, nod: f32, wave: f32, tint: [f32; 3], size: f32, own: [f32; 4], beside: [f32; 4]) {
+    if b.rows.len() + EACH > MOST * EACH { return }
+    for x in [at.x, at.y, at.z, heading, stride, wide, nod, wave, tint[0], tint[1], tint[2], size, own[0], own[1], own[2], own[3], beside[0], beside[1], beside[2], beside[3]] { b.rows.push(x) }
+}
+
+const ALONE: [f32; 4] = [9999.0, 9999.0, 9999.0, 9999.0]
+
+/// Where the two nearest others of a flock stand, as `Beasts.put` wants it. Beside them the wool lies in their shade.
+fn beside(f: flock.Flock, i: u64, eye: space.V3, between: f32) -> [f32; 4] {
+    let (first, second) = (2.0f32, 2.0f32)
+    let near = ALONE
+    let at = f.all[i].at
+    for j in 0..f.all.len() {
+        if j == i { continue }
+        let o = f.all[j]
+        let far = std.f32.hypot(o.at.x - at.x, o.at.z - at.z)
+        if far >= second { continue }
+        let p = o.was.toward(o.at, between).minus(eye)
+        if far < first {
+            second = first
+            first = far
+            near = [p.x, p.z, near[0], near[1]]
+        } else {
+            second = far
+            near = [near[0], near[1], p.x, p.z]
+        }
+    }
+    near
+}
+
+/// Fleeces: cream, yellowish, pale, gray and dirty.
+const FLEECES: [[f32; 3]; 6] = [[0.60, 0.51, 0.36], [0.58, 0.465, 0.285], [0.64, 0.565, 0.43], [0.42, 0.385, 0.33], [0.62, 0.52, 0.37], [0.50, 0.41, 0.28]]
+
+/// How one sheep looks: its color, and its luck, the paint on it (0 none, 1 red, 2 blue) and how dark its face is, with 2 more for the one with the bell.
+fn coat(i: u64, luck: u32, kind: u64) -> ([f32; 3], f32, f32, f32) {
+    let own = ((luck >> 4) % 251).to_f32() / 251.0
+    let shade = 0.90 + 0.18 * ((luck >> 9) % 16).to_f32() / 15.0
+    let c = if kind == 2 { [0.66f32, 0.575f32, 0.44f32] } else { FLEECES[((luck >> 13) % 6).to_u64()] }
+    // A black one here and there.
+    let black = i % 29 == 17
+    let tint = if black { [0.075f32, 0.056f32, 0.045f32] } else { [c[0] * shade, c[1] * shade, c[2] * shade] }
+    let paint = if black || kind == 2 || i % 7 != 3 { 0.0f32 } else if i % 2 == 0 { 1.0f32 } else { 2.0f32 }
+    let dark = if black || i % 4 == 1 { 1.0f32 } else if i % 9 == 4 { 0.45f32 } else { 0.0f32 }
+    (tint, own, paint, dark + (if i % 31 == 12 { 2.0f32 } else { 0.0f32 }))
+}
+
+/// Shirts: mostly white, some red and blue.
+const SHIRTS: [[f32; 3]; 7] = [[0.70, 0.68, 0.64], [0.66, 0.655, 0.65], [0.34, 0.030, 0.030], [0.72, 0.695, 0.66], [0.060, 0.115, 0.240], [0.62, 0.60, 0.545], [0.36, 0.47, 0.58]]
+
+/// Whether somebody has long hair, a straw hat, or neither.
+fn wears(seed: u32) -> f32 { let n = seed / 11 % 5; if n < 2 { LONG_HAIR.to_f32() } else if n == 2 { STRAW_HAT.to_f32() } else { 0.0 } }
+
+/// Who throws shade close by, and who is seen in which pass, in an order in which every pass draws one run of them: 0 throws only the wider shade, 1 throws shade close by and is out of the picture,
+/// 2 is close by, 3 near, 4 where the near pass and the far one meet, 5 far, 6 so far that no shade of it is seen, 7 is not seen at all.
+fn group(at: space.V3, seen: land_tiles.View, both: f32) -> u64 {
+    let far = at.long()
+    if !seen.sees(at.plus(seen.eye), 2.6) { return if far < CLOSE { 1 } else if far < WIDER { 0 } else { 7 } }
+    if far < CLOSE { 2 } else if far < light.FAR_BEGINS - 3.0 { 3 } else if far < both { 4 } else if far < WIDER { 5 } else { 6 }
+}
+/// How far the wider shade reaches from the eye, with some room for shadows that fall into it.
+const WIDER: f32 = 430.0
+/// Farther away than this nobody's shade falls into the nearest picture of it.
+const CLOSE: f32 = 62.0
+
+/// All of kind and size `i` have been put since `before`. Each group keeps its order.
+fn Beasts.count(mut b: Beasts, i: u64, before: u64, s: light.Seen) {
+    let many = (b.rows.len() - before) / EACH
+    b.from[i] = (before / EACH).to_u32()
+    b.many[i] = many.to_u32()
+    if many == 0 { return }
+    let up = (s.high * 0.5).tan()
+    let (seen, both) = (land_tiles.view_of(s, 0.0, 1.0e6), light.NEAR_ENDS * (1.0 + up * up * (1.0 + s.across * s.across)).sqrt() + 3.0)
+    b.order.clear()
+    for g in 0..8u64 {
+        for n in 0..many {
+            let at = before + n * EACH
+            if group(space.v3(b.rows[at], b.rows[at + 1], b.rows[at + 2]), seen, both) == g { for k in 0..EACH { b.order.push(b.rows[at + k]) } }
+        }
+        b.ends[i][g] = (b.order.len() / EACH).to_u32()
+    }
+    for k in 0..b.order.len() { b.rows[before + k] = b.order[k] }
+}
+
+/// Whether something so far away is drawn in this size.
+/// The last size always ends where nobody is seen any more.
+fn fits(far: f32, size: u64, kind: u64, away: f32 = 1.0) -> bool { (if size + 1 == SIZES { far } else { far * away }) < ENDS[kind][size] && (size == 0 || far * away >= ENDS[kind][size - 1]) }
+
+/// Places everybody who can be seen for this picture, `between` the last two steps. Once, before the first pass.
+pub fn place(mut b: Beasts, mut l: stage.List, f: flock.Flock, c: people.Crowd, u: burrow.Burrow, seen: light.Seen, steps: u32, between: f32) {
+    let eye = seen.eye
+    // For a machine that cannot keep up everybody has the shape of somebody farther away.
+    let away: f32 = if seen.plain < pace.PLAINER { 1.0 } else { 2.0 }
+    b.rows.clear()
+    let time = (steps.to_f32() + between) * ride.STEP
+    let ahead = seen.look.apply(space.AHEAD)
+    // Only the nearest bighorn show single guard hairs. A long lens still shows the fine hide farther away.
+    let detail = (seen.high * 6.0).clamp(2.15, 6.8)
+    for k in SHEEP..FAMILY * SIZES {
+        let (kind, size) = (k / SIZES, k % SIZES)
+        let before = b.rows.len()
+        // Up close the nearest come first, two meters at a time: what they hide is never painted.
+        let rings: u64 = if size == 0 { (LESS_WOOL / RING).to_u64() + 1 } else { 1 }
+        for at_ring in 0..rings * f.all.len() {
+            let (ring, i) = (at_ring / f.all.len(), at_ring % f.all.len())
+            let s = f.all[i]
+            if s.build.to_u64() != kind { continue }
+            let at = s.was.toward(s.at, between).minus(eye)
+            let far = at.long()
+            if !fits(far, size, kind, if b.breeds[kind].wild { detail * away } else { away }) || size == 0 && (far / RING).to_u64() != ring { continue }
+            if b.breeds[kind].wild {
+                // Keep those just behind the eye for their shadows.
+                if at.dot(ahead) < -14.0 { continue }
+                let luck = grain.unit(s.coat, 1)
+                let brown: [[f32; 3]; 4] = [[0.52, 0.304, 0.145], [0.46, 0.25, 0.113], [0.64, 0.418, 0.21], [0.416, 0.211, 0.098]]
+                let hide = brown[kind]
+                let scale = 0.88 + 0.36 * luck
+                let nod = -0.07 + 0.042 * (time * 2.4 + i.to_f32()).sin()
+                b.put(at.along(space.UP, -0.008), s.heading, s.leaps, 0.0, nod, s.fold, [hide[0] * scale, hide[1] * scale, hide[2] * scale], s.size, [s.looks, luck, 0.0, 0.0], ALONE)
+                continue
+            }
+            let made = std.f32.hypot(s.speed, std.f32.abs(s.spin) * flock.TURNS_ON)
+            let wide = flock.stride(made) * std.f32.min(made * 12.0, 1.0)
+            let (tint, own, paint, dark) = coat(i, s.coat, kind)
+            b.put(at.along(space.UP, s.up - 0.015), s.heading, s.gait, wide, s.head * -1.62 + 0.05 * std.f32.sin(time * 3.0 + i.to_f32()), s.swings, tint, s.size, [s.looks, own, paint, dark], if size == 0 { beside(f, i, eye, between) } else { ALONE })
+        }
+        b.count(k, before, seen)
+    }
+    for (kind, hiker) in [(FAMILY, false), (HIKER, true)] {
+        for size in 0..SIZES {
+            let before = b.rows.len()
+            for i in 0..c.all.len() {
+                let w = c.all[i]
+                let at = w.was.toward(w.at, between).minus(eye)
+                if w.hiker != hiker || !fits(at.long(), size, kind, away) { continue }
+                // Every shirt is a little different, and shorts, hair and pack follow from it.
+                let own = SHIRTS[(w.seed % 7).to_u64()]
+                let shade = 0.93 + 0.07 * (w.seed / 7 % 16).to_f32() / 16.0
+                b.put(at.along(space.UP, -0.015), w.heading, w.gait, people.stride(w.speed) * std.f32.min((w.speed + std.f32.abs(w.spin) * people.TURNS_ON) * 8.0, 1.0), PERSON + w.twist, w.wave + (if w.both { 2.0 } else { 0.0 }), [own[0] * shade, own[1] * shade, own[2] * shade], w.size, [0.0, (w.seed % 97).to_f32() / 97.0, wears(w.seed), if w.seated { 1.0 } else { 0.0 }], ALONE)
+            }
+            b.count(kind * SIZES + size, before, seen)
+        }
+    }
+    let before = b.rows.len()
+    for i in 0..u.marmots.len() {
+        let m = u.marmots[i]
+        let at = m.at.minus(eye)
+        if at.long() > ENDS[MARMOT][0] || m.up <= 0.01 { continue }
+        b.put(at.along(space.UP, (m.up - 1.0) * 0.55), m.heading + 0.5 * std.f32.sin(time * 0.6 + i.to_f32()), 0.0, 0.0, 0.10 * std.f32.sin(time * 1.7 + i.to_f32()), 0.0, [1.0, 1.0, 1.0], 1.15, [0.0, 0.0, 0.0, 0.0], ALONE)
+    }
+    for a in u.lizards {
+        let age = if a.ran == 0 { 0.0 } else { (steps - a.ran).to_f32() * ride.STEP + between * ride.STEP }
+        if age >= 0.57 || a.path[0].minus(eye).long() > 45.0 { continue }
+        let (at, way, pitch) = a.runs(age)
+        b.put(at.minus(eye), way, age * 96.0, 0.0, pitch, 0.0, [0.26, 0.23, 0.102], 1.0, [0.0, 0.0, 0.0, 1.0], ALONE)
+    }
+    b.count(MARMOT * SIZES, before, seen)
+    before = b.rows.len()
+    for i in 0..u.coveys.len() {
+        let q = u.coveys[i]
+        if q.flew == 0 || q.at.minus(eye).long() > 200.0 { continue }
+        let gone = (steps.to_i32() - q.flew.to_i32()).to_f32() * ride.STEP + between * ride.STEP
+        if gone < 0.0 || gone > burrow.GONE { continue }
+        for n in 0..burrow.EACH {
+            let d = q.bird(n, gone)
+            b.put(d.at.minus(eye), d.heading, d.beat, 0.95 * d.flaps, 0.0, 0.0, [0.16, 0.105, 0.060], 0.62, [0.0, 0.0, 0.0, 0.0], ALONE)
+        }
+    }
+    for i in 0..u.circles.len() {
+        if u.circles[i].0.minus(eye).long() > ENDS[BIRD][0] { continue }
+        let raven = u.ravens
+        for n in 0..(if raven { 2u32 } else { burrow.ROUND }) {
+            let d = burrow.chough(u.circles[i], n + i.to_u32() * 40, time)
+            b.put(d.at.minus(eye), d.heading, d.beat, 0.55 * d.flaps, 0.0, 0.0, [0.012, 0.012, 0.015], if raven { 1.68 } else { 1.05 }, [0.0, 0.0, 0.0, 0.0], ALONE)
+        }
+    }
+    b.count(BIRD * SIZES, before, seen)
+    if b.rows.len() > 0 { l.fill(PLACED, 0, b.rows) }
+}
+
+pub fn draw(b: Beasts, mut l: stage.List, pass: u32) {
+    if pass == light.SUN_WORLD || pass == light.COCKPIT { return }
+    let dark = pass <= light.SUN_MID
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.SOLID })
+    for k in 0..KINDS * SIZES {
+        if b.many[k] == 0 { continue }
+        let (kind, size) = (k / SIZES, k % SIZES)
+        let ends = b.ends[k]
+        let (a, z) = match pass { light.SUN_NEAR => (ends[0], ends[2]), light.SUN_MID => (0u32, ends[5]), light.NEAR => (ends[1], ends[4]), _ => (ends[3], ends[6]) }
+        if z <= a { continue }
+        let (from, many) = (b.from[k] + a, z - a)
+        let push = told(b.breeds, kind)
+        // A point of the wider shade is as big as a head. The plainest shape there is throws it.
+        let plainest = kind * SIZES + SIZES - 1
+        if pass == light.SUN_MID && b.faces[plainest] > 0 {
+            l.draw(DARK, MESH + plainest.to_u32(), 0, b.faces[plainest], from, many, push)
+            continue
+        }
+        let faces = b.faces[k]
+        if dark && kind < FAMILY && size < 2 {
+            // Up close the shade has a ragged edge, from as much wool as a farther one has. Elsewhere the thick body alone throws it.
+            if size == 0 && pass == light.SUN_NEAR { faces = b.faces[k + 1] } else {
+                faces = b.plain[kind]
+                push[PARTS * 4 + 10] = 1.0
+            }
+        }
+        // The wool first, and then what it hides.
+        let plain = if kind < FAMILY && size < 2 { b.plain[kind] } else { 0 }
+        let program = if dark { DARK } else { SOLID }
+        if faces > plain { l.draw(program, MESH + k.to_u32(), plain, faces - plain, from, many, push) }
+        if plain > 0 { l.draw(program, MESH + k.to_u32(), 0, plain, from, many, push) }
+    }
+}
+
+/// One corner of somebody, for `scene.warm`.
+pub fn warm(b: Beasts, mut l: stage.List, dark: bool) {
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.SOLID })
+    l.draw(if dark { DARK } else { SOLID }, MESH, 0, 3, 0, 1, told(b.breeds, 0))
+}

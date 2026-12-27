@@ -1,0 +1,128 @@
+// The city over the Dolomites: where each street runs and which pillars carry it. `city_plan.blood` builds the lattice of these lines and covers it.
+namespace dolomites
+
+const TILE: f32 = city_district.SIZE
+
+/// The last district on each road out of a square.
+@derive(Copy)
+struct Corners {
+    left: space.V3
+    right: space.V3
+    back: space.V3
+    front: space.V3
+}
+
+/// One district wide. Count whole districts out from the church square in each of the four directions.
+fn crossing(at: space.V3, along: space.V3, arms: (i32, i32, i32, i32), mut all: Vec<city_plan.Solid>, mut posts: Vec<city_plan.Solid>) -> Corners {
+    let (left, right, back, front) = arms
+    let across = along.cross(space.UP)
+    let street = city_plan.Line { at: at.along(along, -0.5 * TILE), along, from: -left, to: right + 1, high: 1, wide: 1, feet: [], post: 1, close: true, unit: 1.0, low: true }
+    let i = all.len()
+    street.build(mut all, mut posts)
+    all[i].square = .Some(left.to_u32())
+    city_plan.Line { at: at.along(across, -0.5 * TILE), along: across, from: -back, to: front + 1, feet: [], ..street }.build(mut all, mut posts)
+    Corners {
+        left: at.along(along, -left.to_f32() * TILE)
+        right: at.along(along, right.to_f32() * TILE)
+        back: at.along(across, -back.to_f32() * TILE)
+        front: at.along(across, front.to_f32() * TILE)
+    }
+}
+
+/// A street that turns over open ground has a pier at the corner. Its last district lands on another pier or goes into the hill.
+fn link(at: space.V3, to: space.V3, mut all: Vec<city_plan.Solid>, mut posts: Vec<city_plan.Solid>) {
+    let d = to.minus(at).flat(space.UP)
+    let along = d.unit()
+    let count = (d.long() / TILE).round().to_i32()
+    city_plan.Line { at: at.along(along, -0.5 * TILE), along, from: 0, to: count + 1, high: 1, wide: 1, feet: [(0, 0)], post: 1, close: true, unit: 1.0, low: true }.build(mut all, mut posts)
+}
+
+/// Everything that stands in the sky and in the valley. Each group of streets ends with its pillars.
+pub fn city() -> Vec<city_plan.Solid> {
+    let all: Vec<city_plan.Solid> = []
+    let posts: Vec<city_plan.Solid> = []
+    // The first arch frames the banked turn. The street bends away behind the start.
+    let first = city_plan.Line { at: space.v3(113.0, 2426.0, -586.0), along: city_plan.level(-0.57), from: -6, to: 26, high: 1, wide: 1, feet: [(-6, 0), (4, 0), (25, 0)], post: 1, close: true, unit: 1.0, low: false }
+    first.build(mut all, mut posts)
+    let bend = first.at.along(first.along, (first.to.to_f32() - 0.5) * TILE)
+    let away = first.along.cross(space.UP)
+    city_plan.Line { at: bend.along(away, -0.5 * TILE), along: away, from: 0, to: 20, feet: [(19, 0)], ..first }.build(mut all, mut posts)
+    // Behind the start, seen through the turn back under the towers.
+    city_plan.Line { at: space.v3(0.0, 2530.0, 115.0), along: city_plan.level(-0.45), from: -6, to: 19, high: 3, wide: 2, feet: [(-6, 0), (17, 0)], post: 2, close: true, unit: 1.0, low: false }.build(mut all, mut posts)
+    // The last pier of the west street carries both arches above the Saddle.
+    let saddle = space.v3(-235.0, 2016.0, -2719.0)
+    let arm = city_plan.Line { at: saddle, along: city_plan.level(-0.785), from: -1, to: 32, feet: [(22, 0)], ..first }
+    arm.build(mut all, mut posts)
+    let ridge = city_plan.level(0.701)
+    city_plan.Line { at: saddle, along: ridge, from: -45, to: 1, wide: 2, feet: [(-45, 0), (-23, 0), (-1, 0)], post: 2, ..arm }.build(mut all, mut posts)
+    // The high street turns back up the valley at the far pier. Its narrow supports leave a view under the finish arch.
+    let finish = space.v3(0.0, 1724.0, -4140.0)
+    let angle: f32 = 0.33
+    let along = city_plan.level(angle)
+    let way = along.cross(space.UP)
+    let turn = finish.along(along, 33.0 * TILE)
+    let top = city_plan.Line { at: finish, along, from: -51, to: 34, high: 1, wide: 2, feet: [(-51, 0), (-22, 0), (-4, 0)], post: 1, close: true, unit: 1.0, low: false }
+    top.build(mut all, mut posts)
+    city_plan.Line { at: turn, along: way, from: -1, to: 70, feet: [(0, 0), (35, 0), (69, 0)], ..top }.build(mut all, mut posts)
+    // At the outer pier the street turns back into the mountainside below the start.
+    let end = saddle.along(arm.along, (arm.to.to_f32() - 0.5) * TILE)
+    let back = arm.along.cross(space.UP)
+    city_plan.Line { at: end.along(back, -0.5 * TILE), along: back, from: 0, to: 24, feet: [(0, 0), (9, 0)], ..arm }.build(mut all, mut posts)
+    // Two storeys share the pillars of the finish street. Whole rows fit between the curves at the head and foot of each shaft.
+    let drop = -11.0 * TILE
+    let mid = finish.along(space.UP, drop)
+    let run = city_plan.Line { at: mid, to: 67, post: 2, feet: [(17, 0), (65, 0)], low: true, ..top }
+    run.build(mut all, mut posts)
+    city_plan.Line { at: mid.along(space.UP, -9.0 * TILE), to: top.to, wide: 1, feet: [], ..run }.build(mut all, mut posts)
+    // The upper street and the diagonal below the Knife leave the crossing on separate lines. The roofs run clear of the high piers.
+    let joint = finish.along(along, 14.0 * TILE)
+    city_plan.Line { at: joint, along: way, from: -1, to: 70, feet: [(35, 0), (69, 0)], ..top }.build(mut all, mut posts)
+    let diagonal = mid.along(along, 18.0 * TILE)
+    let reach: i32 = 74
+    city_plan.Line { at: diagonal, along: way, from: -reach - 1, to: 36, feet: [], ..run }.build(mut all, mut posts)
+    // The lower street turns east across both high piers. It returns to the finish street at the outer corner.
+    let foot = joint.along(way, 35.5 * TILE).along(space.UP, drop)
+    city_plan.Line { at: foot, from: -1, to: 53, feet: [(51, 0)], ..run }.build(mut all, mut posts)
+    city_plan.Line { at: turn.along(space.UP, drop), along: way, from: 34, to: 70, wide: 1, feet: [], ..run }.build(mut all, mut posts)
+    city_plan.Line { at: mid.along(along, 66.0 * TILE), along: way, from: 0, to: 35, wide: 1, feet: [], ..run }.build(mut all, mut posts)
+    // Both levels turn back to the mountain beyond the first arch.
+    let north = turn.along(way, 69.5 * TILE)
+    city_plan.Line { at: north.along(space.UP, -TILE), from: -60, to: 1, high: 2, feet: [], ..top }.build(mut all, mut posts)
+    city_plan.Line { at: north.along(space.UP, drop), from: -60, to: 1, wide: 1, feet: [], ..run }.build(mut all, mut posts)
+    city_plan.grid(space.v3(-3450.0, 1130.0, -1300.0), 0.87, 21, true, mut all, mut posts)
+    // The diagonal lands on the near corner of the distant streets, roofs flush.
+    let corner = diagonal.along(way, -reach.to_f32() * TILE)
+    city_plan.grid(corner.along(way, -40.0 * TILE).along(along, -40.0 * TILE).along(space.UP, -TILE), angle, 40, false, mut all, mut posts)
+    for p in posts { all.push(p) }
+    // Five squares below the ridge. The first and the third share a pier of the high arch.
+    let feet: Vec<city_plan.Solid> = []
+    let near = saddle.along(arm.along, 22.5 * TILE)
+    let east = end.along(back, 9.0 * TILE).along(arm.along, -5.0 * TILE).along(space.UP, -100.0)
+    let first_square = crossing(east, back.times(-1.0), (9, 9, 4, 5), mut all, mut feet)
+    let slope = city_plan.level(0.86)
+    let elbow = saddle.along(ridge, -3.0 * TILE).along(space.UP, -416.0)
+    let west = crossing(elbow.along(slope, -7.0 * TILE), slope, (13, 7, 9, 14), mut all, mut feet)
+    let slant = city_plan.level(0.58)
+    let up_valley = slant.cross(space.UP)
+    let knife = crossing(near.along(up_valley, -10.0 * TILE).along(space.UP, -400.0), slant, (7, 15, 2, 10), mut all, mut feet)
+    let across = city_plan.level(0.23)
+    let lower = crossing(space.v3(-348.0, 1391.0, -3300.0), across, (10, 4, 4, 9), mut all, mut feet)
+    let last = city_plan.level(0.75)
+    let town = crossing(lower.back.along(last, 11.0 * TILE).along(space.UP, -201.0), last, (11, 14, 5, 9), mut all, mut feet)
+    // The streets that turn out over the valley. The others meet rock or a pier on the straight.
+    link(first_square.right, near, mut all, mut feet)
+    link(first_square.back, near, mut all, mut feet)
+    link(west.right, saddle, mut all, mut feet)
+    link(west.back, saddle.along(ridge, -22.0 * TILE), mut all, mut feet)
+    link(knife.right, foot, mut all, mut feet)
+    // Turn uphill before entering the ridge so every roof stays below the sheep.
+    link(knife.back, knife.back.along(slant, -6.0 * TILE).along(up_valley, TILE), mut all, mut feet)
+    link(lower.left, west.back, mut all, mut feet)
+    link(lower.right, lower.right.along(across.cross(space.UP), 12.0 * TILE), mut all, mut feet)
+    link(lower.back, finish.along(along, -21.5 * TILE), mut all, mut feet)
+    link(town.right, turn.along(way, 0.5 * TILE), mut all, mut feet)
+    link(town.back, finish.along(along, -3.5 * TILE), mut all, mut feet)
+    link(town.front, town.front.along(last, -4.0 * TILE), mut all, mut feet)
+    for p in feet { all.push(p) }
+    all
+}

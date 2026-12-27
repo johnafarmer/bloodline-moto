@@ -1,0 +1,77 @@
+// The sound of the lens. One soft smack, bubbles breaking after it, then a short squeak that turns up at the end.
+namespace ears
+
+struct Lens {
+    tick: f32
+    luck: tone.Luck
+    wet: tone.Soft
+    age: f32 = 1.0
+    hard: f32 = 0.0
+    rubber: bool = false
+    phase: f32 = 0.0
+}
+
+fn lens(rate: f32, seed: u32) -> Lens { Lens { tick: 1.0 / rate, luck: tone.luck(seed ^ 9231), wet: tone.soft(2600.0, rate) } }
+
+fn Lens.hear(mut l: Lens, slap: f32, squeak: f32) {
+    if slap < 0.0 { l.age = 1.0; return }
+    if slap <= 0.0 && squeak <= 0.0 { return }
+    l.age = 0.0
+    l.phase = 0.0
+    l.rubber = squeak > 0.0
+    l.hard = (if l.rubber { squeak } else { slap }).min(1.0)
+}
+
+fn Lens.sample(mut l: Lens) -> f32 {
+    let t = l.age
+    if t >= 0.20 { return 0.0 }
+    l.age += l.tick / l.hard.max(0.55)
+    let wet = l.wet.low(l.luck.hiss())
+    if l.rubber {
+        let rub = tone.sine(t * 34.0)
+        let pitch = 1070.0 - 480.0 * tone.ramp(0.0, 0.13, t) + 620.0 * tone.ramp(0.13, 0.19, t) + 33.0 * rub
+        l.phase += pitch * l.tick
+        let squeak = tone.sine(l.phase) + 0.31 * tone.sine(2.0 * l.phase)
+        let up = tone.ramp(0.0, 0.035, t) * (1.0 - tone.ramp(0.14, 0.20, t))
+        return l.hard * up * (0.036 * squeak * (1.0 + 0.18 * rub) + 0.044 * wet)
+    }
+    let push = 1.0 - tone.ramp(0.0, 0.09, t)
+    let low = tone.sine(t * (184.0 - 850.0 * t))
+    let slap = (0.13 * low + 0.19 * wet) * push * tone.ramp(0.0, 0.002, t)
+    l.hard * (slap + bubble(t - 0.028, 388.0) + bubble(t - 0.061, 650.0) + bubble(t - 0.099, 478.0))
+}
+
+fn bubble(t: f32, hz: f32) -> f32 {
+    if t < 0.0 || t >= 0.048 { return 0.0 }
+    0.052 * tone.sine(t * (hz + 3800.0 * t)) * (1.0 - tone.ramp(0.0, 0.048, t))
+}
+
+@tag("native")
+test "the slap and squeak stay under the engine and stop with the picture" {
+    let l = lens(48000.0, 7)
+    let o = own(48000.0, 7, motor.Build {})
+    let h = SILENCE
+    h[REVS] = 5400.0
+    h[THROTTLE] = 0.75
+    for _ in 0..800 {
+        o.look(h, 48000.0)
+        for _ in 0..32 { let _ = o.sample() }
+    }
+    for (hit, pull) in [(1.0f32, 0.0f32), (0.0, 1.0)] {
+        l.hear(hit, pull)
+        let (wet, motor) = (0.0f32, 0.0f32)
+        for _ in 0..300 {
+            o.look(h, 48000.0)
+            for _ in 0..32 {
+                let a = l.sample()
+                let b = o.sample().right
+                wet += a * a
+                motor += b * b
+            }
+        }
+        assert wet > 0.1 && wet < motor
+        l.hear(hit, pull)
+        l.hear(-1.0, 0.0)
+        assert l.sample() == 0.0
+    }
+}

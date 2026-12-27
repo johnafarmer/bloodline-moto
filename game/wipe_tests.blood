@@ -1,0 +1,99 @@
+namespace world
+
+fn running() -> World {
+    let w = new(2147483647, BLIND | AT_ONCE, .Slope)
+    w.hands.key("KeyW", true)
+    while rise(mut w) < 1.0 {}
+    for _ in 0..650 {
+        step(mut w)
+        assert w.wipe.cover() == 0.0
+    }
+    assert w.race.phase is .Riding
+    w
+}
+
+@budget(max_heap_allocs: 0)
+fn put_back(mut w: World) {
+    w.hands.key("KeyR", true)
+    step(mut w)
+    w.hands.key("KeyR", false)
+    assert w.pose.said & ride.SAID_BACK != 0 && w.wipe.holds()
+}
+
+@tag("native")
+test "the splash covers the change of place, then clears in time to steer, with no change to the race" {
+    let a = running()
+    let b = running()
+    put_back(mut a)
+    put_back(mut b)
+    assert heard(mut a)[ears.SLAP] == 1.0 && heard(mut a)[ears.SLAP] == 0.0
+    let at = a.pose.at
+    for i in 1..=100 {
+        b.wipe.clear()
+        step(mut a)
+        step(mut b)
+        assert print(a) == print(b)
+        if i == 1 { assert a.pose.at.minus(at).long() > 0.0 && a.want.throttle > 0.0 }
+        if i == 12 { assert !a.wipe.holds() && a.wipe.cover(0.0) == 1.0 }
+        if i == 25 { assert heard(mut a)[ears.SQUEAK] == 1.0 && heard(mut a)[ears.SQUEAK] == 0.0 }
+        if i == 60 { assert a.wipe.cover() < 0.1 }
+    }
+    assert read(a, 66) == 0.0
+    put_back(mut a)
+    assert heard(mut a)[ears.SLAP] < 0.6
+    for _ in 0..55 { step(mut a) }
+    assert read(a, 66) == 0.0
+}
+
+@tag("native")
+test "over the edge, lost and up after a fall all splash the lens" {
+    let w = running()
+    w.set.view = .Far
+    for (side, below) in [(7.0f32, 12.0f32), (43.0, 0.0)] {
+        let p = w.land[0].trail.at(w.near.along)
+        w.ride.at = space.v3(side, p.y - below, p.z)
+        step(mut w)
+        assert w.wipe.holds() && w.pose.said & ride.SAID_BACK != 0
+        assert seen(w, 1.0).eye.minus(w.pose.at).long() < 10.0
+        for _ in 0..120 { step(mut w) }
+    }
+    for _ in 0..80 { step(mut w) }
+    w.ride.fall()
+    for _ in 0..300 {
+        step(mut w)
+        if w.pose.said & ride.SAID_BACK != 0 { break }
+    }
+    assert w.wipe.holds()
+}
+
+@tag("native")
+test "pause, view, finish and restart take the splash and its sounds away" {
+    for key in ["Escape", "KeyV", "finish", "Enter"] {
+        let w = running()
+        put_back(mut w)
+        if key == "finish" { w.race.phase = .Done } else { w.hands.key(key, true) }
+        step(mut w)
+        assert !w.wipe.holds() && read(w, 66) == 0.0
+        let sounds = heard(mut w)
+        assert sounds[ears.SLAP] < 0.0 && sounds[ears.SQUEAK] == 0.0
+        if key == "Enter" {
+            for _ in 0..400 { step(mut w) }
+            put_back(mut w)
+            assert heard(mut w)[ears.SLAP] == 1.0
+        }
+    }
+}
+
+@tag("native")
+test "less motion puts a quiet wash on the glass for half a second" {
+    let w = running()
+    w.fun.less = true
+    put_back(mut w)
+    for i in 1..=60 {
+        step(mut w)
+        if i == 12 { assert w.wipe.cover(0.0) == 1.0 }
+        let sounds = heard(mut w)
+        assert sounds[ears.SLAP] <= 0.0 && sounds[ears.SQUEAK] == 0.0
+    }
+    assert w.wipe.cover() == 0.0
+}

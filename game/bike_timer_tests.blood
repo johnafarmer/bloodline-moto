@@ -1,0 +1,91 @@
+namespace bike_timer
+
+fn near_to(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+fn at(place: u32, before: u32, age: f32) -> Shows { Shows { place, before, age, time: 0, split: 0, up: 0.0 } }
+
+test "one card shows, and another turns while the place changes" {
+    let (still, none) = cards(at(3, 4, 9.0))
+    assert still == 3 && none.is_none()
+    // Somebody was passed: the old number goes up and over, and the better one is under it from the start.
+    let (won, old) = cards(at(3, 4, TURNS * 0.4))
+    assert won == 3
+    if old is .Some((n, a)) { assert n == 4 && a > 0.1 && a < std.f32.PI } else { assert false }
+    // And back when somebody comes past.
+    let (lost, new) = cards(at(4, 3, TURNS * 0.4))
+    assert lost == 3
+    if new is .Some((n, a)) { assert n == 4 && a > std.f32.PI } else { assert false }
+}
+
+test "a card goes once around its pin, takes its time to fold down, and ends behind the others" {
+    let (front, _) = card_place(0.0)
+    let (up, _) = card_place(std.f32.PI)
+    let (behind, _) = card_place(std.f32.TAU)
+    assert plate_turn().back().apply(front.minus(PLATE)).z > 0.003 && plate_turn().back().apply(behind.minus(PLATE)).z < -0.003
+    assert up.y > front.y + 0.08 && near_to(behind.y, front.y - 0.0044)
+    // On a screen with sixty pictures a second six of them at least show it on its way down, before it is out of sight behind the others.
+    let seen: u32 = 0
+    for i in 0..60u32 { if cards(at(3, 4, i.to_f32() / 60.0)).1 is .Some((_, a)) { if a > std.f32.PI && a < 5.2 && i.to_f32() / 60.0 < TURNS * LIES { seen += 1 } } }
+    assert seen >= 6
+}
+
+test "card and timer are in the way only where they are" {
+    let eye = v(0.0, 0.78, 1.03)
+    assert hides(eye, PLATE.minus(eye)) && hides(eye, TIMER.minus(eye))
+    assert !hides(eye, v(0.0, 0.04, 0.0).minus(eye)) && !hides(eye, v(0.0, -0.3, -4.0))
+    assert !hides(eye, v(0.0, 0.2, 0.0).minus(eye)) && !hides(eye, v(-0.4, 0.05, 0.0).minus(eye))
+}
+
+/// How far the paint on the timer reaches past its box, in meters, and how much paint there is. Less than 0 is inside. What is inside the box can be seen through its windows only,
+/// from wherever one looks.
+fn stands_out(s: Shows) -> (f32, u32) {
+    let k = ink.blank()
+    k.load()
+    // As the bars stand before a rider who leans.
+    let at = v(0.21, -0.70, -1.05)
+    let t = space.turn(v(0.0, 0.0, 1.0), 0.5).after(space.turn(X, -0.2))
+    write(mut k, s, at, t, "Tre Cime")
+    let (most, seen): (f32, u32) = (-1.0, 0)
+    let rows = k.set_on_bike()
+    let i: u64 = 0
+    while i < rows.len() {
+        let r = rows[i..i + ink.EACH]
+        i += ink.EACH
+        // A letter without the empty room around it, and what is left of it between its lowest and highest part.
+        let (left, right) = (r[12] + type.ROOM, r[12] + r[14] - type.ROOM)
+        let (low, high) = (std.f32.max(r[13] + type.ROOM, r[7]), std.f32.min(r[13] + r[15] - type.ROOM, r[11]))
+        if high <= low { continue }
+        for (x, y) in [(left, low), (right, low), (left, high), (right, high)] {
+            let p = v(r[0], r[1], r[2]).along(v(r[4], r[5], r[6]), x).along(v(r[8], r[9], r[10]), y)
+            let q = shape.seen_from(t.back().apply(p.minus(at)), TIMER, timer_turn())
+            // The card is not in the box.
+            if q.x < -0.2 { continue }
+            most = std.f32.max(most, std.f32.max(std.f32.abs(q.x) - HALF.x, std.f32.max(std.f32.abs(q.y) - HALF.y, std.f32.abs(q.z) - HALF.z)))
+            seen += 1
+        }
+    }
+    (most, seen)
+}
+
+@tag("native")
+test "a drum shows no paint outside the box, however far it has turned" {
+    // 9:59.9 goes over to 0:00.0, so all four drums turn.
+    for part in 0..12u32 {
+        let (most, seen) = stands_out(Shows { time: 5999 * 12 + part, ..at(2, 2, 9.0) })
+        assert most < 0.0 && seen >= 24
+    }
+    // The flag on its way up, for both sides.
+    for up in [0.0f32, 0.12f32, 0.25f32, 0.5f32, 0.75f32, 1.0f32] {
+        for split in [-430i32, 710i32] {
+            let (most, _) = stands_out(Shows { split, up, ..at(2, 2, 9.0) })
+            assert most < 0.0
+        }
+    }
+}
+
+test "the last drum stands for eleven steps of twelve, the others a little less" {
+    for k in 0..11 { assert turned(k.to_f32() / 12.0, true) == 0.0 }
+    assert turned(11.0 / 12.0, true) > 0.2
+    // A quarter, a half and three quarters of the way are all there between two digits.
+    assert turned(0.72, false) == 0.0 && near_to(turned(0.86, false), 0.5) && turned(1.0, false) == 1.0
+}

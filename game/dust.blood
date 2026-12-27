@@ -1,0 +1,300 @@
+// What wheels throw: dust that hangs in the sun and drifts away, and stones. A puff or a stone is written down once, when it is thrown. Where it is after that follows from the time alone, so the graphics
+// card works it out and nothing has to be moved.
+namespace dust
+
+const PUFFS: u32 = 600
+const STONES: u32 = 601
+const CLOUD: u32 = 600
+const PEBBLES: u32 = 601
+const CLOUD_ROWS: u32 = 6000
+const PEBBLE_ROWS: u32 = 6001
+
+const EACH: u64 = 12
+/// How many there can be at once. The oldest gives its place to the newest.
+const MANY_PUFFS: u64 = 1500
+const MANY_STONES: u64 = 320
+/// How long a puff hangs and a stone lies there, in seconds.
+const HANGS: f32 = 4.5
+const LIES: f32 = 2.6
+
+/// Rows that are used over and over. `sent` is how many of all that were ever written the card has.
+struct Ring {
+    rows: Vec<f32>
+    room: u64
+    written: u64
+    sent: u64
+}
+
+fn ring(room: u64) -> Ring { Ring { rows: [-1000.0f32 for _ in 0..room * EACH], room, written: 0, sent: 0 } }
+
+fn Ring.put(mut r: Ring, row: [f32; 12]) {
+    let at = r.written % r.room * EACH
+    for i in 0..EACH { r.rows[at + i] = row[i] }
+    r.written += 1
+}
+
+/// Sends what is new, in one piece or two.
+fn Ring.send(mut r: Ring, mut l: stage.List, buffer: u32) {
+    if r.written - r.sent > r.room { r.sent = r.written - r.room }
+    while r.sent < r.written {
+        let from = r.sent % r.room
+        let many = std.num.min(r.written - r.sent, r.room - from)
+        l.fill(buffer, (from * EACH * 4).to_u32(), r.rows.view_of()[from * EACH..(from + many) * EACH])
+        r.sent += many
+    }
+}
+
+pub struct Dust {
+    priv puffs: Ring
+    priv stones: Ring
+    priv luck: u32
+    /// What is still owed of the next puff, for each of six bikes.
+    priv owed: [f32; 6]
+    /// How much was thrown in the last second or so, by everybody.
+    priv air: f32
+}
+
+pub fn none() -> Dust { Dust { puffs: ring(MANY_PUFFS), stones: ring(MANY_STONES), luck: 77, owed: [0.0; 6], air: 0.0 } }
+
+/// Forgets everything that hangs in the air. The card is told as if all of it were new.
+pub fn Dust.settle(mut d: Dust, seed: u32) {
+    for r in mut d.puffs.rows { r = -1000.0 }
+    for r in mut d.stones.rows { r = -1000.0 }
+    d.puffs.written = MANY_PUFFS
+    d.stones.written = MANY_STONES
+    d.puffs.sent = 0
+    d.stones.sent = 0
+    d.luck = seed
+    d.owed = [0.0; 6]
+    d.air = 0.0
+}
+
+/// How far away from the eye it makes sense to throw anything, in meters.
+const SEEN: f32 = 260.0
+
+/// More than this in the air, and every new puff is thinner: a whole pack makes little more than one rider, and never a wall.
+const ENOUGH: f32 = 9.0
+
+/// Once in every step, before anybody throws.
+pub fn Dust.settles(mut d: Dust) { d.air *= 1.0 - ride.STEP }
+
+/// How much powder flies where a wheel rolls, 0 to 1. Little from a thin ribbon in turf, much where the earth is bare and wide, and more wherever a wheel slides, which tears turf open too. `bare` is how wide the bare earth is, in meters.
+fn powder(p: ride.Pose, bare: f32) -> f32 {
+    if !p.rear.touching { return 0.0 }
+    let slides = std.f32.clamp((std.f32.abs(p.rear.rub_side) - 0.8) / 2.2, 0.0, 1.0) + std.f32.clamp((p.wheelspin - 2.5) / 9.0, 0.0, 0.6)
+    let wide = std.f32.smoothstep(0.52, 0.86, bare)
+    let (rolls, soft): (f32, f32) = match p.rear.kind { ground.DIRT | ground.GRAVEL => (0.05 + 0.60 * wide, 1.0), ground.WORN => (0.02, 0.16), ground.GRASS => (0.0, 0.0), _ => (0.02, 0.15) }
+    std.f32.min(1.0, rolls * std.f32.min(p.speed / 9.0, 1.0) + slides * soft * 0.5)
+}
+
+/// What bike `i` throws in this step, where the earth is bare for `bare` meters across. `time` is in seconds, as the picture has it.
+pub fn Dust.throw(mut d: Dust, i: u64, p: ride.Pose, bare: f32, eye: space.V3, time: f32) {
+    if p.at.minus(eye).long() > SEEN { return }
+    let f = ride.frame(p.turn)
+    if p.said & (ride.SAID_LAND | ride.SAID_THUD) != 0 && p.landing > 1.5 {
+        let at = p.at.along(space.UP, -0.75)
+        for _ in 0..std.num.min((p.landing * 0.9).to_u32(), 6u32) { d.puff(at, p.going.times(0.2), 0.6, 0.6 * std.f32.min(0.35 + bare * 0.5, 1.0), p.rear.kind, f, time) }
+    }
+    if p.phase is .Falling {
+        d.owed[i] += 9.0 * std.f32.min(p.speed * 0.15, 1.0) * ride.STEP
+        if d.owed[i] >= 1.0 {
+            d.owed[i] = 0.0
+            d.puff(p.at.along(space.UP, -0.3), p.going.times(0.2), 0.55, 0.6, ground.DIRT, f, time)
+        }
+        return
+    }
+    let much = powder(p, bare)
+    // So many for every meter, so that the plume has no gaps at any speed.
+    d.owed[i] += (0.15 + 3.0 * much) * p.speed * (if much > 0.0 { ride.STEP } else { 0.0 })
+    if d.owed[i] >= 1.0 {
+        d.owed[i] -= std.f32.floor(d.owed[i])
+        // It is left behind along the ground, and goes to the side when the bike slides.
+        let back = p.going.times(0.10).along(f.ahead, -0.15 * std.f32.min(p.wheelspin, 9.0)).along(f.right, 0.12 * std.f32.clamp(p.rear.rub_side, -6.0, 6.0))
+        d.puff(p.rear.at, back, 0.24 + 0.46 * much, 0.08 + 0.52 * much, p.rear.kind, f, time)
+    }
+    let throws = p.wheelspin * 0.7 + std.f32.abs(p.rear.rub_side)
+    let loose = match p.rear.kind { ground.DIRT => 0.6, ground.GRAVEL => 1.6, ground.GRASS => 0.25, ground.WORN => 0.4, _ => 0.1 }
+    if !p.rear.touching || p.speed < 3.0 || throws < 1.4 || parts.next(mut d.luck) > throws * loose * 0.035 { return }
+    let (a, b, c) = (parts.next(mut d.luck), parts.next(mut d.luck), parts.next(mut d.luck))
+    let going = p.going.times(0.45).along(f.ahead, -2.0 - 0.7 * throws * a).along(space.UP, 1.6 + 3.4 * b).along(f.right, (c - 0.5) * 3.4)
+    d.stones.put([p.rear.at.x, p.rear.at.y + 0.04, p.rear.at.z, time, going.x, going.y, going.z, 0.008 + 0.020 * a * a, p.rear.kind.to_f32(), b, c, 0.0])
+}
+
+/// A sliver of the wall comes away. The last number is the drop to the trail below.
+pub fn Dust.scree(mut d: Dust, at: space.V3, ahead: space.V3, time: f32) {
+    let right = space.v3(-ahead.z, 0.0, ahead.x)
+    for _ in 0..6 {
+        let (a, b, c) = (parts.next(mut d.luck), parts.next(mut d.luck), parts.next(mut d.luck))
+        let fall = 3.2 + 1.9 * b
+        let size = 0.045 + 0.094 * a * a
+        let p = at.along(right, 3.5 + 0.4 * b).along(space.UP, fall + size)
+        let v = right.times(-2.2 - 1.4 * c).along(ahead, a * 2.4 - 1.2)
+        d.stones.put([p.x, p.y, p.z, time, v.x, 0.2 * a, v.z, size, ground.DIRT.to_f32(), b, c, fall])
+    }
+}
+
+/// A short spray backwards where four feet dig in, with a little sand hanging over it.
+pub fn Dust.hooves(mut d: Dust, at: space.V3, heading: f32, time: f32) {
+    let f = ride.frame(ride.turned(heading, 0.0, 0.0))
+    for side in [-0.28f32, 0.28] {
+        let p = at.along(f.ahead, side)
+        for _ in 0..3 { d.puff(p, f.ahead.times(-1.3).along(space.UP, 0.85), 0.65, 0.95, ground.DIRT, f, time, 0.58) }
+        for _ in 0..4 {
+            let (a, b) = (parts.next(mut d.luck), parts.next(mut d.luck))
+            let v = f.ahead.times(-0.4 - 2.6 * a).along(f.right, 2.8 * b - 1.4)
+            d.stones.put([p.x, p.y + 0.04, p.z, time, v.x, 0.9 + 1.9 * b, v.z, 0.014 + 0.017 * a, ground.GRAVEL.to_f32(), b, a, 0.0])
+        }
+    }
+}
+
+fn Dust.puff(mut d: Dust, at: space.V3, going: space.V3, size: f32, thick: f32, kind: u32, f: ride.Frame, time: f32, floor: f32 = 0.0) {
+    let (a, b, c) = (parts.next(mut d.luck), parts.next(mut d.luck), parts.next(mut d.luck))
+    let from = at.along(f.right, (a - 0.5) * 0.3).along(space.UP, 0.04)
+    let v = going.plus(space.v3((a - 0.5) * 1.5, 0.35 + 1.05 * b, (c - 0.5) * 1.5))
+    let thin = thick * std.f32.min(1.0, ENOUGH / std.f32.max(d.air, 0.01)).max(floor)
+    d.air += thin
+    d.puffs.put([from.x, from.y, from.z, time, v.x, v.y, v.z, size * (0.8 + 0.5 * c), kind.to_f32(), thin, b, c])
+}
+
+pub fn make(mut d: Dust, mut book: shade.Book) needs { stage.Card } {
+    parts.program(mut book, PUFFS, "dust", shade.piece("dust_corners", [light.frame(), shade.gap("day"), blood_line.numbers()], shade.Glsl"""
+        uniform highp sampler2DArrayShadow t14_shade;
+        uniform highp sampler2DShadow t15_shade_world;
+        layout(location = 0) in vec4 born;
+        layout(location = 1) in vec4 thrown;
+        layout(location = 2) in vec4 what;
+        out vec2 q;
+        out vec3 from;
+        out float over;
+        flat out vec4 looks;
+        flat out float sunny, kind;
+        void main() {
+          vec2 at = vec2(gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4 ? 1.0 : -1.0, gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5 ? 1.0 : -1.0);
+          float age = eye.w - born.w, life = $HANGS * (0.6 + 0.4 * what.z);
+          vec3 middle = born.xyz + thrown.xyz * (1.0 - exp(-2.4 * age)) / 2.4 + vec3(wind.x, 0.0, -wind.y) * 0.45 * age + vec3(0.0, 0.03 * age, 0.0) - eye.xyz;
+          float far = length(middle), size_ = thrown.w * (0.55 + 0.95 * (1.0 - exp(-4.0 * age))) + 0.22 * age;
+          // Each pass has its own part of the way, so nothing is drawn twice.
+          bool mine = lens.z < 1.0 ? far < 105.0 : far >= 105.0;
+          if (age < 0.0 || age > life || !mine) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+          vec3 back = -middle / max(far, 0.001), side = normalize(cross(vec3(0.0, 1.0, 0.0), back)), top = cross(back, side);
+          // Twice as wide as high: it lies along the ground and does not rise as a ball.
+          float turned = what.w * 6.28 + age * (what.z - 0.5) * 0.7;
+          from = middle + (side * at.x + top * at.y * 0.55) * size_;
+          q = mat2(cos(turned), sin(turned), -sin(turned), cos(turned)) * at;
+          over = from.y - (born.y - eye.y) + 0.10;
+          float there = what.y * smoothstep(0.0, 0.03, age) * (0.16 + 0.84 * exp(-1.7 * age)) * pow(1.0 - age / life, 1.3) * min(1.0, 0.85 / size_ + 0.10) * smoothstep(0.8, 3.6, far) * dryAir(far);
+          looks = vec4(what.z * 40.0 + what.w * 17.0, there, size_, age);
+          kind = what.x;
+          vec3 w = (shade_world * vec4(middle, 1.0)).xyz * 0.5 + 0.5, m = (shade_mid * vec4(middle + vec3(0.0, 0.3, 0.0), 1.0)).xyz * 0.5 + 0.5;
+          sunny = all(lessThan(abs(w - 0.5), vec3(0.499))) ? textureLod(t15_shade_world, w, 0.0) : 1.0;
+          sunny = max(sunny, shaft(middle + eye.xyz, sun.xyz));
+          if (all(lessThan(abs(m - 0.5), vec3(0.49)))) sunny = min(sunny, texture(t14_shade, vec4(m.xy, 1.0, m.z)));
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), shade.piece("dust_points", [sky.air(), sky.chance()], shade.Glsl"""
+        in vec2 q;
+        in vec3 from;
+        in float over;
+        flat in vec4 looks;
+        flat in float sunny, kind;
+        out vec4 color;
+        void main() {
+          float r = length(q);
+          if (r > 1.0) discard;
+          float lumps = noise(q * 2.1 + looks.x) * 0.6 + noise(q * 4.7 + looks.x * 1.7 + looks.w * 0.3) * 0.4;
+          float a = smoothstep(1.0, 0.25, r + (0.5 - lumps) * 2.1) * smoothstep(1.0, 0.7, r) * looks.y * smoothstep(-0.02, 0.22, over);
+          if (a < 0.004) discard;
+          // It is the earth's, whatever lies on it. Only gravel and rock are paler.
+          vec3 c = kind > 1.5 && kind < 3.5 ? vec3(0.690, 0.490, 0.340) : vec3(0.680, 0.435, 0.275);
+          // Fine dust glows when the sun is behind it, and its upper side is brighter than its lower.
+          vec3 way = normalize(from);
+          float through = pow(max(dot(way, sun.xyz), 0.0), 5.0), up = clamp(0.5 + 0.5 * q.y, 0.0, 1.0);
+          vec3 l = c * (SUNLIGHT * sunny * (0.34 + 0.75 * lumps * (0.35 + up) + 1.3 * through) + vec3(0.36, 0.50, 0.74) * 0.75);
+          color = vec4(air(l, from) * a, a);
+        }
+        """))
+    let corners = shade.piece("stone_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 born;
+        layout(location = 1) in vec4 thrown;
+        layout(location = 2) in vec4 what;
+        out vec3 from, n;
+        flat out float kind;
+        void main() {
+          int side = gl_VertexID / 6, k = gl_VertexID % 6, axis = side / 2;
+          float out_ = side % 2 == 0 ? 1.0 : -1.0;
+          vec2 q = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : -1.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);
+          vec3 p = axis == 0 ? vec3(out_, q.x * out_, q.y) : axis == 1 ? vec3(q.y, out_, q.x * out_) : vec3(q.x * out_, q.y, out_), m = vec3(axis == 0, axis == 1, axis == 2) * out_;
+          if (what.w > 0.0) {
+            // Twelve chipped faces, six around each side of an uneven flake.
+            float a = float(side) * 1.047198, b = a + 1.047198;
+            vec3 u = vec3(cos(a), what.y * 0.19 * cos(a * 2.0), sin(a));
+            vec3 v = vec3(cos(b), what.y * 0.19 * cos(b * 2.0), sin(b));
+            vec3 tip = k < 3 ? vec3(0.35, 0.87, what.z - 0.5) : vec3(-0.15, -0.57, 0.21);
+            p = k == 0 || k == 3 ? tip : k == 1 || k == 5 ? v : u;
+            m = normalize(cross(v - tip, u - tip)) * sign(tip.y);
+            p.x *= 0.87 + what.z * 0.62;
+          }
+          p *= vec3(1.0, 0.65 + 0.3 * what.y, 0.8 + 0.4 * what.z);
+          float age = eye.w - born.w, lands = what.w > 0.0 ? (thrown.y + sqrt(thrown.y * thrown.y + 19.62 * what.w)) / 9.81 : thrown.y / 4.905, t = clamp(age, 0.0, lands), after = clamp(age - lands, 0.0, 0.35);
+          // Up, down, one small hop, and it lies there.
+          vec3 at = born.xyz + vec3(thrown.x, 0.0, thrown.z) * (t + after * 0.35) + vec3(0.0, thrown.y * t - 4.905 * t * t + after * (0.35 - after) * 4.9, 0.0);
+          if (what.w > 0.0) {
+            float roll = clamp(age - lands - 0.35, 0.0, 0.65);
+            at += vec3(thrown.x, 0.0, thrown.z) * (after * 0.53 + roll * (0.65 - 0.5 * roll));
+            at.y += after * (0.35 - after) * 5.0 + 0.096 * abs(sin(roll * 14.5)) * (1.0 - roll / 0.65);
+            after += roll * 0.68;
+          }
+          float turned = (t + after) * (9.0 + 30.0 * what.y), s = sin(turned), c = cos(turned);
+          vec3 axis_ = normalize(vec3(what.y - 0.5, 0.4, what.z - 0.5));
+          p = p * c + cross(axis_, p) * s + axis_ * dot(axis_, p) * (1.0 - c); m = m * c + cross(axis_, m) * s + axis_ * dot(axis_, m) * (1.0 - c);
+          from = at + p * thrown.w * smoothstep($LIES, $LIES - 0.4, age) - eye.xyz; n = m; kind = what.w > 0.0 ? -1.0 : what.x;
+          gl_Position = age < 0.0 || age > $LIES ? vec4(2.0, 2.0, 2.0, 1.0) : see * vec4(from, 1.0);
+        }
+        """)
+    parts.program(mut book, STONES, "stones", corners, shade.piece("stone_points", [sky.surface()], shade.Glsl"""
+        in vec3 from, n;
+        flat in float kind;
+        out vec4 color;
+        void main() {
+          vec3 m = normalize(n), c = kind > 1.5 && kind < 3.5 ? vec3(0.42, 0.38, 0.32) : kind < 0.5 ? vec3(0.22, 0.125, 0.075) : vec3(0.10, 0.075, 0.035);
+          if (kind < 0.0) c = vec3(0.48, 0.245, 0.132);
+          color = vec4(air(lit(c, m, sunlit(from, m), 1.0), from), length(from));
+        }
+        """))
+    for (mesh, buffer, many) in [(CLOUD, CLOUD_ROWS, MANY_PUFFS), (PEBBLES, PEBBLE_ROWS, MANY_STONES)] {
+        stage.Card.room(buffer, stage.VERTICES, (many * EACH * 4).to_u32())
+        let l = stage.Layout.new()
+        for k in 0..3u32 { l.each(k, buffer, 4, stage.F32, (EACH * 4).to_u32(), k * 16) }
+        l.make(mesh, 0)
+    }
+    // A card that has just been given its buffers knows none of the rows yet.
+    d.puffs.sent = 0
+    d.stones.sent = 0
+}
+
+/// Sends what is new. Once for every picture, before the first pass.
+pub fn send(mut d: Dust, mut l: stage.List) {
+    d.puffs.send(mut l, CLOUD_ROWS)
+    d.stones.send(mut l, PEBBLE_ROWS)
+}
+
+/// One stone and one puff, for `scene.warm`.
+pub fn warm(mut l: stage.List) {
+    l.how(stage.SOLID)
+    l.draw(STONES, PEBBLES, 0, 3, 0, 1, [])
+    l.how(stage.TEST + stage.OVER)
+    l.draw(PUFFS, CLOUD, 0, 3, 0, 1, [])
+}
+
+pub fn draw_stones(d: Dust, mut l: stage.List) {
+    if d.stones.written == 0 { return }
+    l.how(stage.SOLID)
+    l.draw(STONES, PEBBLES, 0, 36, 0, std.num.min(d.stones.written, MANY_STONES).to_u32(), [])
+}
+
+/// Last in its pass, because one looks through it.
+pub fn draw(d: Dust, mut l: stage.List) {
+    if d.puffs.written == 0 { return }
+    l.how(stage.TEST + stage.OVER)
+    l.draw(PUFFS, CLOUD, 0, 6, 0, std.num.min(d.puffs.written, MANY_PUFFS).to_u32(), [])
+}

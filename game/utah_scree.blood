@@ -1,0 +1,98 @@
+// Slabs along the shelf break down into loose chips in the sand.
+namespace utah
+
+fn pebble(mut m: body.Bodies, p: space.V3, wide: f32, high: f32, deep: f32, h: u32, along: f32, side: f32) {
+    let a = m.next()
+    let tilt = (grain.unit(h, 0) - 0.5) * 0.25
+    let tint = 0.16 + grain.unit(h, 1) * 0.76
+    for (up, out) in [(-0.88f32, 0.88f32), (0.53, 1.0), (1.0, 0.74)] {
+        let row = m.next()
+        for i in 0..7u32 {
+            let (sn, cs) = (i.to_f32() * (std.f32.TAU / 7.0) + grain.unit(h, 3)).sin_cos()
+            let size = out * (0.78 + 0.44 * grain.unit(grain.hash(i.to_i32(), 0, h), 1))
+            let x = cs * size * wide
+            let z = sn * size * deep
+            let y = high * (up + 0.16 * cs) + x * tilt - z * tilt
+            m.put(p.plus(space.v3(x, y, z)), if wide > 0.48 { FIN } else { CHIP }, tint * 3.6)
+            // A chip has flat faces. Its three spare numbers say where
+            // it lies and how far the blood has to reach to cover it.
+            if wide <= 0.12 {
+                let at = m.corners.len() - 4
+                m.corners[at] = along
+                m.corners[at + 1] = side
+                m.corners[at + 2] = wide
+            }
+        }
+        if row > a { m.join(row - 7, 7, true) }
+    }
+    m.cap(a + 14, 7)
+    m.cap(a, 7)
+}
+
+/// Follow one bed across the face. Both ends and the back of the lip run into the wall.
+fn ledge(mut m: body.Bodies, t: trail.Trail, s: f32, off: f32, wide: f32, h: u32) {
+    let center = earth(m, s, off)
+    let along = 1.65 + 2.45 * grain.unit(h, 2)
+    let first = m.next()
+    let n: u32 = 6
+    for j in 0..21u32 {
+        let u = j.to_f32() * 0.1 - 1.0
+        let at = s + u * along
+        let p = t.at(at)
+        let a = earth(m, at, off - 0.78)
+        let b = earth(m, at, off + 0.78)
+        let target = center.y + 0.11 * (a.z - center.z) - 0.13 * (a.x - center.x)
+        // On the drop keep the ledge below the shoulder, even where the face falls straight away.
+        let shift = ((target - a.y) / (b.y - a.y).max(0.1)).clamp(0.0, 1.0) - 0.5
+        let side = if off < 0.0 { off } else { off + 1.56 * shift }
+        let q = earth(m, at, side)
+        let step = grain.step(0.21, 0.85, b.y - a.y)
+        let fade = (1.0 - grain.step(0.58, 1.0, u.abs())) * step
+        let crack = grain.at(at * 1.76, off, h)
+        let broken = 0.81 + 0.29 * crack + 0.21 * grain.at(at * 5.2, off, h)
+        let rise = wide * (0.33 + 0.11 * crack)
+        let row = m.next()
+        for (out, up) in [(-0.49f32, -0.91f32), (0.39, -0.66), (0.81, -0.32), (1.0, 0.43), (0.72, 0.74), (-0.55, 0.97)] {
+            let lip = wide * grain.mix(-0.85, out * broken, fade)
+            let v = space.v3(q.x + p.hz * lip, q.y + rise * (up + 0.47 * crack) * fade, q.z - p.hx * lip)
+            m.put(v, STONE, side)
+        }
+        if j > 0 { m.join(row - n, n, false) }
+    }
+    m.smooth(first, n, false)
+}
+
+fn ledges(mut m: body.Bodies, l: land.Land, from: f32, cover: f32) {
+    for i in 0..(4.0 + 8.0 * cover).to_i32() {
+        let h = grain.hash(i, from.to_i32(), 851)
+        let g = grain.hash(i, from.to_i32(), 852)
+        let s = from + 24.0 * grain.unit(h, 0)
+        if (s - l.trail.mark(FLOCK)).abs() < 17.0 { continue }
+        let p = l.trail.at(s)
+        let west = i % 3 == 0
+        let reach = if west { 0.83 + grain.unit(h, 1) * 0.56 } else { 1.83 + grain.unit(h, 1) * 2.05 }
+        let off = (p.wide * 0.5 + reach) * if west { -1.0 } else { 1.0 }
+        if west && (i % 2 == 0 || earth(m, s, off).y < p.y - 2.5) { continue }
+        if earth(m, s, off + 0.66).y - earth(m, s, off - 0.66).y < 0.45 { continue }
+        ledge(mut m, l.trail, s, off, 0.39 + 0.52 * grain.unit(g, 1), g)
+    }
+}
+
+fn grit(mut m: body.Bodies, l: land.Land, from: f32, cover: f32) {
+    for k in 0..(46.0 + 246.0 * cover).to_i32() {
+        let h = grain.hash(k, from.to_i32(), 837)
+        let g = grain.hash(k, from.to_i32(), 838)
+        let s = from + 24.0 * grain.unit(h, 0)
+        let p = l.trail.at(s)
+        let side: f32 = if grain.unit(h, 1) < 0.5 { -1.0 } else { 1.0 }
+        let edge = foot(p, s, side)
+        let talus = k < 98 && s < 846.0 && !open(s, side)
+        let off = if talus { edge - 0.12 - 1.35 * grain.unit(g, 0) } else { p.bare + 0.01 + 2.5 * grain.unit(g, 0) * grain.unit(g, 1) }
+        let mass = grain.step(-0.35, 0.65, grain.at(s / 2.6, side * off / 1.2, 839))
+        if grain.unit(h, 3) > mass + 0.20 { continue }
+        let radius = if talus && off > p.wide * 0.5 + 0.58 { 0.06 + 0.57 * mass * grain.unit(h, 2) } else { 0.018 + 0.101 * grain.unit(h, 2) * mass }
+        let across = off * side + if talus { 0.0 } else { p.lane }
+        let q = earth(m, s, across)
+        pebble(mut m, q, radius, radius * (0.19 + 0.42 * grain.unit(g, 3)), radius * 0.83, g, s, across)
+    }
+}

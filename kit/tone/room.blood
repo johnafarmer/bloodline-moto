@@ -1,0 +1,81 @@
+// What stands at the end: a space around the sound, and the last hand on the loudness.
+namespace tone
+
+/// Eight lines that feed each other: a space too big and too rough to hear its walls one by one.
+pub struct Room {
+    priv lines: Vec<Line>
+    priv long: [u32; 8]
+    priv keep: [f32; 8]
+    priv dull: [f32; 8]
+    priv soft: f32
+}
+
+/// Seconds, chosen so that no pitch rings louder than the others.
+const LENGTHS: [f32; 8] = [0.0637, 0.0789, 0.0923, 0.1069, 0.1217, 0.1361, 0.1523, 0.1697]
+
+/// A `size` of 1 is a gorge, 0.1 a cellar. `seconds` until it is a thousandth of what it was, `hz` above which its walls swallow more.
+pub fn room(size: f32, seconds: f32, hz: f32, rate: f32) -> Room {
+    let lines: Vec<Line> = []
+    let long: [u32; 8] = [0; 8]
+    let keep: [f32; 8] = [0.0; 8]
+    for i in 0..8 {
+        long[i] = std.num.max((LENGTHS[i] * size * rate).to_u32() | 1, 3)
+        // Mingling eight makes them louder by the root of eight.
+        keep[i] = std.f32.exp(-6.9 * LENGTHS[i] * size / seconds) * 0.35355338
+        lines.push(line(long[i]))
+    }
+    Room { lines, long, keep, dull: [0.0; 8], soft: below(hz, rate) }
+}
+
+/// Puts one sample in and takes one for each ear out.
+@inline
+pub fn Room.hear(mut r: Room, x: f32) -> (f32, f32) {
+    let v: [f32; 8] = [0.0; 8]
+    for i in 0..8 {
+        r.dull[i] += (r.lines[i].whole(r.long[i] - 1) - r.dull[i]) * r.soft + FAINT
+        v[i] = r.dull[i] * r.keep[i]
+    }
+    // Every line hears every other one, half of them upside down. Three rounds of sums do it for all eight.
+    for far in [1u64, 2u64, 4u64] {
+        for i in 0..8u64 {
+            if i & far == 0 {
+                let a = v[i]
+                let b = v[i + far]
+                v[i] = a + b
+                v[i + far] = a - b
+            }
+        }
+    }
+    for i in 0..8 { r.lines[i].put(v[i] + (if i % 2 == 0 { x } else { -x })) }
+    (r.dull[0] - r.dull[3] + r.dull[4] - r.dull[7], r.dull[1] - r.dull[2] + r.dull[5] - r.dull[6])
+}
+
+/// Turns two ears down together before something too loud arrives, and lets go slowly. What comes out never reaches 1.
+pub struct Guard {
+    priv left: Line
+    priv right: Line
+    priv ahead: u32
+    priv hold: f32
+    priv loud: f32
+    priv down: f32
+    priv up: f32
+    priv most: f32
+}
+
+/// It hears `early` seconds ahead, and everything is late by as much. `most` is as loud as it lets things be.
+pub fn guard(early: f32, back: f32, most: f32, rate: f32) -> Guard {
+    let ahead = (early * rate).to_u32()
+    Guard { left: line(ahead), right: line(ahead), ahead, hold: 0.0, loud: 1.0, down: reach(early * 0.25, rate), up: reach(back, rate), most }
+}
+
+@inline
+pub fn Guard.hear(mut g: Guard, left: f32, right: f32) -> (f32, f32) {
+    let peak = std.f32.max(std.f32.abs(left), std.f32.abs(right))
+    // The loudest lately, falling so slowly that a low note does not make it shake.
+    g.hold = if peak > g.hold { peak } else { g.hold + (peak - g.hold) * g.up + FAINT }
+    let want = if g.hold > g.most { g.most / g.hold } else { 1.0 }
+    g.loud += (want - g.loud) * g.down
+    g.left.put(left)
+    g.right.put(right)
+    (squash(g.left.whole(g.ahead) * g.loud), squash(g.right.whole(g.ahead) * g.loud))
+}

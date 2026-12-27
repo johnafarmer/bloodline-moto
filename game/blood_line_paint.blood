@@ -1,0 +1,110 @@
+namespace blood_line
+
+/// The numbers of the line. No dust hangs over blood: `dryAir` clears it as far as the pool reaches.
+pub fn numbers() -> shade.Piece {
+    shade.piece("blood_numbers", [], shade.Glsl"""
+        layout(std140) uniform B2_blood_line {
+          vec4 courseLine, pulseLine;
+          vec4 marksLine[${COUNT.to_i64().to_i32()}];
+        };
+        float dryAir(float far) {
+          float reach = pulseLine.w - courseLine.z;
+          return courseLine.x == 0.0 ? 1.0 : 1.0 - pulseLine.x * (1.0 - smoothstep(reach, reach + 5.0, far));
+        }
+        """)
+}
+
+/// The two grass maps and the ground ask for the same banks, in trail meters.
+pub fn banks() -> shade.Piece {
+    shade.piece("blood_banks", [sky.chance(), numbers()], shade.Glsl"""
+
+        struct Stream { float edge, side, width, ask, fade, vein; };
+        Stream streamAt(vec2 road, float far) {
+          Stream dry = Stream(10.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+          float s = road.x, ahead = s - courseLine.z;
+          if (courseLine.x == 0.0 || abs(road.y) > 7.0 || s < -1.0 || s > courseLine.w || ahead < -18.0 || ahead > 104.0 || far > 96.0) return dry;
+          float u = (s - courseLine.y) / ${lines.GAP};
+          int i = int(u);
+          vec4 mark = mix(marksLine[i], marksLine[i+1], fract(u));
+          // One warning for the whole approach. Let it run to the bend
+          // that asks for the brakes and go quiet again on the far side.
+          // It swells out of the vein and runs out into it again, on
+          // either bank in its own time.
+          float bank = road.y < mark.x ? 3.0 : 11.0;
+          float lobe = noise(vec2(0.37 * s, bank)) - 0.5;
+          float slow = 2.4 * lobe;
+          float ask = pulseLine.x * smoothstep(-7.5, -0.5, ahead + slow) * (1.0 - smoothstep(-7.0, 4.0, s - pulseLine.w + 2.0 * slow));
+          float show = courseLine.x < 1.5 ? 1.0 : smoothstep(0.0, 0.32, ask);
+          if (show == 0.0 || abs(road.y) > mark.z) return dry;
+          vec2 both = road.y - mark.xy;
+          float side = abs(both.y) < abs(both.x) ? both.y : both.x;
+          if (abs(side) > 0.48 + ask * (mark.z + 1.5)) return dry;
+          float close = 1.0 - smoothstep(11.0, 35.0, far);
+          float beat = pulseLine.y * close;
+          float vein = noise(vec2(0.83 * s, 9.0));
+          // Spill farther toward the bank with more room. At the fin
+          // each arm keeps its own current.
+          float room = mark.z - sign(side) * (road.y - side);
+          float broad = min(room, 2.6) * min(0.94, 0.76 + 0.045 * beat + 0.42 * lobe + 0.16 * (vein - 0.5));
+          float width = mix((0.070 + 0.034 * (1.0 - close)) * (0.72 + 0.60 * noise(vec2(1.9 * s, 23.0))), broad, ask);
+          side += (vein - 0.5) * 0.040 * close;
+          float grit = noise(road * vec2(5.2, 2.0)) - 0.5;
+          width = (width + min(0.035, 0.20 * width) * close * grit) * show;
+          float edge = abs(side) - width;
+          float fade = (1.0 - smoothstep(52.0, 92.0, far)) * smoothstep(-18.0, -9.0, ahead)
+                     * smoothstep(0.0, 3.0, courseLine.w - s) * smoothstep(-1.0, 1.5, s);
+          // The last drop from the countdown lands 46 meters ahead.
+          fade *= 1.0 - smoothstep(135.0 * pulseLine.z, 135.0 * pulseLine.z + 5.0, abs(s - 46.0));
+          return Stream(edge, side, width, ask, fade * show, vein);
+        }
+        """)
+}
+
+/// A dark, damp cut at the banks and one smooth skin across the ruts.
+pub fn paint() -> shade.Piece {
+    shade.piece("blood_line", [bike_blood.piece(), banks()], shade.Glsl"""
+        vec3 runningBlood(vec3 ground, vec2 road, vec3 ray, vec3 normal_, float light_) {
+          if (courseLine.x == 0.0) return ground;
+          vec2 point = fwidth(road);
+          float far = length(ray);
+          Stream water = streamAt(road, far);
+          float aa = clamp(0.74 * point.y + 0.023 * point.x, 0.008, 0.18);
+          if (water.edge > 0.07 + aa) return ground;
+          float close = 1.0 - smoothstep(11.0, 35.0, far);
+          float small = 1.0 - smoothstep(0.04, 0.30, point.x);
+          float side = water.side, vein = water.vein, run = road.x - 2.4 * eye.w;
+          float strand = noise(vec2(0.67 * run, 6.0 * side));
+          float wet = 1.0 - smoothstep(-0.02, 0.06 + aa, water.edge);
+          float pool = 1.0 - smoothstep(-aa, aa, water.edge);
+          vec3 earth = ground * mix(vec3(1.0), vec3(0.40, 0.22, 0.19), wet * mix(0.45, 1.0, water.ask));
+          float across = clamp(side / max(water.width, 0.04), -1.0, 1.0);
+          float thread = noise(vec2(1.43 * run + 0.34 * strand, side * 24.0 + 1.7 * vein));
+          float flow = close * (strand - 0.5) + small * (thread - 0.5);
+          // A vein is thin enough for the light to get through. A pool is
+          // deep and dark, and ruby only where it runs out at the banks.
+          float shore = 1.0 - smoothstep(0.0, 0.34, -water.edge);
+          float red = mix(0.62 + 0.26 * flow, 0.31 + 0.22 * flow + 0.26 * shore, smoothstep(0.0, 0.5, water.ask));
+          // Ruby where light gets through, and never paint: past that it only gets wider, and the sky on it brighter.
+          vec3 wine = blood_deep(clamp(red, 0.12, 0.70), 0.43 + 0.31 * light_, 1.0);
+          // A pool lies smoother than the ground under it. Every bump down
+          // there would show as a band across its skin.
+          float still_ = smoothstep(0.0, 0.6, water.ask);
+          normal_ = normalize(mix(normalize(normal_), vec3(0.0, 1.0, 0.0), 0.88 * still_));
+          vec3 view = ray / max(far, 0.01);
+          float skim = 1.0 - clamp(dot(normal_, -view), 0.0, 1.0);
+          vec3 way = reflect(view, normal_);
+          way.xz *= mix(1.0, 0.16, still_);
+          vec3 sky_ = glass_sky(way);
+          // Long windows of sky draw out with the current. Their edges
+          // soften and finally disappear before they get down to a pixel.
+          float lip = abs(across + 0.42 + flow * 0.40);
+          float shine = 1.0 - smoothstep(0.02, 0.24 + aa, lip);
+          float other = 1.0 - smoothstep(0.0, 0.13 + aa, abs(across - 0.62 + flow * 0.40));
+          float gleam = (shine * mix(smoothstep(0.42, 0.72, strand), 1.0, still_) + 0.45 * other * still_) * mix(0.20 + 0.94 * smoothstep(0.12, 0.80, thread), 0.34 + 0.30 * strand, water.ask) * close;
+          float mirror = 0.012 + 0.30 * skim * skim * skim * water.ask;
+          wine += sky_ * (mirror + gleam * mix(0.60, 0.30, water.ask)) * (0.60 + 0.40 * light_);
+          wine *= 1.0 - 0.48 * smoothstep(-0.042, 0.0, water.edge) * close;
+          return mix(ground, mix(earth, wine, pool), water.fade);
+        }
+        """)
+}

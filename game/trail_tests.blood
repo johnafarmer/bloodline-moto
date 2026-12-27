@@ -1,0 +1,223 @@
+// Tests marked `native` lay the whole trail, which is more than Blood's own test machine has room for: they run as native code.
+namespace trail
+
+priv fn close(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
+
+@tag("native")
+test "the course starts and ends where the place says, in three to four minutes" {
+    let t = make(dolomites.line())
+    let a = t.at(0.0)
+    let b = t.at(t.length())
+    assert close(a.x, 0.0, 0.1) && close(a.z, 0.0, 0.1) && close(a.y, 2380.0, 2.0) && a.hz < -0.95
+    assert close(b.x, 280.0, 0.1) && close(b.z, -3400.0, 0.1) && close(b.y, 1391.0, 3.0)
+    assert t.length() > 4000.0 && t.length() < 4300.0
+    assert t.time(0.0, t.length()) > 180.0 && t.time(0.0, t.length()) < 240.0
+    let (behind, past) = t.ends()
+    assert behind < -40.0 && past > t.length() + 80.0
+}
+
+@tag("native")
+test "every meter can be ridden: wide enough, never too tight, never uphill for long, and near its line" {
+    let t = make(dolomites.line())
+    let n = t.length().to_u64()
+    let ok: u64 = 0
+    for i in 0..n {
+        let p = t.at(i.to_f32())
+        let off = p.x - 280.0 * (p.z / -3400.0)
+        let lines = p.fast.abs() <= p.wide * 0.5 && p.short.abs() <= p.wide * 0.5
+        if p.wide >= 1.55 && p.wide <= 5.01 && p.bend.abs() < 0.085 && p.fall > -0.02 && p.fall < 0.5 && off.abs() < 260.0 && lines && p.speed > 0.9 && p.speed < 28.0 { ok += 1 }
+    }
+    assert ok == n
+}
+
+@tag("native")
+test "in a hairpin the fast line stays outside and the short one inside" {
+    let t = make(dolomites.line())
+    let seen: u64 = 0
+    let good: u64 = 0
+    for c in t.calls() {
+        if c.what != HAIRPIN { continue }
+        let p = t.at(c.along + 16.0)
+        seen += 1
+        if (p.short - p.fast) * c.way > 0.6 { good += 1 }
+    }
+    assert seen == 3 && good == 3
+}
+
+/// Rides over a lip at the good speed and flies until it meets the trail again. Answers how far past the lip, and how fast it comes down onto the slope.
+priv fn fly(t: Trail, h: hops.Set) -> (f32, f32) {
+    let lip = h.lip()
+    let v = t.at(lip).speed
+    let base = t.at(lip)
+    let steep = -base.fall + (t.lift(lip - 0.05, 1.0) - t.lift(lip - 0.55, 1.0)) / 0.5
+    let along = v / (1.0 + steep * steep).sqrt()
+    let up = along * steep
+    let y = base.y + h.high
+    let s = lip
+    while s < lip + 90.0 {
+        s += along / 240.0
+        y += up / 240.0
+        up -= 9.81 / 240.0
+        let g = t.at(s).y + t.lift(s, 1.0)
+        if y <= g && s > lip + 0.5 {
+            let slope = (t.at(s + 0.2).y + t.lift(s + 0.2, 1.0) - g) / 0.2
+            return (s - lip, (slope * along - up) / (1.0 + slope * slope).sqrt())
+        }
+    }
+    (999.0, 999.0)
+}
+
+@tag("native")
+test "at the good speed every jump lands on its landing, softly enough" {
+    let t = make(dolomites.line())
+    let jumps: u64 = 0
+    for i in 0..t.hops() {
+        let h = t.hop(i)
+        if !h.throws() { continue }
+        let (far, hard) = fly(t, h)
+        jumps += 1
+        // Off a broken edge it goes down deeper. The springs take twice as much.
+        assert hard < if h.kind == course.BREAK { 6.8 } else { 4.7 }
+        if h.kind == course.BREAK { assert far > 6.0 && far < h.flat + h.down } else if h.kind != course.STEP { assert far > h.flat - 0.5 && far < h.flat + h.down + 3.0 }
+    }
+    assert jumps > 6
+}
+
+@tag("native")
+test "a place beside the trail is found again from the last answer" {
+    let t = make(dolomites.line())
+    let last = Near { along: 0.0, side: 0.0 }
+    let ok = true
+    for i in 0..1300 {
+        let s = i.to_f32() * 3.1
+        let p = t.at(s)
+        let side = ((i % 7).to_f32() - 3.0) * 0.9
+        last = t.near(p.x - p.hz * side, p.z + p.hx * side, last.along)
+        if !close(last.along, s, 0.1) || !close(last.side, side, 0.05) { ok = false }
+    }
+    assert ok
+    let p = t.at(1777.0)
+    assert close(t.find(p.x, p.z).along, 1777.0, 0.1)
+}
+
+@tag("native")
+test "whoever falls is put back behind the fall, on a straight, with a run at the next jump" {
+    let t = make(dolomites.line())
+    let ok = true
+    for i in 0..t.length().to_u64() {
+        let s = i.to_f32()
+        let b = t.back(s)
+        let n = t.find(b.x, b.z).along
+        if n > s + 0.6 || n < s - 260.0 || b.bend.abs() > 0.024 { ok = false }
+    }
+    assert ok
+}
+
+@tag("native")
+test "what comes next is always ahead, and the finish is the last of it" {
+    let t = make(dolomites.line())
+    let ok = true
+    for i in 0..t.length().to_u64() { if t.next(i.to_f32()).along < i.to_f32() - 1.0 { ok = false } }
+    assert ok
+    assert t.next(t.length() - 5.0).what == FINISH && t.next(t.length() + 50.0).what == FINISH
+}
+
+@budget(max_heap_allocs: 0)
+priv fn quiet(t: Trail) -> f32 {
+    let a = t.near(3.0, -44.0, 40.0)
+    t.at(a.along).speed + t.lift(1350.0, 0.0) + t.next(5.0).along + t.back(900.0).x + t.chop(700.0)
+}
+
+@tag("native")
+test "asking the trail allocates nothing" {
+    let t = make(dolomites.line())
+    assert quiet(t).is_finite()
+}
+
+test "every hop in the course is one a bike can fly: from its good speed onto the steep of its landing" {
+    let thrown: u64 = 0
+    for c in dolomites.HOPS {
+        let h = hops.Set { from: 0.0, kind: c.kind, up: c.up, flat: c.flat, down: c.down, high: c.high }
+        assert h.lift(0.0, 1.0) == 0.0 && h.lift(h.long(), 1.0) == 0.0
+        if !h.throws() || c.kind == course.STEP || c.kind == course.BREAK { continue }
+        thrown += 1
+        assert close(h.lift(h.up - 0.001, 1.0), h.high, 0.01)
+        let steep = 2.0 * h.high / h.up
+        let far = h.flat + h.down * 0.42
+        let t = far / h.most()
+        assert close(h.high + steep * far - 4.905 * t * t, h.lift(h.up + far, 1.0), 0.05)
+        assert h.most() > 15.0 && h.most() < 27.0
+    }
+    assert thrown == 5
+}
+
+test "a double has its gap on the right and is filled on the left" {
+    let h = hops.Set { from: 0.0, kind: course.DOUBLE, up: 14.0, flat: 22.0, down: 20.0, high: 1.8 }
+    assert h.lift(24.0, 1.5) < 0.6 && h.lift(24.0, -1.5) > 1.5
+}
+
+test "the marks of the course are far enough apart, and the parts follow each other" {
+    for i in 1..dolomites.MARKS.len() {
+        let a = dolomites.MARKS[i - 1]
+        let b = dolomites.MARKS[i]
+        assert (b.x - a.x).hypot(b.z - a.z) > 15.0 && b.fall >= 0.0 && b.fall < 0.5
+    }
+    for k in 1..dolomites.PARTS.len() { assert dolomites.PARTS[k].mark > dolomites.PARTS[k - 1].mark }
+    assert dolomites.PARTS[dolomites.DROP].mark < dolomites.FINISH_MARK
+}
+
+@tag("native")
+test "the bare earth is a ribbon: thin on the crest, broad at lips and in hairpins, and always inside the trail" {
+    let t = make(dolomites.line())
+    let knife: f32 = 0.0
+    let thin: u64 = 0
+    let all: u64 = 0
+    let lip: f32 = 9.0
+    let hairpin: f32 = 0.0
+    for i in 0..t.length().to_u64() {
+        let s = i.to_f32()
+        let p = t.at(s)
+        assert p.bare > 0.12 && p.bare * 2.0 < p.wide + 0.5
+        assert p.lane.abs() + 0.2 < p.wide * 0.5
+        if p.part == dolomites.KNIFE {
+            all += 1
+            knife = knife.max(p.bare * 2.0)
+            if p.bare * 2.0 < 0.7 { thin += 1 }
+        }
+        if p.bend.abs() > 0.055 { hairpin = hairpin.max(p.bare * 2.0) }
+    }
+    // Most of the crest is a scratch in the turf. Only ledges and rocks widen it.
+    assert thin * 10 > all * 6 && knife < 2.6
+    assert hairpin > 1.8
+    for i in 0..t.hops() {
+        let h = t.hop(i)
+        if h.kind == course.TABLETOP || h.kind == course.DOUBLE { lip = lip.min(t.at(h.lip() - 2.0).bare * 2.0) }
+    }
+    assert lip > 1.8
+}
+
+@tag("native")
+test "the bare earth wanders from side to side on the ridge, and never where a jump throws" {
+    let t = make(dolomites.line())
+    let turns: u64 = 0
+    let far: f32 = 0.0
+    let was: f32 = 0.0
+    let least: f32 = 9.0
+    let most: f32 = -9.0
+    for i in t.part_from(dolomites.KNIFE).to_u64()..t.part_from(dolomites.SADDLE).to_u64() {
+        let p = t.at(i.to_f32())
+        least = least.min(p.lane)
+        most = most.max(p.lane)
+        // Every time it goes over the middle it has come from one side and goes to the other.
+        if p.lane * was < 0.0 {
+            turns += 1
+            far = far.max(most - least)
+            least = p.lane
+            most = p.lane
+        }
+        was = p.lane
+        assert p.kept >= 0.0 && p.kept <= 1.0
+    }
+    assert turns > 12 && far > 0.45
+    for i in 0..t.hops() { if t.hop(i).throws() { assert t.at(t.hop(i).lip()).kept == 0.0 } }
+}

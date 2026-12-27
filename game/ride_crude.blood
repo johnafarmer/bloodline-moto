@@ -1,0 +1,52 @@
+// Somebody who has never ridden, made of rules: holds the gas, sees where he is a quarter of a second late, knows no bend before he is in it, and presses the key toward the middle all the way or not
+// at all. A bike that only good riders can steer does not get him home.
+namespace ride
+
+/// Steps from what is so to when he sees it.
+const LATE: u64 = 26
+/// So far out he reaches for a key, in meters, and so many seconds ahead he guesses from how fast he goes to the side.
+const MINDS: f32 = 0.7
+const GUESSES: f32 = 0.6
+/// So far off the trail or at a standstill for so many steps, he asks to be put back.
+const GONE: f32 = 12.0
+const ASKS: u32 = 180
+
+@derive(Copy)
+pub struct Crude {
+    seen: [f32; 26] = [0.0; 26]
+    next: u64 = 0
+    was: f32 = 0.0
+    out: u32 = 0
+}
+
+/// One step, `side` meters to the right of the middle of the trail.
+pub fn Crude.press(mut c: Crude, mut raw: stage.Raw, side: f32, speed: f32) {
+    let goes = std.f32.clamp((side - c.was) / STEP, -30.0, 30.0)
+    c.was = side
+    let aim = c.seen[c.next]
+    c.seen[c.next] = side + goes * GUESSES
+    c.next = (c.next + 1) % LATE
+    raw.key("KeyW", true)
+    raw.key("KeyD", aim < -MINDS)
+    raw.key("KeyA", aim > MINDS)
+    c.out = if std.f32.abs(side) > GONE || speed < 1.0 { c.out + 1 } else { 0 }
+    raw.key("KeyR", c.out >= ASKS)
+    if c.out >= ASKS { c.out = 0 }
+}
+
+/// He sees the blood a quarter second late, holds the gas and presses S
+/// only when it says to brake. He can also aim at it instead of the middle.
+pub struct Follower {
+    pub rider: Crude = Crude {}
+    priv brake: [bool; 30] = [false; 30]
+    priv next: u64 = 0
+}
+
+pub fn Follower.new() -> Follower { Follower {} }
+
+pub fn Follower.press(mut f: Follower, mut raw: stage.Raw, line: good_line.Line, near: trail.Near, speed: f32, warning: blood_line.Warning, aims: bool) {
+    f.rider.press(mut raw, near.side - if aims { line.at(near.along).side } else { 0.0 }, speed)
+    raw.key("KeyS", f.brake[f.next])
+    f.brake[f.next] = warning.pooled
+    f.next = (f.next + 1) % f.brake.len()
+}

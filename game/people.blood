@@ -1,0 +1,189 @@
+// People: families in the grass who came to watch, and walkers with their packs. They turn to look, wave with one arm or both as you come by, and step aside for whoever leaves the trail toward them.
+namespace people
+
+@derive(Copy)
+pub struct Walker {
+    pub at: space.V3
+    pub was: space.V3
+    pub heading: f32
+    pub speed: f32
+    pub gait: f32
+    /// How far chest and head are turned from where the feet point, to the right more than 0, in radians, and how fast the feet come after, in radians a second.
+    pub twist: f32
+    pub spin: f32
+    /// Seconds until he notices who comes, and whom he is waving at.
+    priv slow: f32
+    priv steps: bool
+    /// How high the arm is, 0 to 1.
+    pub wave: f32
+    priv home: space.V3
+    priv faces: f32
+    pub seed: u32
+    /// How tall, 1 for a grown-up, and whether it is a walker with a pack.
+    pub size: f32
+    pub hiker: bool
+    /// Waves with both arms.
+    pub both: bool
+    pub seated: bool = false
+    priv ledge: bool = false
+}
+
+/// Seconds before a bike would be there that somebody steps aside, and how much room he wants, in meters.
+const SEES: f32 = 0.9
+const ROOM: f32 = 1.5
+const HURRIES: f32 = 4.2
+
+/// A few people together somewhere in a part of the trail: from where to where, as shares of it, how many are grown up, and how many are children.
+@derive(Copy)
+pub struct Party {
+    pub part: u64
+    pub from: f32
+    pub to: f32
+    pub big: u32
+    pub small: u32
+    pub hikers: bool
+}
+
+/// How many seconds it takes this one to notice: everybody has his own, so that a family turns one after the other.
+fn notices(seed: u32) -> f32 { 0.10 + 0.9 * ((seed >> 2) % 8).to_f32() / 7.0 }
+
+/// How far chest and head go around on feet that stand, in radians, and how far from it they are when the feet have come after.
+const TWISTS: f32 = 1.05
+const SETTLES: f32 = 0.20
+/// How fast somebody turns on the spot, in radians a second, and how far from his middle his feet are then, in meters.
+const PIVOTS: f32 = 2.2
+pub const TURNS_ON: f32 = 0.13
+
+/// How far a leg swings to each side, in radians, at a speed.
+pub fn stride(speed: f32) -> f32 { std.f32.clamp(0.16 + speed * 0.13, 0.16, 0.60) }
+
+pub struct Crowd {
+    pub all: Vec<Walker>
+    /// How they stood when the mountain was made.
+    priv first: Vec<Walker>
+}
+
+pub fn none() -> Crowd { Crowd { all: [], first: [] } }
+
+/// Finds everybody a place. Once, when the mountain is there.
+/// One family stands beside the bend `bend` meters along, close to the trail, one arm up.
+pub fn make(l: land.Land, parties: [Party], bend: f32) -> Crowd {
+    let c = none()
+    let luck: u32 = 90001
+    c.watch(l, bend, mut luck)
+    for g in parties {
+        let (a, b) = (l.trail.part_from(g.part), l.trail.part_to(g.part))
+        let spot = grounds.stand(l, a + (b - a) * g.from, a + (b - a) * g.to, 3.2)
+        // They look up the trail, from where the noise comes.
+        let up = l.trail.at(spot.along - 30.0)
+        for n in 0..g.big + g.small {
+            let child = n >= g.big
+            // Beside each other, facing up the trail, the children in front.
+            let place = grounds.look(l, spot.along + (if child { -0.9 } else { 0.0 }) + (parts.next(mut luck) - 0.5) * 0.7, spot.side + (n.to_f32() - (g.big + g.small).to_f32() * 0.5) * 0.95 * std.f32.signum(spot.side))
+            let faces = std.f32.atan2(up.x - place.at.x, place.at.z - up.z) + (parts.next(mut luck) - 0.5) * 0.5
+            let seed = (parts.next(mut luck) * 100000.0).to_u32()
+            c.first.push(Walker {
+                at: place.at, was: place.at, heading: faces, speed: 0.0, gait: 0.0, twist: 0.0, spin: 0.0, slow: notices(seed), steps: false, wave: 0.0, home: place.at, faces, seed, size: if child { 0.58 + 0.16 * parts.next(mut luck) } else { 0.94 + 0.1 * parts.next(mut luck) },
+                hiker: g.hikers, both: seed % 6 == 1,
+            })
+        }
+    }
+    c
+}
+
+/// A grown-up who waves and two children, at a bend.
+fn Crowd.watch(mut c: Crowd, l: land.Land, bend: f32, mut luck: u32) {
+    let s = l.trail.at(bend)
+    let out: f32 = if l.trail.at(bend + 12.0).bend > 0.0 { -1.0 } else { 1.0 }
+    let edge = s.wide * 0.5
+    // The outside, unless it drops away there.
+    if grounds.look(l, bend, out * (edge + 2.5)).bad > grounds.look(l, bend, -out * (edge + 2.5)).bad + 0.25 { out = -out }
+    let up = l.trail.at(bend - 25.0)
+    for (seed, ahead, side, size) in [(3502u32, 0.0f32, 0.6f32, 1.0f32), (3500u32, 1.5f32, 0.3f32, 0.60f32), (4925u32, 1.4f32, 1.9f32, 0.68f32)] {
+        let at = grounds.look(l, bend + ahead, out * (edge + side)).at
+        let faces = std.f32.atan2(up.x - at.x, at.z - up.z) + (parts.next(mut luck) - 0.5) * 0.4
+        c.first.push(Walker { at, was: at, heading: faces, speed: 0.0, gait: 0.0, twist: 0.0, spin: 0.0, slow: notices(seed), steps: false, wave: 0.0, home: at, faces, seed, size, hiker: false, both: false })
+    }
+}
+
+/// Feet set on a ledge or dangling over it. Only the upper body turns here.
+pub fn Crowd.on_rock(mut c: Crowd, at: space.V3, faces: f32, seed: u32, seated: bool) {
+    c.first.push(Walker { at, was: at, home: at, faces, heading: faces, speed: 0.0, gait: 0.0, twist: 0.0, spin: 0.0, slow: notices(seed),
+        steps: false, wave: 0.0, seed, size: if seated { 1.0 } else { 0.93 + 0.08 * (seed % 2).to_f32() }, hiker: !seated, both: false, seated, ledge: true })
+}
+
+/// Everybody back to his place, for a new race.
+pub fn Crowd.settle(mut c: Crowd) {
+    c.all.clear()
+    for i in 0..c.first.len() { c.all.push(c.first[i]) }
+}
+
+pub fn Crowd.step(mut c: Crowd, l: land.Land, comers: [flock.Comer; 6]) {
+    for w in mut c.all {
+        w.was = w.at
+        w.live(l, comers)
+    }
+}
+
+fn Walker.live(mut w: Walker, l: land.Land, comers: [flock.Comer; 6]) {
+    let near: f32 = 70.0
+    let goal = w.faces
+    let flees = false
+    let away: f32 = 0.0
+    for c in comers {
+        if !c.here { continue }
+        let far = std.f32.hypot(c.at.x - w.at.x, c.at.z - w.at.z)
+        if far > 70.0 { continue }
+        if far < near {
+            near = far
+            goal = std.f32.atan2(c.at.x - w.at.x, w.at.z - c.at.z)
+        }
+        let (soon, miss, side) = c.passes(w.at)
+        if soon > -0.1 && soon < SEES && miss < ROOM {
+            flees = true
+            away = ride.heading_of(c.going) + side * std.f32.HALF_PI
+        }
+    }
+    let back = std.f32.hypot(w.home.x - w.at.x, w.home.z - w.at.z)
+    let pace: f32 = 0.0
+    let way = w.heading
+    if w.ledge { flees = false }
+    if flees {
+        pace = HURRIES
+        way = away
+        goal = away
+    } else if near > 40.0 && back > 0.4 {
+        pace = 1.2
+        way = std.f32.atan2(w.home.x - w.at.x, w.at.z - w.home.z)
+        goal = way
+    }
+    let sees = near < 58.0
+    w.slow = if sees { std.f32.max(0.0, w.slow - ride.STEP) } else { notices(w.seed) }
+    if w.slow > 0.0 && !flees { goal = w.faces }
+    let round = ride.wrapped(goal - w.heading)
+    if pace > 0.0 {
+        // On his way he looks where he goes.
+        w.steps = false
+        w.spin = ride.ease(w.spin, std.f32.clamp(round * 6.0, -7.0, 7.0), 14.0)
+        w.twist = ride.ease(w.twist, 0.0, 6.0)
+    } else {
+        // Head and chest follow the bike. The feet stay where they are, until that is no longer enough: then they come after, step by step.
+        if !w.ledge && std.f32.abs(round) > TWISTS { w.steps = true }
+        if std.f32.abs(round) < SETTLES { w.steps = false }
+        w.spin = ride.ease(w.spin, if w.steps { std.f32.clamp(round * 4.0, -PIVOTS, PIVOTS) } else { 0.0 }, 9.0)
+        w.twist = ride.ease(w.twist, std.f32.clamp(round, -TWISTS, TWISTS), 5.0)
+    }
+    w.heading = ride.wrapped(w.heading + w.spin * ride.STEP)
+    w.speed = ride.ease(w.speed, pace, 12.0)
+    w.wave = ride.ease(w.wave, if sees && w.slow <= 0.0 && !flees && w.seed % 5 != 0 { 1.0 } else { 0.0 }, 4.0)
+    if w.speed < 0.02 {
+        w.gait = ride.wrapped(w.gait + std.f32.abs(w.spin) * TURNS_ON / w.size * beasts.paces(stride(0.0), 0.86) * ride.STEP)
+        return
+    }
+    let out = ride.way_of(way)
+    w.at.x += out.x * w.speed * ride.STEP
+    w.at.z += out.z * w.speed * ride.STEP
+    w.at.y += (ground.Ground.spot(l, w.at.x, w.at.z).height - w.at.y) * 0.3
+    // Every foot stands while it carries.
+    w.gait = ride.wrapped(w.gait + w.speed / w.size * beasts.paces(stride(w.speed), 0.86) * ride.STEP)
+}

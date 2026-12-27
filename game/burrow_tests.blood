@@ -1,0 +1,38 @@
+namespace burrow
+
+fn at_home() -> Burrow {
+    let b = none()
+    b.marmots.push(Marmot { at: space.ZERO, heading: 0.0, up: 1.0, seen: false })
+    b.coveys.push(Covey { at: space.ZERO, flew: 0, way: 0.3 })
+    b
+}
+
+test "a marmot whistles once, hides, and comes up again" {
+    let b = at_home()
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    let whistles: u32 = 0
+    for i in 0..600u32 {
+        comers[5] = flock.Comer { at: space.v3(4.0, 0.0, 90.0 - i.to_f32() * 0.15), going: space.v3(0.0, 0.0, -18.0), here: true }
+        b.step(comers, 5, i + 1)
+        if b.whistle > 0.0 { whistles += 1 }
+    }
+    assert whistles == 1 && b.marmots[0].up == 0.0
+    assert b.coveys[0].flew > 0
+    comers[5] = flock.Comer { at: space.v3(0.0, 0.0, -150.0), going: space.ZERO, here: true }
+    for i in 0..600u32 { b.step(comers, 5, i + 601) }
+    assert b.marmots[0].up == 1.0
+}
+
+test "birds rise from the grass and never jump" {
+    let c = Covey { at: space.ZERO, flew: 1, way: 1.0 }
+    for n in 0..EACH {
+        let was = c.bird(n, 0.0)
+        assert was.at.y < 0.6
+        for i in 1..240u32 {
+            let now = c.bird(n, i.to_f32() / 60.0)
+            assert now.at.minus(was.at).long() < 0.45
+            was = now
+        }
+        assert was.at.y > 6.0
+    }
+}

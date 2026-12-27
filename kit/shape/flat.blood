@@ -1,0 +1,66 @@
+// Solids that begin as a drawing on paper: an outline, how thick it is, and how round its edges are.
+namespace shape
+
+/// How far a place on the paper is from a closed outline, less than 0 inside. The corners may go round either way.
+pub fn outline(x: f32, y: f32, all: [[f32; 2]]) -> f32 {
+    let many = all.len()
+    let near: f32 = 1.0e12
+    let inside = false
+    let bx = all[many - 1][0]
+    let by = all[many - 1][1]
+    for i in 0..many {
+        let ax = all[i][0]
+        let ay = all[i][1]
+        let (ex, ey) = (bx - ax, by - ay)
+        let (wx, wy) = (x - ax, y - ay)
+        let t = std.f32.clamp((wx * ex + wy * ey) / std.f32.max(ex * ex + ey * ey, 1.0e-12), 0.0, 1.0)
+        let (dx, dy) = (wx - ex * t, wy - ey * t)
+        near = std.f32.min(near, dx * dx + dy * dy)
+        if (ay <= y) != (by <= y) && (wx < ex * wy / ey) { inside = !inside }
+        bx = ax
+        by = ay
+    }
+    let d = std.f32.sqrt(near)
+    if inside { -d } else { d }
+}
+
+/// An outline made round by `r`: its corners go in, its straight parts stay.
+pub fn rounded(x: f32, y: f32, all: [[f32; 2]], r: f32) -> f32 {
+    // Inside, the distance to a corner that sticks out is already round, so growing a smaller outline is done by melting the sides that meet.
+    let many = all.len()
+    let d = outline(x, y, all)
+    if d < -r * 1.5 || d > r * 2.0 { return d }
+    let worst: f32 = -1.0e6
+    for i in 0..many {
+        let a = all[i]
+        let b = all[(i + 1) % many]
+        let c = all[(i + 2) % many]
+        let turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+        if turn <= 0.0 { continue }
+        let p = side(x, y, a, b)
+        let q = side(x, y, b, c)
+        if p < -r || q < -r { continue }
+        let (u, v) = (p + r, q + r)
+        worst = std.f32.max(worst, std.f32.hypot(u, v) - r)
+    }
+    std.f32.max(d, worst)
+}
+
+/// How far to the right of the way from `a` to `b`: outside, for an outline that goes against the clock.
+fn side(x: f32, y: f32, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (ex, ey) = (b[0] - a[0], b[1] - a[1])
+    ((x - a[0]) * ey - (y - a[1]) * ex) / std.f32.hypot(ex, ey)
+}
+
+/// A drawing `d` made `half` thick to each side, where `z` is how far from the paper, with edges rounded by `r`.
+pub fn raised(d: f32, z: f32, half: f32, r: f32) -> f32 {
+    let a = d + r
+    let b = std.f32.abs(z) - half + r
+    std.f32.min(std.f32.max(a, b), 0.0) + std.f32.hypot(std.f32.max(a, 0.0), std.f32.max(b, 0.0)) - r
+}
+
+/// Both at once, with a round edge where they meet.
+pub fn both_round(a: f32, b: f32, r: f32) -> f32 {
+    let (u, v) = (std.f32.max(a + r, 0.0), std.f32.max(b + r, 0.0))
+    std.f32.min(std.f32.max(a, b), -r) + std.f32.hypot(u, v)
+}

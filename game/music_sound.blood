@@ -1,0 +1,52 @@
+// The last step at the speaker. Only the song gives up space to the engine and the stones.
+namespace music
+
+struct Channel {
+    body: tone.Band
+    bite: tone.Band
+}
+
+fn channel(rate: f32) -> Channel {
+    Channel { body: tone.band(100.0, 0.8, rate), bite: tone.band(1700.0, 0.8, rate) }
+}
+
+@inline
+fn Channel.leave_room(mut c: Channel, x: f32) -> f32 {
+    let y = x - 0.32 * c.body.middle(x)
+    y - 0.16 * c.bite.middle(y)
+}
+
+/// Bend just the loudest peaks of the sum toward 0.86. Both ears move together, with no delay.
+@inline
+fn scale(peak: f32) -> f32 {
+    if peak <= 0.60 { return 1.0 }
+    let over = peak - 0.60
+    (0.60 + 0.26 * over / (0.26 + over)) / peak
+}
+
+struct Mixer {
+    l: Channel
+    r: Channel
+}
+
+fn Mixer.add(mut d: Mixer, mut left: [f32], mut right: [f32], song_l: [f32], song_r: [f32]) {
+    let n = std.num.min(left.len(), right.len())
+    for i in 0..std.num.min(n, std.num.min(song_l.len(), song_r.len())) {
+        if song_l[i] == 0.0 && song_r[i] == 0.0 { continue }
+        let l = left[i] + d.l.leave_room(song_l[i])
+        let r = right[i] + d.r.leave_room(song_r[i])
+        let k = scale(std.f32.max(l.abs(), r.abs()))
+        left[i] = l * k
+        right[i] = r * k
+    }
+}
+
+@export("sound_mixer")
+pub fn sound_mixer(rate: f32) -> u64 { std.hot.box_new(Mixer { l: channel(rate), r: channel(rate) }) }
+
+@export("sound_add")
+pub fn sound_add(it: u64, mut left: [f32], mut right: [f32], song_l: [f32], song_r: [f32]) {
+    let d = std.hot.box_take<Mixer>(it)
+    d.add(mut left, mut right, song_l, song_r)
+    std.hot.box_put(it, move d)
+}

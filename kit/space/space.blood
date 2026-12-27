@@ -1,0 +1,162 @@
+// Points, turns and cameras. Right-handed: x to the right, y up, and what looks ahead looks along -z.
+namespace space
+
+@derive(Copy, Eq)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub const ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const UP: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const AHEAD: V3 = V3 { x: 0.0, y: 0.0, z: -1.0 }
+pub const RIGHT: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+
+@inline
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+@inline
+pub fn V3.plus(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+@inline
+pub fn V3.minus(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+@inline
+pub fn V3.times(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+
+/// `a + b * k`, the step of nearly everything that moves.
+@inline
+pub fn V3.along(a: V3, b: V3, k: f32) -> V3 { V3 { x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k } }
+
+@inline
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+@inline
+pub fn V3.cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+
+pub fn V3.long(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+
+/// The same way with length 1. What has no length stays nothing.
+pub fn V3.unit(a: V3) -> V3 {
+    let l = a.long()
+    if l > 0.0 { a.times(1.0 / l) } else { ZERO }
+}
+
+pub fn V3.toward(a: V3, b: V3, t: f32) -> V3 { a.plus(b.minus(a).times(t)) }
+
+/// What is left of `a` when its part along the unit vector `n` is taken away.
+pub fn V3.flat(a: V3, n: V3) -> V3 { a.along(n, -a.dot(n)) }
+
+/// A turn in space, as a quaternion of length 1.
+@derive(Copy, Eq)
+pub struct Turn {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+}
+
+pub const STILL: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+/// Around a unit vector, by an angle. A turn around y to the left is more than 0.
+pub fn turn(around: V3, by: f32) -> Turn {
+    let (s, c) = std.f32.sin_cos(by * 0.5)
+    Turn { x: around.x * s, y: around.y * s, z: around.z * s, w: c }
+}
+
+/// First `b`, then `a`.
+pub fn Turn.after(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    }
+}
+
+pub fn Turn.back(a: Turn) -> Turn { Turn { x: -a.x, y: -a.y, z: -a.z, w: a.w } }
+
+pub fn Turn.apply(a: Turn, p: V3) -> V3 {
+    let q = v3(a.x, a.y, a.z)
+    let t = q.cross(p).times(2.0)
+    p.along(t, a.w).plus(q.cross(t))
+}
+
+pub fn Turn.unit(a: Turn) -> Turn {
+    let k = 1.0 / std.f32.sqrt(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w)
+    Turn { x: a.x * k, y: a.y * k, z: a.z * k, w: a.w * k }
+}
+
+/// Between two turns, the short way.
+pub fn Turn.toward(a: Turn, b: Turn, t: f32) -> Turn {
+    let k = if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0 { -t } else { t }
+    let s = 1.0 - t
+    Turn { x: a.x * s + b.x * k, y: a.y * s + b.y * k, z: a.z * s + b.z * k, w: a.w * s + b.w * k }.unit()
+}
+
+/// A little further after turning at `spin` radians a second for `dt`.
+pub fn Turn.spun(a: Turn, spin: V3, dt: f32) -> Turn {
+    let l = spin.long()
+    if l * dt < 0.0000001 { a } else { turn(spin.times(1.0 / l), l * dt).after(a).unit() }
+}
+
+/// Looks along `ahead`, as upright as it can be.
+pub fn facing(ahead: V3, up: V3) -> Turn {
+    let b = ahead.unit().times(-1.0)
+    let r = up.cross(b).unit()
+    let u = b.cross(r)
+    let sum = r.x + u.y + b.z
+    if sum > 0.0 {
+        let s = std.f32.sqrt(sum + 1.0) * 2.0
+        Turn { x: (u.z - b.y) / s, y: (b.x - r.z) / s, z: (r.y - u.x) / s, w: s * 0.25 }
+    } else if r.x > u.y && r.x > b.z {
+        let s = std.f32.sqrt(1.0 + r.x - u.y - b.z) * 2.0
+        Turn { x: s * 0.25, y: (u.x + r.y) / s, z: (b.x + r.z) / s, w: (u.z - b.y) / s }
+    } else if u.y > b.z {
+        let s = std.f32.sqrt(1.0 + u.y - r.x - b.z) * 2.0
+        Turn { x: (u.x + r.y) / s, y: s * 0.25, z: (b.y + u.z) / s, w: (b.x - r.z) / s }
+    } else {
+        let s = std.f32.sqrt(1.0 + b.z - r.x - u.y) * 2.0
+        Turn { x: (b.x + r.z) / s, y: (b.y + u.z) / s, z: s * 0.25, w: (r.y - u.x) / s }
+    }
+}
+
+/// Sixteen numbers, column after column, as the graphics card reads them.
+@derive(Copy)
+pub struct Grid {
+    pub m: [f32; 16]
+}
+
+/// Where things are for an eye at zero that looks through `look`.
+pub fn view(look: Turn) -> Grid { placed(look.back(), ZERO, 1.0) }
+
+/// Turned, made bigger, and put somewhere.
+pub fn placed(t: Turn, at: V3, size: f32) -> Grid {
+    let r = t.apply(RIGHT).times(size)
+    let u = t.apply(UP).times(size)
+    let b = t.apply(AHEAD).times(-size)
+    Grid { m: [r.x, r.y, r.z, 0.0, u.x, u.y, u.z, 0.0, b.x, b.y, b.z, 0.0, at.x, at.y, at.z, 1.0] }
+}
+
+/// A lens. `high` is the angle from the top to the bottom of the picture.
+pub fn lens(high: f32, across: f32, near: f32, far: f32) -> Grid {
+    let k = 1.0 / std.f32.tan(high * 0.5)
+    Grid { m: [k / across, 0.0, 0.0, 0.0, 0.0, k, 0.0, 0.0, 0.0, 0.0, (far + near) / (near - far), -1.0, 0.0, 0.0, 2.0 * far * near / (near - far), 0.0] }
+}
+
+/// A lens for light that comes from very far away: a box, `wide` to each side.
+pub fn straight(wide: f32, high: f32, near: f32, far: f32) -> Grid {
+    Grid { m: [1.0 / wide, 0.0, 0.0, 0.0, 0.0, 1.0 / high, 0.0, 0.0, 0.0, 0.0, 2.0 / (near - far), 0.0, 0.0, 0.0, (far + near) / (near - far), 1.0] }
+}
+
+/// First `b`, then `a`.
+pub fn Grid.after(a: Grid, b: Grid) -> Grid {
+    let o: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for c in 0..4 {
+        for r in 0..4 {
+            o[c * 4 + r] = a.m[r] * b.m[c * 4] + a.m[4 + r] * b.m[c * 4 + 1] + a.m[8 + r] * b.m[c * 4 + 2] + a.m[12 + r] * b.m[c * 4 + 3]
+        }
+    }
+    Grid { m: o }
+}

@@ -1,0 +1,152 @@
+// What is drawn, and in which order. `scene_warm.blood` has the programs and gets them ready.
+namespace scene
+
+const SKY: u32 = 100
+
+/// The mountain, before the city and the bikes.
+const FIRST: u32 = 6
+/// How many short pieces the making is cut into.
+pub const PIECES: u32 = FIRST + city.PIECES + bike.PIECES + bike_whole.PIECES
+/// How far the bar has come when so many pieces are made. The bike under the rider's hands takes half of the time, the city hardly any.
+pub fn share(made: u32) -> f32 {
+    let from: u32 = 0
+    let at = LAND_RISEN
+    for (many, to) in [(FIRST, 0.30f32), (city.PIECES, 0.32f32), (bike.PIECES, 0.70f32), (bike_whole.PIECES, ALL_MADE)] {
+        if made <= from + many { return at + (to - at) * (made - from).to_f32() / many.to_f32() }
+        from += many
+        at = to
+    }
+    ALL_MADE
+}
+
+/// The same when so many parts of the shade are drawn, and after them the first picture. It never says 1: only the card can, when it has finished all of it.
+pub fn shown(parts: u32) -> f32 { ALL_MADE + 0.08 + 0.07 * parts.to_f32() / (SHADES + 1).to_f32() }
+
+/// Where the bar stands when the mountain is there, and when everything is made and the card still works on the programs.
+pub const LAND_RISEN: f32 = 0.15
+pub const ALL_MADE: f32 = 0.84
+/// How many parts the shade of what never moves is drawn in.
+pub const SHADES: u32 = 3
+
+pub fn make(mut g: land_draw.Drawn, mut c: city.City, mut b: bike.Bike, mut k: bike.Making, mut w: bike_whole.Crew, mut n: bike_whole.Making, mut a: beasts.Beasts, l: land.Land, piece: u32) needs { stage.Card } {
+    match piece {
+        0 => {
+            let book = std.mem.replace(mut g.book, shade.Book.new())
+            land_draw.programs(mut book, l)
+            parts.tell(book)
+            g.book = book
+        },
+        1 | 2 | 3 | 4 => land_draw.make(mut g, l, piece - 1),
+        5 => {
+            band.make(l)
+            beasts.make(mut a, place.breeds(l.place()), place.lizards(l.place()))
+        },
+        _ => if piece < FIRST + city.PIECES { city.make(mut c, l.place(), piece - FIRST) } else if piece < FIRST + city.PIECES + bike.PIECES { bike.make(mut b, mut k, piece - FIRST - city.PIECES) } else { bike_whole.make(mut w, mut n, piece - FIRST - city.PIECES - bike.PIECES) },
+    }
+}
+
+/// One part of the shade of what never moves: the mountain, then the city. Before them the pictures of the city's quarters.
+pub fn shade(m: land.Land, mut g: land_draw.Drawn, mut c: city.City, mut l: stage.List, s: light.Seen, part: u32) needs { stage.Card } {
+    light.fill(mut l, s, 1, 1)
+    match part {
+        0 => city.bake(mut c, mut l),
+        1 => {
+            land_draw.choose(mut g, m, mut l, s, true)
+            light.begin_shade(mut l, light.SUN_WORLD, true)
+            land_draw.draw(g, m, mut l, light.SUN_WORLD, s)
+        },
+        _ => {
+            light.begin_shade(mut l, light.SUN_WORLD, false)
+            city.draw(mut c, g.ridge, mut l, light.SUN_WORLD, s)
+        },
+    }
+    l.run()
+}
+
+/// Makes the programs of the last step, for a machine that is about to need them. The card makes them on the side, and what is there is drawn with until then.
+pub fn thrift(mut g: land_draw.Drawn, l: land.Land) needs { stage.Card } {
+    g.book.fill(sky.shadow(4))
+    let book = std.mem.replace(mut g.book, shade.Book.new())
+    g.thrifty = land_draw.thrift(mut book, l)
+    if place.houses(l.place()).len() > 0 { city.thrift(mut book) }
+    parts.tell(book)
+    g.book = book
+    g.asked = true
+}
+
+/// Whether the card has made all of them.
+pub fn thrifty(g: land_draw.Drawn, l: land.Land) -> bool needs { stage.Card } {
+    (!g.thrifty || stage.Card.ready(land_draw.GROUND_PLAIN) != 0) && (place.houses(l.place()).len() == 0 || stage.Card.ready(city.PLAIN) != 0)
+}
+
+/// `l` has begun already, with what moves in it. `seat` is there when somebody looks from the saddle.
+pub fn draw(m: land.Land, mut g: land_draw.Drawn, mut c: city.City, b: bike.Bike, seat: Option<bike.Seat>, mut w: bike_whole.Crew, p: ink.Ink, a: beasts.Beasts, d: dust.Dust, other: Option<choose.Scenery>, line: Option<title.Line>, strand: liquid.Strand, splash: wipe.Splash, between: f32, mut l: stage.List, s: light.Seen, width: u32, height: u32) needs { stage.Card } {
+    light.fill(mut l, s, width, height)
+    land_draw.choose(mut g, m, mut l, s, false)
+    l.time(1)
+    if g.turfed(m) { land_grass.look(mut g.lawns, mut l, s) }
+    for pass in light.SUN_NEAR..=light.SUN_MID {
+        if pass == light.SUN_MID && s.held.is_some() { continue }
+        light.begin_shade(mut l, pass, true)
+        land_draw.draw(g, m, mut l, pass, s)
+        city.draw(mut c, g.ridge, mut l, pass, s)
+        bike_whole.draw(mut w, mut l, pass, s)
+        band.draw(mut l, pass)
+        beasts.draw(a, mut l, pass)
+    }
+    // Nearest first: what lies behind is never painted. Then the sky, and last whatever one can look through, farthest first.
+    finish.begin(mut l)
+    l.time(5)
+    finish.within(mut l, light.COCKPIT)
+    if seat is .Some(it) { bike.draw(b, mut l, it, s.plain >= pace.PLAINER) }
+    l.time(4)
+    finish.within(mut l, light.NEAR)
+    bike_whole.draw(mut w, mut l, light.NEAR, s)
+    band.draw(mut l, light.NEAR)
+    beasts.draw(a, mut l, light.NEAR)
+    dust.draw_stones(d, mut l)
+    land_draw.draw(g, m, mut l, light.NEAR, s)
+    l.time(2)
+    finish.within(mut l, light.FAR)
+    bike_whole.draw(mut w, mut l, light.FAR, s)
+    band.draw(mut l, light.FAR)
+    beasts.draw(a, mut l, light.FAR)
+    city.draw(mut c, g.ridge, mut l, light.FAR, s)
+    land_draw.draw(g, m, mut l, light.FAR, s)
+    // The city chooses its houses in the far pass, so what of it hangs low comes after.
+    finish.within(mut l, light.NEAR)
+    city.draw(mut c, g.ridge, mut l, light.NEAR, s)
+    l.time(3)
+    finish.within(mut l, light.FAR)
+    heaven(mut l, s)
+    sky_clouds.draw(mut l, s.cover)
+    bike_whole.draw_glass(w, mut l, light.FAR, s)
+    dust.draw(d, mut l)
+    finish.within(mut l, light.NEAR)
+    bike_whole.draw_glass(w, mut l, light.NEAR, s)
+    dust.draw(d, mut l)
+    if other is .Some(it) {
+        choose.draw(it, mut w, mut l, s)
+        // The divider uses the whole depth. The hose ends in the near picture, at the tank.
+        finish.within(mut l, light.NEAR)
+    }
+    title.draw_among(line, strand, mut l, s.across)
+    finish.within(mut l, light.COCKPIT)
+    ink.draw_on_bike(p, mut l)
+    l.time(6)
+    finish.end(mut l, s, width, height)
+    splash.draw(mut l, s.across, between)
+    title.draw_over(line, strand, mut l, s.across)
+    ink.draw_flat(p, mut l, s.across)
+    l.time(0)
+    l.run()
+}
+
+fn heaven(mut l: stage.List, s: light.Seen) {
+    let up = std.f32.tan(s.high * 0.5)
+    let a = s.look.apply(space.AHEAD)
+    let r = s.look.apply(space.RIGHT).times(up * s.across)
+    let u = s.look.apply(space.UP).times(up)
+    l.how(stage.TEST)
+    l.draw(SKY, finish.NOTHING, 0, 3, 0, 0, [a.x, a.y, a.z, 0.0, r.x, r.y, r.z, 0.0, u.x, u.y, u.z, 0.0])
+}

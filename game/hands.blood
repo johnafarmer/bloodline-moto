@@ -1,0 +1,107 @@
+// What the hands do: keys and controller numbers go in raw, and come out as what the rider means.
+namespace hands
+
+// WASD ride. The arrows move the rider. Space throws the back out. R puts the bike back on the trail, Enter starts.
+// On a controller: right trigger throttle, left trigger brake, left stick steer, right stick move the rider, A or the right bumper slide, B back on the trail.
+
+/// What the rider means. Everything runs from 0 to 1, or from -1 (left, back) to 1 (right, ahead).
+@derive(Copy)
+pub struct Meaning {
+    pub throttle: f32 = 0.0
+    pub boost: bool = false
+    pub front: f32 = 0.0
+    pub rear: f32 = 0.0
+    pub slide: f32 = 0.0
+    pub lean: f32 = 0.0
+    /// Weight ahead and to the right, independent of the bars.
+    pub body: f32 = 0.0
+    pub hang: f32 = 0.0
+    /// True for the one step in which it was pressed.
+    pub back: bool = false
+    pub start: bool = false
+}
+
+fn part(x: f32, least: f32) -> f32 { if std.f32.is_finite(x) { std.f32.clamp(x, least, 1.0) } else { 0.0 } }
+
+/// The same meaning with every number inside its bounds, whoever made it up.
+pub fn Meaning.within(m: Meaning) -> Meaning {
+    Meaning {
+        throttle: part(m.throttle, 0.0), front: part(m.front, 0.0), rear: part(m.rear, 0.0), slide: part(m.slide, 0.0), lean: part(m.lean, -1.0),
+        body: part(m.body, -1.0), hang: part(m.hang, -1.0), ..m
+    }
+}
+
+/// The hands between steps: keys are only ever up or down, hands are not.
+@derive(Copy)
+pub struct Hands {
+    priv throttle: f32
+    priv brake: f32
+    priv lean: f32
+    /// Buttons of the controller that were down, so that a press counts once.
+    priv back_down: bool
+    priv start_down: bool
+}
+
+pub const OPEN: Hands = Hands { throttle: 0.0, brake: 0.0, lean: 0.0, back_down: false, start_down: false }
+
+const STEP: f32 = 1.0 / 120.0
+/// The middle of a stick that means nothing.
+const REST: f32 = 0.09
+
+fn stick(x: f32) -> f32 {
+    let much = std.f32.clamp((std.f32.abs(x) - REST) / (0.97 - REST), 0.0, 1.0)
+    // Fine in the middle, all of it at the end.
+    std.f32.copysign(much * (0.55 + 0.45 * much), x)
+}
+
+fn moved(now: f32, goal: f32, away: f32, home: f32, dt: f32 = STEP) -> f32 {
+    let leaving = goal != 0.0 && goal * now >= 0.0 && std.f32.abs(goal) >= std.f32.abs(now)
+    let most = (if leaving { away } else { home }) * dt
+    now + std.f32.clamp(goal - now, -most, most)
+}
+
+/// How quickly a key brings the bars over and back, all of it so many times a second. Every hundredth of a second here makes the bike harder to hold.
+const KEYS: f32 = 60.0
+
+/// How far over held keys bring the bars from `now` in `dt` seconds: `side` is -1 for left, 1 for right, 0 for none.
+pub fn leaned(now: f32, side: f32, dt: f32) -> f32 { moved(now, side, KEYS, KEYS, dt) }
+
+/// How far over the keys hold the bars, from -1 to 1.
+pub fn Hands.leans(h: Hands) -> f32 { h.lean }
+
+/// 1 when a key for more is down, -1 when one for less is, 0 for none or both.
+priv fn both(less: bool, more: bool) -> f32 { (if more { 1.0 } else { 0.0 }) - (if less { 1.0 } else { 0.0 }) }
+
+fn down(raw: stage.Raw, button: u64) -> bool { raw.pad[button] > 0.5 }
+
+/// One step.
+pub fn Hands.step(mut h: Hands, mut raw: stage.Raw) -> Meaning {
+    let side = both(raw.held(stage.key('A')), raw.held(stage.key('D')))
+    let gas = raw.held(stage.key('W'))
+    let stop = raw.held(stage.key('S'))
+    h.lean = leaned(h.lean, side, STEP)
+    h.throttle = moved(h.throttle, if gas { 1.0 } else { 0.0 }, 7.0, 12.0)
+    h.brake = moved(h.brake, if stop { 1.0 } else { 0.0 }, 5.0, 12.0)
+    let back = down(raw, stage.PAD_B)
+    let start = down(raw, stage.PAD_START)
+    let back_now = raw.pressed(stage.key('R')) || back && !h.back_down
+    let start_now = raw.pressed(stage.ENTER) || start && !h.start_down
+    h.back_down = back
+    h.start_down = start
+    let brake = std.f32.max(h.brake, std.f32.clamp(raw.pad[stage.LEFT_TRIGGER], 0.0, 1.0))
+    let slide: f32 = if raw.held(stage.SPACE) || down(raw, stage.PAD_A) || down(raw, stage.RIGHT_BUMPER) { 1.0 } else { 0.0 }
+    Meaning {
+        throttle: std.f32.max(h.throttle, std.f32.clamp(raw.pad[stage.RIGHT_TRIGGER], 0.0, 1.0)),
+        // One brake, shared: the rear bites first, the front does most of it.
+        front: brake * brake * (1.0 - 0.6 * slide),
+        rear: std.f32.min(1.0, brake * 1.4),
+        boost: raw.held(stage.SHIFT) || down(raw, stage.LEFT_BUMPER) || down(raw, stage.PAD_X),
+        slide,
+        lean: std.f32.clamp(h.lean + stick(raw.pad[stage.STICK_X]), -1.0, 1.0),
+        // The rider himself takes time to move. A hand lets go at once.
+        body: std.f32.clamp(both(raw.held(stage.DOWN), raw.held(stage.UP)) - stick(raw.pad[stage.LOOK_Y]), -1.0, 1.0),
+        hang: std.f32.clamp(both(raw.held(stage.LEFT), raw.held(stage.RIGHT)) + stick(raw.pad[stage.LOOK_X]), -1.0, 1.0),
+        back: back_now,
+        start: start_now,
+    }
+}

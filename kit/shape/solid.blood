@@ -1,0 +1,86 @@
+// Solids as numbers: each answers how far a place is from its surface, less than 0 inside. They are joined, cut and rounded, and `skin` lays a surface through the
+// result.
+namespace shape
+
+@inline
+pub fn ball(p: space.V3, r: f32) -> f32 { p.long() - r }
+
+/// A rounded stick from `a` to `b`.
+pub fn stick(p: space.V3, a: space.V3, b: space.V3, r: f32) -> f32 {
+    let d = b.minus(a)
+    let q = p.minus(a)
+    let t = std.f32.clamp(q.dot(d) / std.f32.max(d.dot(d), 0.0000001), 0.0, 1.0)
+    q.along(d, -t).long() - r
+}
+
+/// A stick that is thicker at one end.
+pub fn cone(p: space.V3, a: space.V3, b: space.V3, ra: f32, rb: f32) -> f32 {
+    let d = b.minus(a)
+    let q = p.minus(a)
+    let t = std.f32.clamp(q.dot(d) / std.f32.max(d.dot(d), 0.0000001), 0.0, 1.0)
+    q.along(d, -t).long() - (ra + (rb - ra) * t)
+}
+
+/// A box with round edges. `h` are half sizes, with the rounding.
+pub fn block(p: space.V3, h: space.V3, r: f32) -> f32 {
+    let x = std.f32.abs(p.x) - h.x + r
+    let y = std.f32.abs(p.y) - h.y + r
+    let z = std.f32.abs(p.z) - h.z + r
+    let out = space.v3(std.f32.max(x, 0.0), std.f32.max(y, 0.0), std.f32.max(z, 0.0)).long()
+    out + std.f32.min(std.f32.max(x, std.f32.max(y, z)), 0.0) - r
+}
+
+/// A round disk or bar around the way `n`, half as thick as `h`, with edges rounded by `e`.
+pub fn disk(p: space.V3, n: space.V3, r: f32, h: f32, e: f32) -> f32 {
+    let y = p.dot(n)
+    let x = p.along(n, -y).long()
+    let a = x - r + e
+    let b = std.f32.abs(y) - h + e
+    std.f32.min(std.f32.max(a, b), 0.0) + std.f32.hypot(std.f32.max(a, 0.0), std.f32.max(b, 0.0)) - e
+}
+
+/// A ring around the way `n`.
+pub fn ring(p: space.V3, n: space.V3, r: f32, thick: f32) -> f32 {
+    let y = p.dot(n)
+    std.f32.hypot(p.along(n, -y).long() - r, y) - thick
+}
+
+/// An egg with three half sizes. Close to the truth near its surface.
+pub fn egg(p: space.V3, h: space.V3) -> f32 {
+    let a = space.v3(p.x / h.x, p.y / h.y, p.z / h.z)
+    let b = space.v3(a.x / h.x, a.y / h.y, a.z / h.z)
+    let k = a.long()
+    if k < 0.0001 { return -std.f32.min(h.x, std.f32.min(h.y, h.z)) }
+    k * (k - 1.0) / b.long()
+}
+
+@inline
+pub fn join(a: f32, b: f32) -> f32 { std.f32.min(a, b) }
+
+/// Takes `b` out of `a`.
+@inline
+pub fn cut(a: f32, b: f32) -> f32 { std.f32.max(a, -b) }
+
+@inline
+pub fn both(a: f32, b: f32) -> f32 { std.f32.max(a, b) }
+
+/// Joined as if melted together, over a width of `k`.
+pub fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - std.f32.abs(a - b), 0.0) / k
+    std.f32.min(a, b) - h * h * h * k * (1.0 / 6.0)
+}
+
+/// Takes `b` out of `a` and leaves a soft edge.
+pub fn carve(a: f32, b: f32, k: f32) -> f32 { -melt(-a, b, k) }
+
+/// Only the skin of a solid, so thick to each side.
+@inline
+pub fn shell(d: f32, thick: f32) -> f32 { std.f32.abs(d) - thick }
+
+/// The same thing left and right: a place on the left is looked up on the right.
+@inline
+pub fn mirrored(p: space.V3) -> space.V3 { space.v3(std.f32.abs(p.x), p.y, p.z) }
+
+/// Seen from a thing that stands at `at` and is turned by `t`.
+@inline
+pub fn seen_from(p: space.V3, at: space.V3, t: space.Turn) -> space.V3 { t.back().apply(p.minus(at)) }

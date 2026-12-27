@@ -1,0 +1,140 @@
+// Leave room even between steps. A correction stays with the eye and dies away over the next few steps.
+namespace chase
+
+const SPACE: f32 = 0.82
+
+/// Let branches part only where they cross the line from eye to rider. Their shade stays on the ground.
+pub fn branches() -> shade.Piece {
+    shade.piece("chase_branches", [light.frame()], shade.Glsl"""
+        bool in_the_way(vec3 from) {
+          if (to_rider.w < 1.0) return false;
+          float t = clamp(dot(from, to_rider.xyz) / to_rider.w, 0.0, 1.0);
+          vec3 off = from - t * to_rider.xyz;
+          float cover = smoothstep(0.52, 2.45, dot(off, off));
+          return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= cover;
+        }
+        """)
+}
+
+fn clear(l: land.Land, along: f32, rider: space.V3, want: space.V3) -> space.V3 {
+    let at = want
+    let end = l.trail.length()
+    // Duck under the finish band before the bike reaches it. Its bottom edge is 3.60 m above the line.
+    if (along - end).abs() < 36.0 {
+        let s = l.trail.at(end)
+        let d = (at.x - s.x) * s.hx + (at.z - s.z) * s.hz
+        let floor = ground.Ground.spot(l, s.x, s.z).height
+        let low = 1.0 - std.f32.smoothstep(1.0, 22.0, d.abs())
+        at.y = std.f32.lerp(at.y, at.y.min(floor + 2.83 - d * s.fall), low)
+        for side in [-1.0f32, 1.0f32] {
+            let offset = (s.wide * 0.5 + 0.7) * side
+            at = outside(at, rider, ride.Solid.post(s.x - s.hz * offset, s.z + s.hx * offset, 0.08, floor - 0.7, floor + 4.5, 0.0))
+        }
+    }
+    // A trunk or a wall between the bike and the eye nudges the eye aside, too.
+    at = l.walls.clear_for_eye(at, rider)
+    at = trees(l, at, rider)
+    let ground = ground.Ground.spot(l, at.x, at.z)
+    at.y = at.y.max(ground.height + SPACE / ground.ny.max(0.4))
+    at
+}
+
+fn trees(l: land.Land, want: space.V3, rider: space.V3) -> space.V3 {
+    let at = want
+    if place.turf(l.place()) {
+        let (x0, z0) = life.square(at.x.min(rider.x) - 2.6, at.z.min(rider.z) - 2.6)
+        let (x1, z1) = life.square(at.x.max(rider.x) + 2.6, at.z.max(rider.z) + 2.6)
+        for j in z0..=z1 {
+            for i in x0..=x1 {
+                let .Some(thing) = life.standing(l, i, j) else { continue }
+                if solid.of(thing) is .Some(post) && (rider != want || post.mass == 0.0) { at = outside(at, rider, post) }
+            }
+        }
+    }
+    at
+}
+
+/// Closest point of the sight line to a tree or a post. Near the rider, leave the bike to make its own way past.
+fn outside(at: space.V3, rider: space.V3, post: ride.Solid) -> space.V3 {
+    let d = at.minus(rider)
+    let t = if at == rider { 1.0 } else { (((post.ax - rider.x) * d.x + (post.az - rider.z) * d.z) / (d.x * d.x + d.z * d.z).max(0.01)).clamp(0.28, 1.0) }
+    let p = rider.along(d, t)
+    if p.y > post.high + SPACE || p.y < post.low - SPACE { return at }
+    let off = space.v3(p.x - post.ax, 0.0, p.z - post.az)
+    let deep = post.round + SPACE - off.long()
+    if deep <= 0.0 { return at }
+    // Coming down on top of a boulder, rest on it until the eye reaches the edge.
+    if at == rider && post.high + SPACE - p.y < deep { return at.along(space.UP, post.high + SPACE - p.y) }
+    let way = if off.long() < 0.01 { if at == rider { space.RIGHT } else { d.unit().times(-1.0) } } else { off.unit() }
+    at.along(way, deep / t)
+}
+
+/// The whole near edge fits inside a ball half a meter across each way. Leave a little more for travel between steps.
+const ROOM: f32 = 0.62
+
+/// The ground may stand straight up beside the eye. Take the nearest high side of the bank as well as the ground under it.
+fn bank(l: land.Land, at: space.V3) -> space.V3 {
+    let floor = ground.Ground.spot(l, at.x, at.z)
+    let off = floor.height + ROOM - at.y
+    let high = off
+    let way = space.v3(floor.nx, 0.0, floor.nz)
+    for (x, z) in [(0.56f32, 0.0f32), (-0.56, 0.0), (0.0, 0.56), (0.0, -0.56), (0.40, 0.40), (-0.40, 0.40), (0.40, -0.40), (-0.40, -0.40)] {
+        let s = ground.Ground.spot(l, at.x + x, at.z + z)
+        let need = s.height + 0.35 - at.y
+        if need > high {
+            high = need
+            way = space.v3(-x, 0.0, -z)
+        }
+    }
+    if high <= 0.0 {
+        let short = ROOM - (at.y - floor.height) * floor.ny
+        if short <= 0.0 { return at }
+        return at.along(space.v3(floor.nx, floor.ny, floor.nz), short)
+    }
+    // Slide out from a cliff instead of jumping to its top.
+    if high - off > 0.60 { return at.along(way, (high / (high - off)).min(1.0)) }
+    at.along(space.UP, high)
+}
+
+/// Make room at the eye itself, after the chase arm has moved and its speed has been limited.
+/// A wall can push the eye into a bank or a trunk, so check the new place too.
+fn guard(l: land.Land, want: space.V3) -> space.V3 {
+    let at = want
+    for _ in 0..5 {
+        let before = at
+        at = l.walls.clear_for_eye(at, at, ROOM)
+        if life.room(l, at.x, at.z) < -0.6 {
+            let g = ground.Ground.spot(l, at.x, at.z)
+            if at.y - g.height > ROOM + 0.5 && g.ny > 0.74 { return at }
+        } else { at = trees(l, at, at) }
+        at = bank(l, at)
+        if at.minus(before).long() < 0.001 { break }
+    }
+    at
+}
+
+/// If a sharp edge would push the eye too far, approach it from the last clear place.
+fn follow_clear(l: land.Land, was: space.V3, want: space.V3, speed: f32) -> space.V3 {
+    let at = want
+    let reach = speed * STEP
+    for _ in 0..4 {
+        let by = at.minus(was)
+        if by.long() > reach { at = was.along(by.unit(), reach) }
+        at = guard(l, at)
+        if at.minus(was).long() <= speed * STEP + 0.001 { return at }
+        reach *= 0.75
+    }
+    was
+}
+
+fn Camera.saddle(mut c: Camera, l: land.Land, p: ride.Pose, want: eye.Look) {
+    let back = p.said & ride.SAID_BACK != 0
+    if back || c.was.out > 0.0 { c.give = space.ZERO }
+    let at = want.at.plus(c.give.times(1.0 - 14.0 * STEP))
+    c.now.at = if !back && c.ready { follow_clear(l, c.was.at, at, 60.0) } else { guard(l, at) }
+    c.give = c.now.at.minus(want.at)
+    if c.give.long() < 0.001 { c.give = space.ZERO }
+    c.now.turn = want.turn
+    if !c.ready || back { c.was = c.now }
+    c.ready = true
+}

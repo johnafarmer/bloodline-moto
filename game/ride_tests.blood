@@ -1,0 +1,271 @@
+namespace ride
+
+const KMH: f32 = 1.0 / 3.6
+
+/// What a run came to.
+@derive(Copy)
+struct Sum {
+    time: f32
+    /// Meters gone, and the most and least of things on the way.
+    far: f32
+    fastest: f32
+    lean: f32
+    drift: f32
+    pitch: f32
+    side: f32
+    air: f32
+    deepest: f32
+    /// The hardest landing, in meters a second.
+    landing: f32
+}
+
+const NOTHING: Sum = Sum { time: 0.0, far: 0.0, fastest: 0.0, lean: 0.0, drift: 0.0, pitch: 0.0, side: 0.0, air: 0.0, deepest: 0.0, landing: 0.0 }
+
+fn put<G: ground.Ground>(g: G, speed: f32) -> Ride { Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed }, 1) }
+
+/// Holds the hands the same for so many seconds, or until the bike is slower or faster than asked.
+fn hold_still<G: ground.Ground>(mut r: Ride, g: G, want: hands.Meaning, seconds: f32, below: f32 = -1.0, above: f32 = 1000.0) -> Sum {
+    let s = NOTHING
+    for _ in 0..(seconds / STEP).to_u64() {
+        let before = r.going
+        r.step(g, want)
+        let side = way_of(r.heading()).cross(space.UP)
+        s.time += STEP
+        s.far += r.speed() * STEP
+        s.fastest = std.f32.max(s.fastest, r.speed())
+        s.lean = std.f32.max(s.lean, std.f32.abs(r.lean))
+        s.drift = std.f32.max(s.drift, std.f32.abs(r.drift))
+        s.pitch = std.f32.max(s.pitch, r.pose().pitch)
+        s.side += r.going.minus(before).dot(side)
+        s.air = std.f32.max(s.air, r.air_time)
+        s.deepest = std.f32.max(s.deepest, std.f32.max(r.front.travel, r.rear.travel))
+        if r.said & SAID_LAND != 0 { s.landing = std.f32.max(s.landing, r.landing) }
+        if r.speed() < below || r.speed() > above { break }
+    }
+    s.side = s.side / s.time / GRAVITY
+    s
+}
+
+const GAS: hands.Meaning = hands.Meaning { throttle: 1.0 }
+const STOP: hands.Meaning = hands.Meaning { front: 1.0, rear: 1.0 }
+const FLAT: Lab = Lab {}
+
+test "from a standstill to 60 km/h takes about three seconds, and no wheelie nobody asked for" {
+    let r = put(FLAT, 0.0)
+    let s = hold_still(mut r, FLAT, GAS, 6.0, -1.0, 60.0 * KMH)
+    assert s.time > 2.2
+    assert s.time < 3.4
+    assert s.pitch < 0.2
+}
+
+test "downhill fifth takes the bike to about 140 km/h" {
+    let hill = Lab { drop: 0.2 }
+    let r = put(hill, 28.0)
+    let s = hold_still(mut r, hill, GAS, 9.0)
+    assert s.fastest > 134.0 * KMH
+    assert s.fastest < 148.0 * KMH
+}
+
+test "both brakes stop it with 0.7 to 0.9 g, straight, on its wheels" {
+    let r = put(FLAT, 25.0)
+    let s = hold_still(mut r, FLAT, STOP, 6.0, 3.0)
+    let slowed = 22.0 / s.time / GRAVITY
+    assert slowed > 0.7
+    assert slowed < 0.95
+    assert r.falls == 0
+    assert std.f32.abs(r.heading()) < 0.02
+}
+
+test "a full lean goes to about 50 degrees and carries close to 0.9 g" {
+    let r = put(FLAT, 20.0)
+    let _ = hold_still(mut r, FLAT, hands.Meaning { throttle: 0.4, lean: 1.0 }, 1.2)
+    let s = hold_still(mut r, FLAT, hands.Meaning { throttle: 0.4, lean: 1.0 }, 1.5)
+    assert s.lean > 0.80
+    assert s.lean < 0.96
+    assert s.side > 0.72
+    assert s.side < 1.0
+    assert r.falls == 0
+}
+
+test "a bank carries more than flat ground" {
+    let bank = Lab { shape: .Bank }
+    let r = Ride.new(bank, Place { x: -7.0, z: 0.0, heading: 0.0, speed: 20.0 }, 1)
+    let s = hold_still(mut r, bank, hands.Meaning { throttle: 0.3, lean: 1.0 }, 1.1)
+    assert s.lean > 1.0
+    assert r.falls == 0
+}
+
+test "it leans over and stands up again in about half a second each" {
+    let r = put(FLAT, 20.0)
+    let over = 0.0f32
+    while r.lean < 0.7 && over < 3.0 {
+        r.step(FLAT, hands.Meaning { throttle: 0.3, lean: 1.0 })
+        over += STEP
+    }
+    assert over < 0.6
+    let up = 0.0f32
+    while r.lean > 0.15 && up < 3.0 {
+        r.step(FLAT, hands.Meaning { throttle: 0.3 })
+        up += STEP
+    }
+    assert up < 0.7
+}
+
+test "the slide brake throws the back out, holds it, and lets it catch" {
+    let r = put(FLAT, 19.0)
+    let _ = hold_still(mut r, FLAT, hands.Meaning { lean: 0.8, slide: 1.0 }, 0.7)
+    let s = hold_still(mut r, FLAT, hands.Meaning { lean: 0.8, slide: 1.0 }, 0.6)
+    assert s.drift > 0.40
+    assert s.drift < 0.85
+    assert r.drift > 0.35
+    let _ = hold_still(mut r, FLAT, hands.Meaning { throttle: 0.7, lean: 0.4 }, 1.0)
+    assert std.f32.abs(r.drift) < 0.12
+    assert r.falls == 0
+}
+
+test "throttle in a turn brings the back round a little" {
+    let calm = put(FLAT, 14.0)
+    let wild = put(FLAT, 14.0)
+    let _ = hold_still(mut calm, FLAT, hands.Meaning { throttle: 0.2, lean: 0.8 }, 1.0)
+    let _ = hold_still(mut wild, FLAT, hands.Meaning { throttle: 0.2, lean: 0.8 }, 1.0)
+    let a = hold_still(mut calm, FLAT, hands.Meaning { throttle: 0.2, lean: 0.8 }, 1.2)
+    let b = hold_still(mut wild, FLAT, hands.Meaning { throttle: 1.0, lean: 0.8 }, 1.2)
+    assert b.drift > a.drift + 0.03
+    assert b.drift < 0.6
+    assert wild.falls == 0
+}
+
+test "weight back lifts the front, holds it, and never loops" {
+    let r = put(FLAT, 8.0)
+    let s = hold_still(mut r, FLAT, hands.Meaning { throttle: 1.0, body: -1.0 }, 4.0)
+    assert s.pitch > 0.4
+    assert s.pitch < 0.8
+    assert !r.front.touching
+    assert r.falls == 0
+}
+
+test "off a 2 m lip at 70 km/h it flies for over a second and lands on its wheels" {
+    let lip = Lab { shape: .Lip }
+    let r = Ride.new(lip, Place { x: 0.0, z: -42.0, heading: 0.0, speed: 20.0 }, 1)
+    let s = hold_still(mut r, lip, hands.Meaning { throttle: 0.4 }, 4.0)
+    assert s.air > 0.95
+    assert s.air < 1.5
+    assert s.deepest > STOP_AT
+    assert s.landing > 5.0
+    assert r.falls == 0
+    assert r.front.touching && r.rear.touching
+}
+
+test "in the air the body turns the nose" {
+    let lip = Lab { shape: .Lip }
+    let back = Ride.new(lip, Place { x: 0.0, z: -42.0, heading: 0.0, speed: 20.0 }, 1)
+    let ahead = back
+    let _ = hold_still(mut back, lip, hands.Meaning { throttle: 0.4, body: -1.0 }, 1.5)
+    let _ = hold_still(mut ahead, lip, hands.Meaning { throttle: 0.4, body: 1.0 }, 1.5)
+    assert back.pose().pitch > ahead.pose().pitch + 0.25
+}
+
+test "washboard, a slab, gravel and a table are ridden over" {
+    for shape in [Shape.Washboard, Shape.Slab, Shape.Table, Shape.Gravel] {
+        let g = Lab { drop: 0.1, shape }
+        let r = Ride.new(g, Place { x: 0.0, z: -15.0, heading: 0.0, speed: 17.0 }, 1)
+        let _ = hold_still(mut r, g, hands.Meaning { throttle: 0.5 }, 3.5)
+        assert r.falls == 0
+        assert r.speed() > 14.0
+    }
+}
+
+test "hitting a wall at 130 km/h is a fall, and the rider is back and rolling within a second and a half" {
+    let wall = Lab { shape: .Wall }
+    let r = Ride.new(wall, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 36.0 }, 1)
+    r.back = Place { x: 1.0, z: -5.0, heading: 0.1, speed: 8.0 }
+    let _ = hold_still(mut r, wall, GAS, 0.6)
+    // The first moments after being put down are safe. A wall is still a wall.
+    r.back = Place { x: 1.0, z: -5.0, heading: 0.1, speed: 8.0 }
+    let waited: f32 = 0.0
+    while !(r.phase is .Falling) && waited < 8.0 {
+        r.step(wall, GAS)
+        waited += STEP
+    }
+    assert r.falls == 1
+    let down: f32 = 0.0
+    while !(r.phase is .Riding) && down < 5.0 {
+        r.step(wall, GAS)
+        down += STEP
+    }
+    assert down < 1.5
+    assert r.speed() > 5.0
+    assert std.f32.abs(r.lean) < 0.2
+    assert r.at.z > -30.0
+}
+
+test "asking to be put back works at once, and so does leaving the mountain" {
+    let r = put(FLAT, 20.0)
+    r.back = Place { x: 5.0, z: 9.0, heading: 1.0 }
+    r.step(FLAT, hands.Meaning { back: true })
+    assert r.phase is .Returning
+    assert r.said & SAID_BACK != 0
+    assert std.f32.abs(r.at.x - 5.0) < 0.01
+    let hole = ground.Slope { top: 0.0, drop: 0.0 }
+    let lost = Ride.new(hole, Place { x: 0.0, z: 0.0, heading: 0.0 }, 1)
+    lost.at.y = 5000.0
+    let s = hold_still(mut lost, hole, GAS, LOST_TIME + 0.2)
+    assert s.air <= LOST_TIME + 0.1
+    assert lost.at.y < 10.0
+}
+
+test "absurd hands and a rough mountain never break it" {
+    let g = Lab { drop: 0.3, shape: .Rough }
+    let r = put(g, 36.0)
+    let luck = Rider.new(CLUMSY, 0.0, 77)
+    for _ in 0..1800 {
+        let odd = 40.0f32
+        let want = hands.Meaning {
+            throttle: luck.chance() * odd, front: luck.chance() * odd, rear: luck.chance(), slide: luck.chance(), lean: luck.chance() * 3.0,
+            body: luck.chance() * 9.0,
+        }
+        r.step(g, want)
+        let high = r.at.y - g.high(r.at.x, r.at.z)
+        assert high > -1.0
+        assert high < 60.0
+        assert r.speed() <= 70.1
+        assert r.motor.revs > 50.0 && r.motor.revs < 1200.0
+    }
+}
+
+test "held at the start it stays, and the engine revs freely" {
+    let hill = Lab { drop: 0.27 }
+    let r = put(hill, 0.0)
+    r.held = true
+    let _ = hold_still(mut r, hill, GAS, 2.0)
+    assert std.f32.abs(r.at.z) < 0.3
+    assert r.motor.per_minute() > 8000.0
+}
+
+fn same_ride(seed: u32) -> Ride {
+    let g = Lab { drop: 0.2, shape: .Rough }
+    let c = Winding.new(150, 0.6)
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0 }, seed)
+    let p = Rider.new(CLUMSY, 0.0, seed)
+    for _ in 0..360 { r.step(g, p.step(c, r)) }
+    r
+}
+
+test "the same seed and the same hands give the same ride, bit for bit" {
+    let a = same_ride(9)
+    let b = same_ride(9)
+    assert a.at == b.at
+    assert a.turn == b.turn
+    assert a.spin == b.spin
+    assert a.motor.revs.to_bits() == b.motor.revs.to_bits()
+    assert !(same_ride(10).at == a.at)
+}
+
+@budget(max_heap_allocs: 0)
+fn many_steps(mut r: Ride, g: Lab) { for _ in 0..600 { r.step(g, hands.Meaning { throttle: 0.8, lean: 0.3 }) } }
+
+test "a step takes no memory" {
+    let r = put(FLAT, 5.0)
+    many_steps(mut r, FLAT)
+    assert r.speed() > 5.0
+}

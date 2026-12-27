@@ -1,0 +1,205 @@
+// The one who rides: where every joint is, from what the ride tells. Hands stay on the grips and feet on the pegs; everything between finds its own way.
+namespace rider
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+// The rider's parts, after the nine of the machine.
+pub const PELVIS: u32 = 9
+pub const CHEST: u32 = 10
+pub const HEAD: u32 = 11
+/// Left, then right.
+pub const UPPER_ARM: u32 = 12
+pub const LOWER_ARM: u32 = 14
+pub const HAND: u32 = 16
+pub const THIGH: u32 = 18
+pub const SHIN: u32 = 20
+pub const FOOT: u32 = 22
+pub const PACK: u32 = 24
+
+const TRUNK: f32 = 0.47
+const ARM: (f32, f32) = (0.285, 0.265)
+const LEG: (f32, f32) = (0.430, 0.425)
+
+/// All joints in the bike's own frame. Of two, the left one comes first.
+pub struct Joints {
+    /// The middle between the hips, and the foot of the neck.
+    pub hips: space.V3
+    pub neck: space.V3
+    pub pelvis: space.Turn
+    pub chest: space.Turn
+    pub head: space.Turn
+    pub shoulder: [space.V3; 2]
+    pub elbow: [space.V3; 2]
+    pub wrist: [space.V3; 2]
+    pub hand: [space.Turn; 2]
+    pub hip: [space.V3; 2]
+    pub knee: [space.V3; 2]
+    pub ankle: [space.V3; 2]
+    pub foot: [space.Turn; 2]
+}
+
+const SIDES: [f32; 2] = [-1.0, 1.0]
+pub const ANKLE: space.V3 = space.V3 { x: 0.178, y: 0.485, z: 0.165 }
+
+/// Sitting, looking ahead, hands on straight bars: how the rider was made.
+pub fn still() -> Joints { joints(bike_whole_move.Stance {}) }
+
+/// The joint between two bones of these lengths, bent toward `way`.
+fn bend(a: space.V3, b: space.V3, long: (f32, f32), way: space.V3) -> space.V3 {
+    let d = b.minus(a)
+    let far = std.f32.clamp(d.long(), 0.05, (long.0 + long.1) * 0.9995)
+    let along = (long.0 * long.0 - long.1 * long.1 + far * far) / (2.0 * far)
+    let n = d.unit()
+    a.along(n, along).along(way.flat(n).unit(), std.f32.sqrt(std.f32.max(long.0 * long.0 - along * along, 0.0)))
+}
+
+pub fn joints(s: bike_whole_move.Stance) -> Joints {
+    let up = std.f32.clamp(s.up, 0.0, 1.0)
+    let steer = bike_whole_move.steering(s)
+    // In a turn all of him goes to the inside and over the front wheel: hips off the seat, chest lower and farther in than the bike.
+    let over = std.f32.abs(s.side)
+    let along = 0.400 - 0.150 * up - 0.075 * s.ahead * (1.0 - 0.4 * up) - 0.105 * over
+    let hips = v(0.235 * s.side, 1.005 + 0.215 * up - 0.035 * over, along - 0.10 * s.reach * (1.0 - 0.5 * up))
+    // The trunk leans ahead, more when standing and in a turn.
+    let bow = 0.60 + 0.26 * up + 0.16 * s.ahead + 0.22 * over
+    let roll = 0.38 * s.side
+    let twist = -0.35 * s.steer - 0.30 * s.look
+    let pelvis = space.turn(space.AHEAD, roll * 0.5).after(space.turn(space.RIGHT, -bow * 0.55))
+    let chest = space.turn(space.UP, twist).after(space.turn(space.AHEAD, roll)).after(space.turn(space.RIGHT, -bow))
+    let neck = hips.plus(chest.apply(v(0.0, TRUNK, 0.0)))
+    let wrist: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let hand: [space.Turn; 2] = [space.STILL, space.STILL]
+    let turn = space.turn(bike_whole_front.UPWARD, -s.steer)
+    for i in 0..2 {
+        let twisted = if i == 1 { s.throttle * 0.55 } else { 0.0 }
+        let grip = bike_whole_bars.HAND
+        let at = v(grip.x * SIDES[i], grip.y, grip.z)
+        let bar = v(bike_whole_bars.GRIP.x * SIDES[i], bike_whole_bars.GRIP.y, bike_whole_bars.GRIP.z)
+        let t = space.turn(bar.times(SIDES[i]), twisted)
+        wrist[i] = steer.apply(at.plus(t.apply(v(-0.006 * SIDES[i], 0.030, 0.078))))
+        hand[i] = turn.after(t)
+    }
+    let shoulder: [space.V3; 2] = [space.ZERO, space.ZERO]
+    // When the bars are too far away, the chest comes along; when they are too close, the arm holds it off.
+    let stretch = 0.965 + 0.030 * std.f32.max(0.0, -s.reach)
+    for k in 0..12 {
+        let i = k % 2
+        let d = wrist[i].minus(neck.plus(chest.apply(v(0.188 * SIDES[i], -0.030, 0.012))))
+        let over = d.long() - (ARM.0 + ARM.1) * stretch
+        if over > 0.0 { neck = neck.along(d.unit(), over) }
+        let under = d.long() - (ARM.0 + ARM.1) * 0.42
+        if under < 0.0 { neck = neck.along(d.unit(), under) }
+    }
+    let elbow: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let hip: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let knee: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let ankle: [space.V3; 2] = [space.ZERO, space.ZERO]
+    let foot: [space.Turn; 2] = [space.STILL, space.STILL]
+    for i in 0..2 {
+        shoulder[i] = neck.plus(chest.apply(v(0.188 * SIDES[i], -0.030, 0.012)))
+        // The outer elbow goes up, the inner one out.
+        let outer = std.f32.max(0.0, -s.side * SIDES[i])
+        let inner = std.f32.max(0.0, s.side * SIDES[i])
+        elbow[i] = bend(shoulder[i], wrist[i], ARM, v((0.95 + 0.25 * outer + 1.6 * inner) * SIDES[i], (0.30 + 0.35 * up) * (1.0 - inner) + 0.75 * outer, 0.42 - 0.20 * outer))
+        hip[i] = hips.plus(pelvis.apply(v(0.092 * SIDES[i], -0.010, 0.0)))
+        // On the peg, or held out ahead over the ground.
+        let out = std.f32.clamp(s.foot * SIDES[i], 0.0, 1.0)
+        let peg = v(ANKLE.x * SIDES[i], ANKLE.y, ANKLE.z)
+        ankle[i] = peg.toward(v(0.470 * SIDES[i], 0.300, -0.200), out)
+        // No farther than the leg is long.
+        let d = ankle[i].minus(hip[i])
+        ankle[i] = hip[i].along(d.unit(), std.f32.min(d.long(), (LEG.0 + LEG.1) * 0.985))
+        knee[i] = bend(hip[i], ankle[i], LEG, v((0.10 + 0.45 * out + 0.35 * std.f32.max(0.0, s.side * SIDES[i])) * SIDES[i], 0.75, -0.90))
+        foot[i] = space.turn(space.UP, -SIDES[i] * (0.10 + 0.25 * out)).after(space.turn(space.RIGHT, 0.30 * out - 0.12))
+    }
+    // The head stays nearly level, however far the bike lies over, and looks where it will go.
+    let level = std.f32.asin(std.f32.clamp(s.turn.apply(space.RIGHT).y, -1.0, 1.0))
+    let raised = std.f32.max(0.0, s.turn.apply(space.AHEAD).y) * std.f32.max(0.0, -s.reach)
+    let head = space.turn(space.AHEAD, 0.80 * level).after(space.turn(space.UP, -s.look)).after(space.turn(space.RIGHT, -0.16 - 0.10 * up - 0.08 * over - 0.65 * raised))
+    Joints { hips, neck, pelvis, chest, head, shoulder, elbow, wrist, hand, hip, knee, ankle, foot }
+}
+
+/// A bone from `a` to `b`, with its back toward `way`.
+fn limb(a: space.V3, b: space.V3, way: space.V3) -> bike_whole_move.Bone {
+    let y = b.minus(a).unit()
+    let z = way.flat(y).unit()
+    bike_whole_move.Bone { x: y.cross(z), y, z, at: a }
+}
+
+fn all_of(j: Joints, mut to: Vec<bike_whole_move.Bone>) {
+    to.push(bike_whole_move.placed(j.pelvis, j.hips))
+    to.push(bike_whole_move.placed(j.chest, j.neck))
+    to.push(bike_whole_move.placed(j.head, j.neck))
+    // Bent limbs keep their backs to the outside of the bend.
+    for i in 0..2 { to.push(limb(j.shoulder[i], j.elbow[i], j.elbow[i].minus(j.wrist[i]))) }
+    for i in 0..2 { to.push(limb(j.elbow[i], j.wrist[i], j.elbow[i].minus(j.shoulder[i]))) }
+    for i in 0..2 { to.push(bike_whole_move.placed(j.hand[i], j.wrist[i])) }
+    for i in 0..2 { to.push(limb(j.hip[i], j.knee[i], j.knee[i].minus(j.ankle[i]))) }
+    for i in 0..2 { to.push(limb(j.knee[i], j.ankle[i], j.knee[i].minus(j.hip[i]))) }
+    for i in 0..2 { to.push(bike_whole_move.placed(j.foot[i], j.ankle[i])) }
+    to.push(bike_whole_move.placed(j.chest, j.neck))
+}
+
+pub const BONES: u64 = 16
+
+/// Adds what is worn at the end of a limb: it goes where the limb goes, as if they were one.
+fn carry(mut to: Vec<bike_whole_move.Bone>, limb_: bike_whole_move.Bone, was: bike_whole_move.Bone, worn: bike_whole_move.Bone) { to.push(limb_.after(was.back()).after(worn)) }
+
+/// The parts of a rider who has come off, in the world less `eye`. In the order of `all_of`.
+fn thrown(b: rider_fall.Body, eye: space.V3, mut to: Vec<bike_whole_move.Bone>) {
+    let p = b.at
+    for i in 0..rider_fall.POINTS { p[i] = p[i].minus(eye) }
+    let (hips, shoulders) = (p[rider_fall.HIP].toward(p[rider_fall.HIP + 1], 0.5), p[rider_fall.SHOULDER].toward(p[rider_fall.SHOULDER + 1], 0.5))
+    let up = shoulders.minus(hips).unit()
+    let right = p[rider_fall.SHOULDER + 1].minus(p[rider_fall.SHOULDER])
+    let chest = space.facing(up.cross(right), up)
+    let neck = shoulders.plus(chest.apply(v(0.0, 0.030, -0.012)))
+    let low = p[rider_fall.HIP + 1].minus(p[rider_fall.HIP])
+    to.push(bike_whole_move.placed(space.facing(up.cross(low), up).after(space.turn(space.RIGHT, 0.20)), hips))
+    to.push(bike_whole_move.placed(chest, neck))
+    // The helmet sits a little ahead of the neck.
+    let tall = p[rider_fall.HEAD].minus(neck).unit()
+    let head = space.facing(chest.apply(space.AHEAD).flat(tall), tall).after(space.turn(space.RIGHT, 0.29))
+    to.push(bike_whole_move.placed(head, neck))
+    let (j, ahead) = (still(), chest.apply(space.AHEAD))
+    let arms: [bike_whole_move.Bone; 4] = [bike_whole_move.STILL, bike_whole_move.STILL, bike_whole_move.STILL, bike_whole_move.STILL]
+    let legs = arms
+    for i in 0..2 {
+        // Even a straight limb knows its back: elbows look behind, knees ahead.
+        let (s, e, w) = (p[rider_fall.SHOULDER + i], p[rider_fall.ELBOW + i], p[rider_fall.WRIST + i])
+        let back = e.minus(s.toward(w, 0.5)).along(ahead, -0.02)
+        arms[i] = limb(s, e, back)
+        arms[2 + i] = limb(e, w, back)
+        let (h, k, a) = (p[rider_fall.HIP + i], p[rider_fall.KNEE + i], p[rider_fall.ANKLE + i])
+        let front = k.minus(h.toward(a, 0.5)).along(ahead, 0.02)
+        legs[i] = limb(h, k, front)
+        legs[2 + i] = limb(k, a, front)
+    }
+    for i in 0..4 { to.push(arms[i]) }
+    for i in 0..2 { carry(mut to, arms[2 + i], limb(j.elbow[i], j.wrist[i], j.elbow[i].minus(j.shoulder[i])), bike_whole_move.placed(j.hand[i], j.wrist[i])) }
+    for i in 0..4 { to.push(legs[i]) }
+    for i in 0..2 { carry(mut to, legs[2 + i], limb(j.knee[i], j.ankle[i], j.knee[i].minus(j.hip[i])), bike_whole_move.placed(j.foot[i], j.ankle[i])) }
+    to.push(bike_whole_move.placed(chest, neck))
+}
+
+/// How each part has moved since the rider was made. `made` holds `BONES` bones from `rest`.
+pub fn parts(s: bike_whole_move.Stance, made: Vec<bike_whole_move.Bone>, mut all: Vec<bike_whole_move.Bone>) {
+    let first = all.len()
+    all_of(joints(s), mut all)
+    for i in 0..BONES { all[first + i] = all[first + i].after(made[i]) }
+}
+
+/// The same for one who has come off, in the world less `eye`.
+pub fn parts_of(b: rider_fall.Body, eye: space.V3, made: Vec<bike_whole_move.Bone>, mut all: Vec<bike_whole_move.Bone>) {
+    let first = all.len()
+    thrown(b, eye, mut all)
+    for i in 0..BONES { all[first + i] = all[first + i].after(made[i]) }
+}
+
+pub fn rest() -> Vec<bike_whole_move.Bone> {
+    let all: Vec<bike_whole_move.Bone> = []
+    all_of(still(), mut all)
+    for i in 0..BONES { all[i] = all[i].back() }
+    all
+}

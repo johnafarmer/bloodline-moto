@@ -1,0 +1,118 @@
+// Most of these listen to a second or so of sound, which only the native test engine has room for. They carry the tag `native`.
+namespace motor
+
+const RATE: f32 = 48000.0
+
+/// Lets the engine run, and gives what comes out of the pipe after it has settled.
+fn run(b: Build, t: Told, settle: u32, long: u32) -> Vec<f32> {
+    let m = new(b, RATE, 3)
+    let out = Vec.with_capacity<f32>(long.to_u64())
+    for _ in 0..settle { m.step(t) }
+    for _ in 0..long { out.push(m.step(t).pipe) }
+    out
+}
+
+fn power(x: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for v in x { sum += v * v }
+    sum / x.len().to_f32()
+}
+
+/// How much of one pitch is in it.
+fn part(x: [f32], hz: f32) -> f32 {
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    for i in 0..x.len() {
+        let t = i.to_f32() * hz / RATE
+        let w = 0.5 - 0.5 * tone.sine(i.to_f32() / x.len().to_f32() + 0.25)
+        a += x[i] * tone.sine(t) * w
+        b += x[i] * tone.sine(t + 0.25) * w
+    }
+    std.f32.sqrt(a * a + b * b) / x.len().to_f32()
+}
+
+const EVEN: Build = Build { tear: 0.0, loose: 0.0, pops: 0.0 }
+
+@tag("native")
+test "it fires once in two turns, and sounds at that pitch and its multiples only" {
+    // 6000 revs are 50 firings a second, so 9600 samples are ten of them.
+    let x = run(EVEN, Told { revs: 6000.0, throttle: 1.0 }, 14400, 9600)
+    for k in 1..9 {
+        let on = part(x, 50.0 * k.to_f32())
+        let off = part(x, 50.0 * k.to_f32() + 25.0)
+        assert on > off * 20.0
+    }
+}
+
+@tag("native")
+test "no false tones: far above, between the multiples, there is next to nothing" {
+    let x = run(EVEN, Told { revs: 9000.0, throttle: 1.0 }, 14400, 9600)
+    let whole = std.f32.sqrt(power(x))
+    for k in 0..12 { assert part(x, 9037.5 + k.to_f32() * 600.0) < whole * 0.004 }
+}
+
+@tag("native")
+test "wide open is far louder than standing still, and has a hard edge" {
+    let slow = run(Build {}, Told {}, 9600, 9600)
+    let wide = run(Build {}, Told { revs: 5000.0, throttle: 1.0 }, 9600, 9600)
+    assert power(wide) > power(slow) * 4.0
+    let most: f32 = 0.0
+    for v in wide { most = std.f32.max(most, std.f32.abs(v)) }
+    // A buzz has a crest of 2 or less. A blow stands far above what is between the blows.
+    assert most > std.f32.sqrt(power(wide)) * 3.5
+}
+
+@tag("native")
+test "fuel lights in the pipe after the throttle shuts, unevenly, and never when there is none" {
+    let m = new(Build {}, RATE, 11)
+    for _ in 0..14400 { m.step(Told { revs: 8500.0, throttle: 1.0 }) }
+    let pops: u32 = 0
+    let gaps: [u32; 3] = [0, 0, 0]
+    let since: u32 = 0
+    let was = m.wait
+    for _ in 0..28800 {
+        m.step(Told { revs: 7000.0, throttle: 0.0 })
+        since += 1
+        if was > 0.0 && m.crack > 0.0 && m.wait != was - 1.0 || was > 0.0 && m.wait <= 0.0 {
+            if pops < 3 { gaps[pops.to_u64()] = since }
+            pops += 1
+            since = 0
+        }
+        was = m.wait
+    }
+    assert pops >= 3 && pops < 60
+    assert gaps[1] != gaps[2]
+    let clean = new(Build { pops: 0.0 }, RATE, 11)
+    for _ in 0..9600 { clean.step(Told { revs: 7000.0, throttle: 0.0 }) }
+    assert clean.blow == 0.0
+}
+
+@tag("native")
+test "it survives anything it is told, and is the same every time" {
+    let l = tone.luck(9)
+    // The lowest rate there is: another rider's engine beside a speaker of 44100.
+    let a = new(Build { hole: 900.0, sweep: 0.5 }, 22050.0, 1)
+    let b = new(Build { hole: 900.0, sweep: 0.5 }, 22050.0, 1)
+    let t = Told {}
+    for i in 0..24000 {
+        if i % 300 == 0 { t = Told { revs: 600.0 + 11400.0 * l.some(), throttle: l.some(), cut: l.some() < 0.2, limit: l.some() < 0.2 } }
+        let v = a.step(t)
+        assert std.f32.abs(v.pipe) < 4.0 && std.f32.abs(v.intake) < 4.0 && std.f32.abs(v.metal) < 4.0
+        assert v.pipe == b.step(t).pipe
+    }
+}
+
+test "the same seed gives the same engine, and another seed another" {
+    let a = new(Build {}, 48000.0, 1)
+    let b = new(Build {}, 48000.0, 1)
+    let c = new(Build {}, 48000.0, 2)
+    let t = Told { revs: 9000.0, throttle: 1.0 }
+    let differs = false
+    for _ in 0..400 {
+        let x = a.step(t)
+        let y = b.step(t)
+        assert x.pipe == y.pipe && x.intake == y.intake && std.f32.abs(x.pipe) < 4.0
+        if x.intake != c.step(t).intake { differs = true }
+    }
+    assert differs
+}

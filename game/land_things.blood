@@ -1,0 +1,338 @@
+// Boulders and trees on the graphics card. Near the trail they are the ones `land_life.blood` answers for, so a trunk that is seen can be ridden into. Farther
+// out the woods are filled up with others. All are sorted into squares of land, and only the squares that can be seen are drawn.
+namespace land_things
+
+const STONE: u32 = 232
+const STONE_DARK: u32 = 233
+/// Meshes: for each kind from the nearest to the farthest.
+const MESH: u32 = 260
+const EACH: u32 = 2040
+const CORNERS: u32 = 2100
+const FACES: u32 = 2120
+
+const KINDS: u64 = 4
+/// The side of a square of land, and how many there are.
+const SIDE: f32 = 256.0
+const WIDE: u64 = 19
+const DEEP: u64 = 26
+/// Beyond this a tree is only a color of the woods.
+const ENDS: f32 = 1700.0
+/// How far from a square its boulders are still drawn with all their faces.
+const FINE: f32 = 60.0
+/// Things of a square are sorted into so many parts each way, so that near the eye only those that can be seen are drawn, and each as fine as it has to be.
+const PARTS: u64 = 8
+const WORDS: u64 = 8
+
+pub struct Things {
+    /// For each kind, square and part of it, where its things begin among all of them.
+    from: Vec<u32>
+    /// Corners of each mesh.
+    count: Vec<u32>
+    /// How high the top of the highest thing is, for every part of a square of `PLACES`, and then for every square.
+    tops: Vec<f32>
+}
+
+pub fn blank() -> Things { Things { from: [], count: [], tops: [] } }
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    land_trees.programs(mut book, ENDS)
+    let stone = shade.piece("stone_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        layout(location = 1) in vec4 thing;
+        layout(location = 2) in vec4 more;
+        out vec3 from, on;
+        void main() {
+          float c = cos(more.x), s = sin(more.x);
+          vec3 p = place.xyz * vec3(1.0, 0.62 + 0.25 * sin(more.x * 7.0), 0.82) * thing.w;
+          on = p + thing.xyz * 0.37;
+          from = thing.xyz - eye.xyz + vec3(p.x * c - p.z * s, p.y - thing.w * 0.12, p.x * s + p.z * c);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+    parts.program(mut book, STONE, "stones", stone, shade.piece("stone_points", [sky.surface(), land_field.grains()], shade.Glsl"""
+        in vec3 from, on;
+        out vec4 color;
+        float relief(vec3 p) {
+          float a = abs(grain(p.xy * 1.3 + p.z * 0.7, 441u)), b = abs(grain(p.zy * 2.9 - p.x, 442u));
+          return 0.07 * min(a * 5.0, 1.0) + 0.035 * min(b * 5.0, 1.0) + 0.02 * grain(p.xz * 6.0 + p.y * 4.0, 443u) + 0.008 * fine(0.1) * grain(p.xy * 19.0 + p.z * 13.0, 444u);
+        }
+        void main() {
+          float far = length(from);
+          vec3 dx = dFdx(from), dy = dFdy(from), ox = dFdx(on), oy = dFdy(on), n = normalize(cross(dx, dy));
+          if (dot(n, from) > 0.0) n = -n;
+          foot = 0.5 * (length(dx) + length(dy));
+          float r = relief(on);
+          // The slope of the relief, seen along the picture's own two ways.
+          vec3 a = cross(dy, n), b = cross(n, dx); float d = dot(dx, a);
+          vec3 lean = sign(d) * ((relief(on + ox) - r) * a + (relief(on + oy) - r) * b);
+          n = normalize(abs(d) * n - clamp(lean, -abs(d) * 1.5, abs(d) * 1.5));
+          float tone = 0.5 + 0.5 * grain(on.xy * 1.1 + on.z, 445u) + 0.25 * grain(on.zx * 4.0 + on.y * 3.0, 446u) * fine(0.25);
+          vec3 c = mix(vec3(0.115, 0.108, 0.098), vec3(0.350, 0.322, 0.280), clamp(tone, 0.0, 1.0));
+          c = mix(c, vec3(0.085, 0.088, 0.055), 0.6 * smoothstep(0.25, 0.65, grain(on.xz * 2.1 + on.y, 447u) + 0.3 * grain(on.xz * 9.0, 448u)));
+          c = mix(c, vec3(0.30, 0.19, 0.075), 0.5 * smoothstep(0.55, 0.8, grain(on.xy * 3.3 + on.z * 2.0, 449u)));
+          float crack = 1.0 - smoothstep(0.02, 0.06, r);
+          color = vec4(air(lit(c * (1.0 - 0.45 * crack), n, sunlit(from + n * 0.10 * (1.0 - max(dot(n, sun.xyz), 0.0)), n), 0.9), from), far);
+        }
+        """))
+    parts.program(mut book, STONE_DARK, "stones dark", stone, light.dark())
+}
+
+/// A boulder: a ball cut flat by many blows.
+pub fn boulder(mut c: Vec<f32>, mut f: Vec<u32>, fine: u32) {
+    for j in 0..fine + 1 {
+        for i in 0..fine * 2 {
+            let a = i.to_f32() / fine.to_f32() * std.f32.PI
+            let b = (j.to_f32() / fine.to_f32() - 0.42) * 1.72 * 1.5708 / 0.9976
+            let n = space.v3(a.cos() * b.cos(), b.sin(), a.sin() * b.cos())
+            let r: f32 = 1.18
+            for k: i32 in 0..15 {
+                let h = grain.hash(k, 5, 461)
+                let w = space.v3(grain.unit(h, 0) - 0.5, grain.unit(h, 1) * 0.9 - 0.3, grain.unit(h, 2) - 0.5).unit()
+                let d = n.dot(w)
+                if d > 0.1 { r = r.min((0.74 + 0.24 * grain.unit(h, 3)) / d) }
+            }
+            for v in [n.x * r, n.y * r, n.z * r, 0.0f32] { c.push(v) }
+        }
+    }
+    let wide = fine * 2
+    for j in 0..fine { for i in 0..wide { let n = (i + 1) % wide
+        for v in [j * wide + i, (j + 1) * wide + i, j * wide + n, j * wide + n, (j + 1) * wide + i, (j + 1) * wide + n] { f.push(v) } } }
+}
+
+pub fn make(mut t: Things, l: land.Land) needs { stage.Card } {
+    let all = scatter(l)
+    sort(mut t, all)
+    t.count.clear()
+    for k in 0..KINDS {
+        for size in 0..land_trees.SIZES {
+            let c: Vec<f32> = []
+            let f: Vec<u32> = []
+            let kind = k.to_u32()
+            let id = kind * land_trees.SIZES + size
+            let stone = kind == life.BOULDER
+            if stone { boulder(mut c, mut f, if size == 0 { 9 } else if size == land_trees.THIN { 4 } else { 5 }) } else { land_trees.mesh(mut c, mut f, kind, size) }
+            stage.Card.floats(CORNERS + id, stage.VERTICES, c)
+            stage.Card.words(FACES + id, stage.FACES, f)
+            t.count.push(f.len().to_u32())
+            let y = stage.Layout.new()
+            y.corner(0, CORNERS + id, 4, stage.F32, if stone { 16 } else { land_trees.WORDS * 4 }, 0)
+            if !stone { y.corner(3, CORNERS + id, 4, stage.F32, land_trees.WORDS * 4, 16) }
+            y.each(1, EACH, 4, stage.F32, 32, 0)
+            y.each(2, EACH, 4, stage.F32, 32, 16)
+            y.make(MESH + id, FACES + id)
+        }
+    }
+}
+
+/// How far from the trail everything that stands can be ridden into.
+const TRUE: f32 = 96.0
+/// Meters between the trees of the farther woods.
+const LOOSE: f32 = 8.0
+
+fn scatter(l: land.Land) -> Vec<life.Thing> {
+    let grows = l.form.of.grows
+    let all: Vec<life.Thing> = Vec.with_capacity(65536)
+    // Which squares of the near net have been asked, over the whole map.
+    let (west, north) = life.square(land.WEST, land.SOUTH - 6592.0)
+    let wide = (4800.0 / life.NET).to_u64() + 2
+    let deep = (6592.0 / life.NET).to_u64() + 2
+    let seen: Vec<u8> = Vec.with_capacity(wide * deep)
+    for _ in 0..wide * deep { seen.push(0) }
+    let (from, to) = l.trail.ends()
+    let reach = (TRUE / life.NET).to_i32()
+    let s = from
+    while s < to {
+        let p = l.trail.at(s)
+        let (ci, cj) = life.square(p.x, p.z)
+        for b in 0..reach * 2 + 1 {
+            for a in 0..reach * 2 + 1 {
+                let (i, j) = (ci + a - reach, cj + b - reach)
+                let at = (j - north).to_u64() * wide + (i - west).to_u64()
+                if seen[at] == 1 { continue }
+                seen[at] = 1
+                if life.seen(l, i, j) is .Some(t) { all.push(t) }
+            }
+        }
+        s += life.NET * 2.0
+    }
+    let j: f32 = 0.0
+    while j < 6500.0 {
+        let i: f32 = 0.0
+        while i < 4780.0 {
+            let h = grain.hash(i.to_i32(), j.to_i32(), 463)
+            let x = land.WEST + 8.0 + i + LOOSE * grain.unit(h, 0)
+            let z = land.SOUTH - 8.0 - j - LOOSE * grain.unit(h, 1)
+            i += LOOSE
+            let y = l.wide(x, z)
+            if y > grows.trees + 75.0 || y < l.form.of.floor + 170.0 { continue }
+            let (a, b) = life.square(x, z)
+            if seen[(b - north).to_u64() * wide + (a - west).to_u64()] == 1 { continue }
+            let thick = life.woods(grows, x, y, z, l.tilt(x, z))
+            if grain.unit(h, 2) > thick * 1.1 - 0.05 || (l.wide(x + 6.0, z) - y).abs() > 6.6 || (l.wide(x, z + 6.0) - y).abs() > 6.6 { continue }
+            let kind = if life.larch(grows, x, y, z, grain.unit(h, 3)) { life.LARCH } else { life.SPRUCE }
+            all.push(life.Thing { kind, x, y: y - 0.3, z, size: (5.0 + 18.0 * grain.unit(grain.hash(i.to_i32(), j.to_i32(), 464), 0)) * (0.45 + 0.55 * thick), turn: grain.unit(h, 0) * 6.28, seed: h })
+        }
+        j += LOOSE
+    }
+    all
+}
+
+/// The square a thing is in and the part of it, as one number.
+fn square_of(t: life.Thing) -> u64 {
+    let part = SIDE / PARTS.to_f32()
+    let i = std.num.min(((t.x - land.WEST) / part).max(0.0).to_u64(), WIDE * PARTS - 1)
+    let j = std.num.min(((land.SOUTH - t.z) / part).max(0.0).to_u64(), DEEP * PARTS - 1)
+    ((j / PARTS) * WIDE + i / PARTS) * PARTS * PARTS + (j % PARTS) * PARTS + i % PARTS
+}
+
+const PLACES: u64 = WIDE * DEEP * PARTS * PARTS
+
+fn sort(mut t: Things, all: [life.Thing]) needs { stage.Card } {
+    let places = KINDS * PLACES
+    t.from.clear()
+    for _ in 0..places + 1 { t.from.push(0) }
+    for i in 0..all.len() {
+        let k = all[i].kind.to_u64() * PLACES + square_of(all[i])
+        t.from[k + 1] = t.from[k + 1] + 1
+    }
+    for k in 0..places { t.from[k + 1] = t.from[k + 1] + t.from[k] }
+    t.tops.clear()
+    for _ in 0..PLACES + WIDE * DEEP { t.tops.push(-9999.0) }
+    for i in 0..all.len() {
+        // A tree can be a little taller than it is said to be.
+        let (k, top) = (square_of(all[i]), all[i].y + all[i].size * 1.35 + 1.0)
+        for at in [k, PLACES + k / (PARTS * PARTS)] { t.tops[at] = t.tops[at].max(top) }
+    }
+    let next = t.from.clone()
+    let words: Vec<u32> = [0 for _ in 0..std.num.max(all.len(), 1) * WORDS]
+    for i in 0..all.len() {
+        let one = all[i]
+        let k = one.kind.to_u64() * PLACES + square_of(one)
+        let at = next[k].to_u64() * WORDS
+        next[k] = next[k] + 1
+        let numbers: [f32; 8] = [one.x, one.y, one.z, one.size, one.turn, one.kind.to_f32(), one.gx, one.gz]
+        for c in 0..8 { words[at + c] = numbers[c].to_bits() }
+    }
+    stage.Card.words(EACH, stage.VERTICES, words)
+}
+
+/// How many things there are.
+pub fn Things.many(t: Things) -> u32 { if t.from.len() == 0 { 0 } else { t.from[t.from.len() - 1] } }
+
+/// How far a place is from a square around a middle on the map, at least.
+priv fn off(s: light.Seen, x: f32, z: f32, half: f32) -> f32 { ((x - s.eye.x).abs() - half).max(0.0).hypot(((z - s.eye.z).abs() - half).max(0.0)) }
+
+pub fn draw(t: Things, l: land.Land, ridge: land_ridge.Ridge, mut list: stage.List, pass: u32, s: light.Seen) {
+    let dark = pass <= light.SUN_MID
+    let view = if pass == light.SUN_WORLD { land_tiles.round(s.eye, light.WORLD_MIDDLE, 9000.0) } else if pass == light.SUN_NEAR { land_tiles.round(s.eye, s.eye, light.NEAR_WIDE * 2.0) } else if pass == light.SUN_MID {
+        land_tiles.round(s.eye, s.eye, light.MID_WIDE * 1.9)
+    } else if pass == light.FAR { land_tiles.view_of(s, light.FAR_BEGINS, ENDS) } else { land_tiles.view_of(s, 0.0, light.NEAR_ENDS) }
+    let all = PARTS * PARTS
+    let weak = s.plain >= pace.PLAINER
+    let spans = land_trees.spans(weak)
+    // What stands farther off than the nearer meshes go has only a coarse one, and so has the wider shade.
+    let coarse: u32 = if weak || pass == light.SUN_MID { land_trees.THIN } else { 2 }
+    for kind in 0..KINDS {
+        let stone = kind.to_u32() == life.BOULDER
+        list.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+        for j in 0..DEEP {
+            // Squares side by side lie one after the other, so those with the same mesh go together.
+            let run = Run { from: 0, to: 0 }
+            for i in 0..WIDE {
+                let k = kind * PLACES + (j * WIDE + i) * all
+                let many = t.from[k + all] - t.from[k]
+                if many == 0 { continue }
+                let x = land.WEST + (i.to_f32() + 0.5) * SIDE
+                let z = land.SOUTH - (j.to_f32() + 0.5) * SIDE
+                let middle = space.v3(x, l.wide(x, z), z)
+                if !view.sees(middle, SIDE * 0.95) { continue }
+                if !dark && ridge.hides(x, z, t.tops[PLACES + j * WIDE + i], SIDE * 0.72) { continue }
+                let away = ((x - s.eye.x).abs().max((z - s.eye.z).abs()) - SIDE * 0.5).max(0.0)
+                // A boulder is too small to be seen from far away.
+                if stone && !dark && away > 520.0 || stone && pass == light.SUN_WORLD { continue }
+                if kind.to_u32() == life.PINE && off(s, x, z, SIDE * 0.5) > land_trees.LOW_ENDS { continue }
+                if stone {
+                    let id = if away < (if weak { FINE * 0.25 } else { FINE }) && !dark { 0u32 } else if weak { land_trees.THIN } else { 1u32 }
+                    list.draw(if dark { STONE_DARK } else { STONE }, MESH + id, 0, t.count[id.to_u64()], t.from[k], many, [])
+                } else if pass == light.SUN_NEAR {
+                    // Only the trees around the eye, not all of the square they are in.
+                    let part = SIDE / PARTS.to_f32()
+                    let id = kind.to_u32() * land_trees.SIZES + coarse
+                    for p in 0..all {
+                        let (a, b) = (t.from[k + p], t.from[k + p + 1])
+                        if a == b || off(s, x + ((p % PARTS).to_f32() + 0.5) * part - SIDE * 0.5, z - ((p / PARTS).to_f32() + 0.5) * part + SIDE * 0.5, part * 0.5) > light.NEAR_WIDE * 3.2 { continue }
+                        if run.to == 0 || a > run.to + BRIDGE {
+                            t.woods(mut list, dark, id, run)
+                            run.from = a
+                        }
+                        run.to = b
+                    }
+                } else if dark || off(s, x, z, SIDE * 0.5) > (if weak { spans[3][0] } else { spans[2][0] }) + land_trees.LATE {
+                    let id = kind.to_u32() * land_trees.SIZES + coarse
+                    if run.to == 0 || t.from[k] > run.to + BRIDGE {
+                        t.woods(mut list, dark, id, run)
+                        run.from = t.from[k]
+                    }
+                    run.to = t.from[k + all]
+                } else { t.near(l, ridge, mut list, view, s, spans, kind.to_u32(), k, x, z) }
+            }
+            t.woods(mut list, dark, kind.to_u32() * land_trees.SIZES + coarse, run)
+        }
+    }
+}
+
+/// Things that lie one after the other, from one to before another.
+struct Run {
+    from: u32
+    to: u32
+}
+
+/// So few that are not seen are drawn along, when that saves a drawing.
+const BRIDGE: u32 = 40
+const CLOSE_BRIDGE: u32 = 4
+
+fn Things.woods(t: Things, mut list: stage.List, dark: bool, id: u32, r: Run) {
+    if r.to > r.from { list.draw(land_trees.program(dark), MESH + id, 0, t.count[id.to_u64()], r.from, r.to - r.from, [-999.0, 99999.0, 0.0, 0.0]) }
+}
+
+/// One boulder and one tree, for `scene.warm`.
+pub fn warm(mut l: stage.List, dark: bool) {
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.TEST + stage.WRITE })
+    l.draw(if dark { STONE_DARK } else { STONE }, MESH + 1, 0, 3, 0, 1, [])
+    l.draw(land_trees.program(dark), MESH + life.SPRUCE * land_trees.SIZES + 2, 0, 3, 0, 1, [-999.0, 99999.0, 0.0, 0.0])
+}
+
+/// The trees of a square close by, part by part, each part in every size that some tree in it could have.
+priv fn Things.near(t: Things, l: land.Land, ridge: land_ridge.Ridge, mut list: stage.List, view: land_tiles.View, s: light.Seen, spans: [[f32; 2]; 4], kind: u32, k: u64, x: f32, z: f32) {
+    let part = SIDE / PARTS.to_f32()
+    let from: [u32; 4] = [0, 0, 0, 0]
+    let to: [u32; 4] = [0, 0, 0, 0]
+    for p in 0..PARTS * PARTS {
+        let (a, b) = (t.from[k + p], t.from[k + p + 1])
+        if a == b { continue }
+        let px = x + ((p % PARTS).to_f32() + 0.5) * part - SIDE * 0.5
+        let pz = z - ((p / PARTS).to_f32() + 0.5) * part + SIDE * 0.5
+        let y = l.wide(px, pz)
+        // On a steep side the ground of a part goes up and down as far as it is wide, and trees stand on it.
+        if !view.sees(space.v3(px, y + 6.0, pz), part * 1.35 + 14.0) || ridge.hides(px, pz, t.tops[k % PLACES + p], part * 0.72) { continue }
+        let least = off(s, px, pz, part * 0.5)
+        let most = ((px - s.eye.x).hypot(pz - s.eye.z) + part * 0.75).hypot((y - s.eye.y).abs() + part * 1.2)
+        for n in 0..4u64 {
+            let ends = spans[n]
+            if ends[1] <= ends[0] || least > ends[1] + land_trees.LATE || most < ends[0] || view.from > ends[1] + land_trees.LATE { continue }
+            if to[n] == 0 || a > to[n] + CLOSE_BRIDGE {
+                t.put(mut list, spans, kind, n.to_u32(), from[n], to[n])
+                from[n] = a
+            }
+            to[n] = b
+        }
+    }
+    for n in 0..4u64 { t.put(mut list, spans, kind, n.to_u32(), from[n], to[n]) }
+}
+
+priv fn Things.put(t: Things, mut list: stage.List, spans: [[f32; 2]; 4], kind: u32, size: u32, from: u32, to: u32) {
+    if to <= from { return }
+    let id = kind * land_trees.SIZES + size
+    let ends = spans[size.to_u64()]
+    list.draw(land_trees.program(false), MESH + id, 0, t.count[id.to_u64()], from, to - from, [ends[0], ends[1], 0.0, 0.0])
+}

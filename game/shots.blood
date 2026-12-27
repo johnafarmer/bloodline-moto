@@ -1,0 +1,21 @@
+// What a place says about how it is looked at: its named shots, and who has to be there in them.
+namespace shots
+
+/// A view from the saddle. Meters to the rider ahead, meters before the mark and radians to glance left.
+@derive(Copy)
+pub struct Shot {
+    pub gap: f32
+    pub back: f32 = 0.0
+    pub left: f32 = 0.0
+}
+
+/// Who stands where a shot wants to see him, in meters along the trail.
+@derive(Copy)
+pub struct Sights {
+    /// Where the great line of sheep crosses.
+    pub line: f32
+    /// From where on two loose groups graze on both sides.
+    pub groups: f32
+    /// The bend beside which a family stands.
+    pub family: f32
+}

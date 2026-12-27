@@ -1,0 +1,156 @@
+// A bench for making the machine and its rider: shapes are laid down, then told what they are made of and which part they move with.
+namespace bike_whole_build
+
+// What a surface is made of. bike_whole_look.blood paints each.
+pub const BODY: u32 = 0
+pub const TRIM: u32 = 1
+pub const GOLD: u32 = 2
+pub const BRUSHED: u32 = 3
+pub const STEEL: u32 = 4
+pub const BLACK: u32 = 5
+pub const TIRE: u32 = 6
+pub const KNOB: u32 = 7
+pub const SOFT: u32 = 8
+pub const SEAT: u32 = 9
+pub const COPPER: u32 = 10
+pub const WINDOW: u32 = 11
+pub const LINK: u32 = 12
+pub const LAMP: u32 = 13
+pub const ROTOR: u32 = 14
+pub const FIN: u32 = 15
+pub const HOSE: u32 = 16
+pub const PIPE: u32 = 17
+pub const SKID: u32 = 18
+pub const HOLLOW: u32 = 19
+pub const REAR_LAMP: u32 = 20
+pub const DIAL: u32 = 21
+pub const PAD: u32 = 22
+/// The small glass between tank and engine, where every beat is seen.
+pub const BOWL: u32 = 23
+pub const JACKET: u32 = 32
+pub const TROUSERS: u32 = 33
+pub const GLOVE: u32 = 34
+pub const BOOT: u32 = 35
+pub const HELMET: u32 = 36
+pub const VISOR: u32 = 37
+pub const PACK: u32 = 38
+pub const STRAP: u32 = 39
+pub const SOLE: u32 = 40
+pub const BUCKLE: u32 = 41
+
+// What a corner moves with. bike_whole_move.blood says where each of them is.
+pub const FRAME: u32 = 0
+pub const STEER: u32 = 1
+pub const FORK: u32 = 2
+pub const FRONT_WHEEL: u32 = 3
+pub const SWING: u32 = 4
+pub const REAR_WHEEL: u32 = 5
+pub const SHOCK: u32 = 6
+pub const STAND: u32 = 7
+/// Moves with the swingarm, and round the sprockets.
+pub const CHAIN: u32 = 8
+
+/// Bytes from one corner to the next.
+pub const STRIDE: u32 = 20
+/// Places are written as parts of this many meters.
+pub const WIDEST: f32 = 2.0
+
+pub struct Maker {
+    pub s: shape.Skin
+    pub bench: shape.Bench
+    /// What each corner is made of, the two parts it moves with, and how much with the first.
+    pub stuff: Vec<u32>
+    /// The way each corner sees most, and how open it is there.
+    pub ways: Vec<u32>
+    pub open: Vec<f32>
+    /// 0 has everything, 1 leaves out what is small, 2 keeps the outline.
+    pub plain: u32
+}
+
+pub fn Maker.new(plain: u32) -> Maker { Maker { s: shape.Skin.new(), bench: shape.Bench.new(), stuff: [], ways: [], open: [], plain } }
+
+/// How far apart corners are, for this size of detail.
+pub fn Maker.step(m: Maker, best: f32) -> f32 { best * [1.0f32, 1.9f32, 4.0f32][m.plain.to_u64()] }
+
+pub fn Maker.sides(m: Maker, best: u32) -> u32 { std.num.max((best.to_f32() * [1.0f32, 0.55f32, 0.3f32][m.plain.to_u64()]).to_u32(), if best > 5 { 5 } else { 3 }) }
+
+pub fn Maker.many(m: Maker, best: u32) -> u32 { std.num.max((best.to_f32() * [1.0f32, 0.55f32, 0.3f32][m.plain.to_u64()]).to_u32(), 1) }
+
+/// Everything new since the last time is made of `kind` and moves with `part`.
+pub fn Maker.is(mut m: Maker, kind: u32, part: u32) { while m.stuff.len() < m.s.places.len() { m.stuff.push(kind | part << 8 | part << 16 | 255u32 << 24) } }
+
+/// Lays the skin of a solid between two corners of a box.
+pub fn Maker.lay(mut m: Maker, low: space.V3, high: space.V3, best: f32, f: space.V3 -> f32 from { f }) { shape.lay(mut m.s, mut m.bench, low, high, m.step(best), f) }
+
+/// The same on both sides of the middle, made of the same.
+pub fn Maker.pair(mut m: Maker, corner: u64, face: u64) { m.s.mirror_from(corner, face) }
+
+pub fn Maker.brick(mut m: Maker, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, edge: f32) { shape.brick(mut m.s, space.v3(x, y, z), space.STILL, space.v3(hx, hy, hz), edge, 1.0) }
+
+/// A brick from one place to another, `hx` wide to the sides and `hy` across.
+pub fn Maker.beam(mut m: Maker, a: space.V3, b: space.V3, hx: f32, hy: f32, edge: f32) {
+    let d = b.minus(a)
+    shape.brick(mut m.s, a.toward(b, 0.5), space.facing(d, space.UP), space.v3(hx, hy, d.long() * 0.5), edge, 1.0)
+}
+
+/// A round bar.
+pub fn Maker.bar(mut m: Maker, a: space.V3, b: space.V3, r: f32, sides: u32) {
+    let d = b.minus(a)
+    let l = d.long()
+    let e = std.f32.min(r * 0.2, l * 0.3)
+    let n = m.sides(sides)
+    if m.plain > 1 { shape.turned(mut m.s, a, d.unit(), [[0.0, r], [l, r]], n) } else { shape.turned(mut m.s, a, d.unit(), [[0.0, 0.0], [0.0, r - e], [e, r], [l - e, r], [l, r - e], [l, 0.0]], n) }
+}
+
+/// The head of a bolt that looks along `n`.
+pub fn Maker.bolt(mut m: Maker, at: space.V3, n: space.V3, r: f32) {
+    if m.plain > 0 { return }
+    shape.turned(mut m.s, at, n, [[-r * 0.4, r], [r * 0.6, r], [r * 0.85, r * 0.72], [r * 0.70, 0.0]], 7)
+}
+
+pub fn Maker.tube(mut m: Maker, through: [space.V3], from: f32, to: f32, sides: u32, each: u32) {
+    let n = m.sides(sides)
+    let path = shape.line(through, m.many(each).to_u64())
+    shape.tube(mut m.s, path, from, to, n)
+}
+
+/// Looks around from every corner and writes down what it sees.
+pub fn Maker.shade(mut m: Maker, dark: shape.Dark, reach: f32, from: u64) {
+    let i = from
+    while i < m.s.places.len() {
+        let (way, open) = dark.look(m.s.places[i], m.s.ways[i], reach)
+        m.ways.push(stage.tens(way.x, way.y, way.z))
+        m.open.push(open)
+        i += 1
+    }
+}
+
+fn short(v: f32) -> u32 { std.f32.round(std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i32().to_u32() & 65535 }
+
+/// Hands a finished mesh over. Answers how many corners its faces have.
+pub fn Maker.send(m: Maker, mesh: u32, buffer: u32) -> u32 needs { stage.Card } {
+    let words: Vec<u32> = Vec.with_capacity<u32>(m.s.places.len() * 5)
+    for i in 0..m.s.places.len() {
+        let p = m.s.places[i].times(1.0 / WIDEST)
+        let n = m.s.ways[i]
+        words.push(short(p.x) | short(p.y) << 16)
+        words.push(short(p.z) | short(m.open[i]) << 16)
+        words.push(stage.tens(n.x, n.y, n.z))
+        words.push(m.ways[i])
+        words.push(m.stuff[i])
+    }
+    stage.Card.words(buffer, stage.VERTICES, words)
+    stage.Card.words(buffer + 1, stage.FACES, m.s.faces)
+    lay_out(mesh, buffer)
+    m.s.faces.len().to_u32()
+}
+
+/// How a mesh of these lies in its two buffers.
+pub fn lay_out(mesh: u32, buffer: u32) needs { stage.Card } {
+    let l = stage.Layout.new()
+    l.corner(0, buffer, 4, stage.I16_NORMAL, STRIDE, 0)
+    l.corner(1, buffer, 4, stage.TENS, STRIDE, 8)
+    l.corner(2, buffer, 4, stage.TENS, STRIDE, 12)
+    l.corner(3, buffer, 4, stage.U8, STRIDE, 16)
+    l.make(mesh, buffer + 1)
+}

@@ -1,0 +1,86 @@
+// Sound on its way: a line that gives back what went in some time ago, and a pipe in which loud sound runs ahead of itself.
+namespace tone
+
+/// Remembers the last samples. Its length is a power of two.
+pub struct Line {
+    priv kept: Vec<f32>
+    priv at: u32 = 0
+    priv last: u32
+}
+
+/// Long enough for `samples`, and silent.
+pub fn line(samples: u32) -> Line {
+    let long: u32 = 4
+    while long < samples + 4 { long *= 2 }
+    Line { kept: quiet(long), last: long - 1 }
+}
+
+fn quiet(long: u32) -> Vec<f32> {
+    let v = Vec.with_capacity<f32>(long.to_u64())
+    for _ in 0..long { v.push(0.0) }
+    v
+}
+
+@inline
+pub fn Line.put(mut l: Line, x: f32) {
+    l.at = l.at + 1 & l.last
+    l.kept[l.at] = x
+}
+
+/// What was put `back` samples ago, 0 being the last one.
+@inline
+pub fn Line.whole(l: Line, back: u32) -> f32 { l.kept[l.at + l.last + 1 - (back & l.last) & l.last] }
+
+/// The same for places between two samples, on a curve through the four around it. `back` is 1 or more.
+@inline
+pub fn Line.get(l: Line, back: f32) -> f32 {
+    let i = back.to_u32()
+    let t = back - i.to_f32()
+    let a = l.whole(i - 1)
+    let b = l.whole(i)
+    let c = l.whole(i + 1)
+    let d = l.whole(i + 2)
+    let k = (c - a) * 0.5
+    let e = a - 2.5 * b + 2.0 * c - 0.5 * d
+    let f = 1.5 * (b - c) + 0.5 * (d - a)
+    b + t * (k + t * (e + t * f))
+}
+
+/// How far back a line can be asked.
+pub fn Line.long(l: Line) -> f32 { l.last.to_f32() - 3.0 }
+
+/// Sound going one way through a pipe. In very loud sound the crest is hotter and moves with the gas, so it runs faster than the foot in front of it, and a
+/// round push arrives as a crack. That is what makes brass blare and an open exhaust bark. Each of `taps` places along the way does a small part of it.
+pub struct Pipe {
+    priv way: Line
+    priv taps: u32
+    priv apart: u32
+    priv k: f32
+    /// Louder than this would outrun a whole sample in one place.
+    priv most: f32
+}
+
+/// `samples` is the shortest the pipe will be, `ahead` how many samples a pressure of 1 gains over its whole length.
+pub fn pipe(samples: u32, longest: u32, ahead: f32, taps: u32) -> Pipe {
+    let each = ahead / taps.to_f32()
+    Pipe { way: line(longest), taps, apart: std.num.max(samples / (taps + 1), 1), k: each * 0.5, most: 0.9 / std.f32.max(each, 0.0001) }
+}
+
+@inline
+pub fn Pipe.put(mut p: Pipe, x: f32) {
+    p.way.put(x)
+    let i = p.way.at
+    let last = p.way.last
+    for _ in 0..p.taps {
+        i = i + last + 1 - p.apart & last
+        let here = p.way.kept[i]
+        let behind = p.way.kept[i + 1 & last]
+        // Only what pushes runs ahead. What pulls is far weaker here and keeps its shape.
+        let a = within(here, 0.0, p.most)
+        let b = within(behind, 0.0, p.most)
+        p.way.kept[i] = here + p.k * (b * b - a * a)
+    }
+}
+
+@inline
+pub fn Pipe.get(p: Pipe, back: f32) -> f32 { p.way.get(back) }

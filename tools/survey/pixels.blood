@@ -1,0 +1,50 @@
+namespace pixels
+
+@derive(Copy)
+pub struct Color {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+}
+
+pub fn Color.times(c: Color, k: f32) -> Color { Color { r: c.r * k, g: c.g * k, b: c.b * k } }
+
+pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+/// A picture in linear light, row by row from the top.
+pub struct Picture {
+    pub wide: u64
+    pub deep: u64
+    pub all: Vec<Color>
+}
+
+pub fn new(wide: u64, deep: u64) -> Picture {
+    let all: Vec<Color> = Vec.with_capacity(wide * deep)
+    for _ in 0..wide * deep { all.push(Color { r: 0.0, g: 0.0, b: 0.0 }) }
+    Picture { wide, deep, all }
+}
+
+pub fn Picture.set(mut p: Picture, i: u64, j: u64, c: Color) { p.all[j * p.wide + i] = c }
+
+/// A dot two rows high, if it falls inside.
+pub fn Picture.dot(mut p: Picture, i: u64, y: f32, c: Color) {
+    if y < 0.0 || y >= (p.deep - 2).to_f32() { return }
+    p.set(i, y.to_u64(), c)
+    p.set(i, y.to_u64() + 1, c)
+}
+
+priv fn byte(x: f32) -> u8 { (x.clamp(0.0, 1.0).pow(1.0 / 2.2) * 255.0 + 0.5).to_u8() }
+
+/// As a PPM file, which any picture program opens.
+pub fn Picture.file(p: Picture) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(p.all.len() * 3 + 32)
+    b.push_str("P6\n${p.wide} ${p.deep}\n255\n")
+    for c in p.all {
+        b.push_byte(byte(c.r))
+        b.push_byte(byte(c.g))
+        b.push_byte(byte(c.b))
+    }
+    b.into_vec()
+}

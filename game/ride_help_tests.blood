@@ -1,0 +1,137 @@
+namespace ride
+
+/// A straight way toward -z, and from `turns` meters on a bend to the right with a radius of 15 m.
+@derive(Copy)
+struct Road { turns: f32 = 9999.0 }
+
+impl Course for Road { fn mark(c: Road, along: f32) -> Mark { Mark { x: 0.0, z: -along, heading: 0.0, bend: if along > c.turns { 1.0 / 15.0 } else { 0.0 }, half: 1.2 } } }
+
+const FAST: f32 = 77.0 * KMH
+
+/// A bike of yours in the middle of the road, with somebody at the keys.
+struct Yours {
+    ride: Ride
+    guide: Rider
+    keys: hands.Hands
+    raw: stage.Raw
+    road: Road
+    governed: bool = true
+    /// The last thing that was asked of the bike.
+    asked: hands.Meaning
+}
+
+fn yours(speed: f32, road: Road = Road {}) -> Yours {
+    let r = put(FLAT, speed)
+    r.nimble = true
+    Yours { ride: r, guide: Rider.new(GUIDE, 0.0, 1), keys: hands.OPEN, raw: stage.Raw.none(), road, asked: hands.Meaning {} }
+}
+
+/// So many steps. Answers how fast the way it goes turned to the right in the last of them, in degrees a second.
+fn Yours.rides(mut y: Yours, steps: u32) -> f32 {
+    let last: f32 = 0.0
+    for _ in 0..steps {
+        let was = heading_of(y.ride.going)
+        y.asked = y.guide.helps(y.road, y.ride, y.keys.step(mut y.raw), -y.ride.at.z, y.ride.at.x, y.governed)
+        y.ride.step(FLAT, y.asked)
+        last = wrapped(heading_of(y.ride.going) - was) / STEP * 180.0 / std.f32.PI
+    }
+    last
+}
+
+test "a tap is there within a tenth of a second" {
+    for speed in [40.0f32, 77.0f32, 100.0f32] {
+        let y = yours(speed * KMH)
+        y.raw.key("KeyD", true)
+        assert y.rides(12) > 8.0
+        assert y.ride.lean > 0.06
+    }
+}
+
+test "a held key steers from the first step, more and more, whatever the helper thinks" {
+    for side in [-1.0f32, 1.0f32] {
+        let y = yours(FAST)
+        y.raw.key(if side < 0.0 { "KeyA" } else { "KeyD" }, true)
+        let last: f32 = 0.0
+        for i in 0u32..120u32 {
+            assert i < 3 || y.asked.lean == side
+            let _ = y.rides(1)
+            let now = heading_of(y.ride.going) * side
+            assert now >= last - 0.002
+            last = now
+        }
+        assert last > 35.0 / 180.0 * std.f32.PI && y.ride.phase is .Riding
+    }
+}
+
+test "letting go stands the bike up again, and it lines up without weaving" {
+    let y = yours(FAST)
+    y.raw.key("KeyD", true)
+    let _ = y.rides(30)
+    let most = heading_of(y.ride.going)
+    y.raw.key("KeyD", false)
+    let _ = y.rides(10)
+    assert most > 0.10 && std.f32.abs(y.rides(1)) < 20.0
+    let (turns, side): (u32, f32) = (0, 1.0)
+    for _ in 0..480 {
+        let _ = y.rides(1)
+        let now = heading_of(y.ride.going)
+        assert now < 1.15 * most && now > -most
+        // Once over to the other side, back to the middle of the way, is no weaving.
+        if now * side < -0.01 {
+            turns += 1
+            side = -side
+        }
+    }
+    assert turns <= 2 && std.f32.abs(heading_of(y.ride.going)) < 0.03
+}
+
+test "the helper lets go when nobody steers: he never takes a bend alone" {
+    let y = yours(FAST, Road { turns: 0.0 })
+    let _ = y.rides(300)
+    assert std.f32.abs(y.asked.lean) <= GENTLY + 0.001
+}
+
+test "keys thrown from side to side never bring it down" {
+    let y = yours(FAST)
+    for i in 0u32..40u32 {
+        y.raw.key("KeyD", i % 2 == 0)
+        y.raw.key("KeyA", i % 2 == 1)
+        let _ = y.rides(18 + i % 5 * 6)
+    }
+    assert y.ride.falls == 0
+}
+
+test "too fast for a bend he takes the gas away and brakes, and nowhere else" {
+    let y = yours(28.0, Road { turns: 45.0 })
+    y.raw.key("KeyW", true)
+    let _ = y.rides(50)
+    assert y.asked.front > 0.1 && y.asked.throttle < 0.1
+    let open = yours(28.0)
+    open.raw.key("KeyW", true)
+    let _ = open.rides(50)
+    assert open.asked.front == 0.0 && open.asked.throttle > 0.9
+}
+
+test "without speed help gas and brakes are what the hands ask for, everywhere" {
+    let y = Yours { governed: false, ..yours(28.0, Road { turns: 45.0 }) }
+    y.raw.key("KeyW", true)
+    let _ = y.rides(20)
+    for _ in 0..200 {
+        let _ = y.rides(1)
+        assert y.asked.throttle == 1.0 && y.asked.front == 0.0 && y.asked.rear == 0.0
+    }
+}
+
+test "pulling away with all of the gas keeps the front wheel down, and weight put back lets it rise" {
+    for (body, rises) in [(0.0f32, false), (-1.0f32, true)] {
+        let r = put(FLAT, 0.0)
+        r.nimble = true
+        let (most, off): (f32, u32) = (0.0, 0)
+        for _ in 0..480 {
+            r.step(FLAT, hands.Meaning { throttle: 1.0, body })
+            most = std.f32.max(most, r.pose().pitch)
+            if !r.front.touching { off += 1 }
+        }
+        assert if rises { most > 0.15 && off > 30 } else { most < 0.05 && off == 0 }
+    }
+}

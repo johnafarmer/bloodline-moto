@@ -1,0 +1,117 @@
+// The mountain from somebody's eyes, one ray for every dot: plain colors, sun, shade and air, and the city's beams and pillars as bare boxes to see where they hang.
+namespace eyes
+
+priv const SUN: [f32; 3] = [0.62, 0.74, 0.26]
+
+/// The nearest of the city along a ray, as far as the plain boxes of its plan go, or a very large number.
+priv fn city(all: [city_plan.Solid], x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> f32 {
+    let best: f32 = 1.0e9
+    let from = space.v3(x, y, z)
+    let way = space.v3(dx, dy, dz)
+    for s in all {
+        let side = s.along.cross(space.UP)
+        let d = from.minus(s.at)
+        let near: f32 = 0.0
+        let far: f32 = 1.0e9
+        for (p, v, h) in [(d.dot(s.along), way.dot(s.along), s.half.x), (d.y, dy, s.half.y), (d.dot(side), way.dot(side), s.half.z)] {
+            let e = if v.abs() < 0.00001 { 0.00001 } else { v }
+            let a = (-h - p) / e
+            let b = (h - p) / e
+            near = near.max(a.min(b))
+            far = far.min(a.max(b))
+        }
+        if near < far { best = best.min(near) }
+    }
+    best
+}
+
+pub fn sun(g: ground.Spot) -> f32 { (g.nx * SUN[0] + g.ny * SUN[1] + g.nz * SUN[2]).max(0.0) }
+
+pub fn paint(g: ground.Spot, light: f32) -> pixels.Color {
+    let c = if g.kind == ground.DIRT { pixels.Color { r: 0.30, g: 0.15, b: 0.09 } } else if g.kind == ground.GRASS || g.kind == ground.WORN {
+        pixels.Color { r: 0.10, g: 0.20, b: 0.035 }
+    } else if g.kind == ground.GRAVEL { pixels.Color { r: 0.42, g: 0.33, b: 0.26 } } else { pixels.Color { r: 0.50, g: 0.45, b: 0.38 } }
+    let sky = 0.32 + 0.12 * g.ny
+    pixels.Color { r: c.r * (light * 1.9 + sky * 0.75), g: c.g * (light * 1.8 + sky * 0.9), b: c.b * (light * 1.6 + sky * 1.25) }
+}
+
+/// Whether the sun reaches a place.
+priv fn lit(l: land.Land, all: [city_plan.Solid], x: f32, y: f32, z: f32, far: f32) -> f32 {
+    if city(all, x, y, z, SUN[0], SUN[1], SUN[2]) < 1.0e8 { return 0.0 }
+    let t: f32 = if far > 200.0 { 12.0 } else { 0.5 }
+    while t < 700.0 {
+        let q = y + SUN[1] * t
+        let h = if far < 120.0 && t < 12.0 { l.spot(x + SUN[0] * t, z + SUN[2] * t).height } else { l.wide(x + SUN[0] * t, z + SUN[2] * t) }
+        if h > q + 0.02 { return 0.0 }
+        t += ((q - h) * 0.6).max(0.35 + t * 0.04)
+    }
+    1.0
+}
+
+pub fn look(l: land.Land, x: f32, y: f32, z: f32, yaw: f32, pitch: f32, wide: u64, deep: u64) -> pixels.Picture {
+    let p = pixels.new(wide, deep)
+    let all = place.city(l.place())
+    let sy = yaw.sin()
+    let cy = yaw.cos()
+    let sp = pitch.sin()
+    let cp = pitch.cos()
+    for j in 0..deep {
+        for i in 0..wide {
+            // 96 degrees across.
+            let u = (i.to_f32() + 0.5 - wide.to_f32() * 0.5) / (wide.to_f32() * 0.5) * 1.11
+            let v = (deep.to_f32() * 0.5 - j.to_f32() - 0.5) / (wide.to_f32() * 0.5) * 1.11
+            let n = (1.0 + u * u + v * v).sqrt()
+            let f = cp - v * sp
+            let dx = (sy * f + cy * u) / n
+            let dz = (-cy * f + sy * u) / n
+            let dy = (sp + v * cp) / n
+            p.set(i, j, ray(l, all, x, y, z, dx, dy, dz))
+        }
+    }
+    p
+}
+
+priv fn ray(l: land.Land, all: [city_plan.Solid], x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32) -> pixels.Color {
+    let air = pixels.Color { r: 0.40, g: 0.58, b: 0.86 }.mix(pixels.Color { r: 0.10, g: 0.28, b: 0.72 }, (dy * 1.8).clamp(0.0, 1.0))
+    let wall = city(all, x, y, z, dx, dy, dz)
+    let t: f32 = 0.6
+    let last = t
+    while t < 42000.0 && t < wall {
+        let px = x + dx * t
+        let pz = z + dz * t
+        let py = y + dy * t
+        let h = if t < 220.0 { l.spot(px, pz).height } else { l.wide(px, pz) }
+        if h >= py {
+            // Halve the last stretch until the ground is found.
+            let a = last
+            let b = t
+            for _ in 0..9 {
+                let m = (a + b) * 0.5
+                let hm = if t < 220.0 { l.spot(x + dx * m, z + dz * m).height } else { l.wide(x + dx * m, z + dz * m) }
+                if hm >= y + dy * m { b = m } else { a = m }
+            }
+            let gx = x + dx * b
+            let gz = z + dz * b
+            let g = l.spot(gx, gz)
+            if b > 220.0 {
+                let e = (b * 0.004).max(2.0)
+                let w = l.wide(gx, gz)
+                let ax = (l.wide(gx + e, gz) - w) / e
+                let az = (l.wide(gx, gz + e) - w) / e
+                let long = (1.0 + ax * ax + az * az).sqrt()
+                g.nx = -ax / long
+                g.ny = 1.0 / long
+                g.nz = -az / long
+            }
+            let light = sun(g)
+            if light > 0.0 { light *= lit(l, all, gx, y + dy * b + 0.05, gz, b) }
+            return paint(g, light).mix(air, 1.0 - (-b / 11000.0).exp())
+        }
+        last = t
+        // Beside a wall there is much air below and rock right ahead, so near rock the steps stay short.
+        let most: f32 = if towers.close(l.form.of.rocks, px, pz, 60.0) { 3.0 } else if t < 4000.0 { 40.0 } else { 400.0 }
+        t += ((py - h) * 0.4).max(0.04 + t * 0.002).min(most)
+    }
+    if wall < 1.0e8 { return pixels.Color { r: 0.10, g: 0.10, b: 0.075 }.mix(air, 1.0 - (-wall / 9000.0).exp()) }
+    air
+}

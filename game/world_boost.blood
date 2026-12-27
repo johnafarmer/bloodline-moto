@@ -1,0 +1,19 @@
+namespace world
+
+/// With AUTO, a good rider who spends the reserve while the way is straight and there is room to accelerate.
+pub const BOOST: u32 = 16384
+
+fn automatic(mut w: World) -> hands.Meaning {
+    let m = w.auto.step(w.land[0].trail, w.ride)
+    if w.flags & BOOST != 0 && m.throttle > (if w.ride.boost.on { 0.17 } else { 0.6 }) && !w.pose.airborne && m.lean.abs() < 0.32 {
+        let ahead = w.land[0].trail.at(w.near.along + 12.0 + w.pose.speed)
+        m.boost = ahead.bend.abs() < 0.008
+    }
+    m
+}
+
+/// Leave a dark film at the bottom and room for the meniscus at the top.
+fn tank(w: World) -> f32 { 0.10 + 0.78 * w.ride.boost.reserve() }
+
+/// An extra five degrees under pressure, one with less motion. No kick or shake.
+fn wider(w: World) -> f32 { if w.apart { 0.0 } else { w.pulse.surge * (if w.fun.less { 0.017 } else { 0.087 }) } }

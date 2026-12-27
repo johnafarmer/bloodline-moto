@@ -1,0 +1,35 @@
+// Boost opens a second throat beneath the engine. A low, broken roar in the middle and a rush of air past either ear.
+namespace ears
+
+struct Boost {
+    luck: tone.Luck
+    pressure: tone.Follow
+    throat: tone.Band
+    rasp: tone.Band
+    air_l: tone.Band
+    air_r: tone.Band
+    cough: f32 = 0.0
+    dies: f32
+}
+
+fn boost(rate: f32, seed: u32) -> Boost {
+    Boost {
+        luck: tone.luck(seed ^ 0x67bd248), pressure: tone.follow(0.009, 0.095, rate),
+        throat: tone.band(78.0, 1.15, rate), rasp: tone.band(247.0, 0.82, rate),
+        air_l: tone.band(1340.0, 0.58, rate), air_r: tone.band(1520.0, 0.58, rate),
+        dies: 1.0 - tone.reach(0.038, rate)
+    }
+}
+
+fn Boost.sample(mut b: Boost, on: f32) -> Both {
+    if on == 0.0 && b.pressure.y < 0.0001 && b.cough < 0.0001 { return Both { left: 0.0, right: 0.0, send: 0.0 } }
+    let push = b.pressure.hear(tone.within(on, 0.0, 1.0))
+    let grit = b.luck.hiss()
+    let low = b.throat.middle(grit)
+    // The intake tears open on the strongest pulses. One last pocket of air breaks through as the line runs dry.
+    let rough = b.rasp.middle(grit) * (0.25 + 6.0 * low.abs())
+    let roar = tone.squash((low * 6.4 + rough * 2.8) * push + rough * b.cough * 12.0) * 0.24
+    let air = 0.083 * push + 0.20 * b.cough
+    b.cough *= b.dies
+    Both { left: roar + air * b.air_l.middle(b.luck.hiss()), right: roar + air * b.air_r.middle(b.luck.hiss()), send: roar * 0.7 }
+}

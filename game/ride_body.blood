@@ -1,0 +1,254 @@
+// The rider: turns what the hands ask for into bars, brakes and pushes of the body, and hides the help that keeps him on.
+namespace ride
+
+/// How a wheel stands on the ground: its load, the ways it rolls and rubs, and how fast the bike moves over that spot.
+@derive(Copy)
+struct Stance {
+    load: f32
+    /// The load as the tire's grip has it: rubber takes a little way to answer, so a rattling wheel still holds.
+    grips: f32
+    normal: space.V3
+    along: space.V3
+    side: space.V3
+    forward: f32
+    sideways: f32
+}
+
+/// What the rider does in a step: throttle, brakes in newton meters, and the twists of help and body: nose up, to the right, over to the right.
+@derive(Copy)
+struct Helm {
+    throttle: f32
+    front_brake: f32
+    rear_brake: f32
+    nose: f32
+    yaw: f32
+    roll: f32
+}
+
+fn Ride.stance(r: Ride, f: Frame, w: Wheel, bars: f32, strut: space.V3, push: f32, calm: f32) -> Stance {
+    let turned = std.f32.sin_cos(bars)
+    let along = f.ahead.times(turned.1).along(f.right, turned.0).flat(w.normal).unit()
+    let side = along.cross(w.normal)
+    // What the tire pushes along the strut is carried by the spring too: this is why a fork dives.
+    let share = std.f32.clamp(w.normal.dot(strut) + w.push_along * along.dot(strut) + w.push_side * side.dot(strut), 0.55, 1.5)
+    let rolls = r.spin.along(f.ahead, r.spin.dot(f.ahead) * (TIRE_ROUND - 1.0))
+    let speed = r.going.plus(rolls.cross(w.at.minus(r.at)))
+    Stance {
+        load: if w.touching { push / share } else { 0.0 }, grips: if w.touching { calm } else { 0.0 }, normal: w.normal, along, side, forward: speed.dot(along), sideways: speed.dot(side),
+    }
+}
+
+fn Stance.force(s: Stance, w: Wheel) -> space.V3 {
+    s.normal.times(s.load).along(s.along, w.push_along * s.grips).along(s.side, w.push_side * s.grips)
+}
+
+/// How fast the bike turns to the right over the ground. Rolling over on a steep way is not turning.
+fn Ride.turning(r: Ride, f: Frame) -> f32 { -r.spin.along(f.ahead, -r.spin.dot(f.ahead)).y }
+
+/// How hard a nimble bike turns at a speed with the bars all the way over, in meters a second squared.
+pub fn Ride.reach(r: Ride, speed: f32) -> f32 {
+    std.f32.min(CARVE * GRAVITY * std.f32.sqrt(earth(r.front.kind).grip), std.f32.min(CARVE_ROUND * speed, TURN_TIGHT * speed * speed))
+}
+
+fn Ride.handle<G: ground.Ground>(
+    mut r: Ride, g: G, f: Frame, way: space.V3, normal: space.V3, front: Stance, rear: Stance, want: hands.Meaning,
+) -> Helm {
+    let grounded = r.front.touching || r.rear.touching
+    let side = way.cross(space.UP)
+    let ahead = r.going.dot(way)
+    let speed = std.f32.max(ahead, 0.0)
+    let across = r.going.dot(side)
+    r.drift = if r.going.long() > 1.5 { -std.f32.atan2(across, std.f32.max(ahead, 1.5)) } else { 0.0 }
+    let turning = r.turning(f)
+
+    // The rider's weight goes where he puts it. By itself it goes a little ahead under power and uphill, and back under the brake and downhill.
+    let climbs = -normal.dot(way)
+    let sits = if grounded { 0.30 * want.throttle - 0.70 * want.front + climbs * if climbs > 0.0 { 2.5 } else { 2.0 } } else { 0.0 }
+    r.body = ease(r.body, std.f32.clamp(want.body + std.f32.clamp(sits, -1.0, 1.0) * (1.0 - std.f32.abs(want.body)), -1.0, 1.0), BODY_QUICK)
+    r.reach_ahead = ease(r.reach_ahead, want.body, BODY_QUICK)
+    r.hang = ease(r.hang, want.hang, BODY_QUICK)
+    let pulls = !r.held && want.body < 0.0 && want.throttle > 0.0 && want.front == 0.0 && want.rear == 0.0 && want.slide == 0.0
+    let full = pulls && want.body == -1.0 && want.throttle == 1.0
+    r.launch = if full && (r.launch > 0.0 || r.speed() < LIFT_START && r.rear.touching) { r.launch + STEP } else { 0.0 }
+    if r.rear.touching && pulls { r.balancing = true }
+    // Carry a wheelie over the crest. Letting go in flight frees the next press to tip the bike.
+    if !pulls && r.front.touching || !grounded && want.body >= 0.0 { r.balancing = false }
+    r.sliding = ease(r.sliding, if speed > 3.0 { want.slide } else { 0.0 }, if want.slide > 0.5 { 14.0 } else { 7.0 })
+    let rubbing = r.rear.rub_along / (std.f32.max(speed, SLOW) * PEAK_ALONG)
+    r.power = ease(r.power, std.f32.smoothstep(0.25, 0.75, rubbing) * want.throttle, 9.0)
+
+    // What the wish means in meters a second squared, on this ground and at this speed.
+    r.bank = ease(r.bank, if r.air_time < HOP { std.f32.clamp(normal.dot(side), -0.8, 0.8) } else { 0.0 }, 9.0)
+    let sign = std.f32.signum(want.lean)
+    let holds = std.f32.atan(earth(r.front.kind).grip * TURN_SHARE) + std.f32.asin(r.bank) * sign
+    let most = GRAVITY * std.f32.tan(std.f32.clamp(holds, 0.1, 1.05))
+    let asked = want.lean * if r.nimble { r.reach(speed) } else { std.f32.min(most, std.f32.min(TURN_MOST * speed, TURN_TIGHT * speed * speed)) }
+    if grounded && r.hang != 0.0 { asked *= 1.0 + sign * r.hang * BODY_TURN }
+    let goal = std.f32.clamp(std.f32.atan(asked / GRAVITY * if r.nimble { CARVE_LEAN } else { 1.0 }) * LEAN_OVER, -LEAN_MOST, LEAN_MOST)
+    r.carve = ease(r.carve, if grounded || r.air_time < CARVE_HOP { asked } else { 0.0 }, CARVE_QUICK)
+    if !grounded {
+        let helm = r.handle_air(g, f, way, side, goal, want)
+        // A hop does not stop the turn.
+        if r.nimble && r.air_time < CARVE_HOP { helm.yaw = YAW_WEIGHT * CARVE_NOSE * (r.carve / std.f32.max(speed, 3.0) - turning) }
+        return helm
+    }
+
+    // The bike turns as it leans, not as the rider wishes.
+    let leaned = GRAVITY * std.f32.tan(std.f32.clamp(r.lean / LEAN_OVER, -1.05, 1.05))
+    let steady = std.f32.smoothstep(2.5, 6.0, speed)
+    let pull = if r.nimble { r.carve } else { std.f32.lerp(asked, leaned, steady) }
+
+    // Coming round: the slide brake and a spinning wheel let the back swing out, and the front points where the bike goes.
+    let loose = std.f32.max(r.sliding, r.power)
+    let swing = want.lean * std.f32.max(r.sliding * SLIDE_ANGLE, r.power * POWER_ANGLE)
+    let past = r.drift - swing
+    let excess = std.f32.copysign(std.f32.max(0.0, std.f32.abs(past) - 0.12), past)
+    // With the rear hanging light the front alone would only spin the bike round, so the bars follow the path until there is weight behind.
+    let backed = std.f32.smoothstep(0.08, 0.55, r.rear_load / STANDING)
+    let round = pull * backed / std.f32.max(speed, 2.0) + SLIDE_FIRM * loose * std.f32.abs(want.lean) * (swing - r.drift) - HELP_CATCH * excess * steady
+
+    // Countersteer, hidden: the front tire pushes as hard as it takes to answer the rear and bring the turn where it should be, and the bars take
+    // the angle at which it does, wherever the bike is going.
+    let short = round - turning
+    r.trim = if r.front.touching && loose < 0.3 { std.f32.clamp(r.trim + TURN_TRIM * short * STEP, -2.5, 2.5) * steady } else { ease(r.trim, 0.0, 8.0) }
+    // Half of the push is known beforehand from the turn itself, so the front does not wait for the rear. In a slide only the rear is right.
+    let level = side.flat(r.front.normal).unit()
+    let share = MASS * 0.48 * (pull * level.dot(side) + GRAVITY * level.y)
+    let ahead_of = TURN_AHEAD * steady * (1.0 - std.f32.min(1.0, loose + std.f32.abs(excess) * 6.0))
+    let answers = std.f32.lerp(r.turned / FRONT_AHEAD, share * backed, ahead_of)
+    let needed = answers + YAW_WEIGHT * (TURN_FIRM * short + r.trim * backed) / FRONT_AHEAD
+    let can = std.f32.max(r.front_load * earth(r.front.kind).grip, 40.0)
+    let held = std.f32.clamp(needed / can, -HELP_FRONT, HELP_FRONT)
+    // A tire that also brakes gives less to the side for the same angle.
+    let working = std.f32.min(r.front.slip, 1.2)
+    let gives = if working > 0.01 { hold(working) / working } else { 2.0 }
+    let slip = std.f32.atan(std.f32.clamp(held / gives, -1.0, 1.0) * PEAK_SIDE)
+    let points = std.f32.atan2(front.along.dot(side), front.along.dot(way))
+    let goes = points + std.f32.atan2(front.sideways, std.f32.max(front.forward, SLOW))
+    let walking = std.f32.atan(want.lean * TURN_TIGHT * 1.54)
+    let bars = if r.front.touching { std.f32.lerp(walking, goes + slip, steady) } else { goes * 0.7 }
+    // Leaned over, the bars turn the tire less over the ground than they turn themselves.
+    let upright = std.f32.max(0.35, std.f32.cos(r.lean))
+    let turned = std.f32.atan(std.f32.tan(std.f32.clamp(bars, -1.2, 1.2)) / upright)
+    r.bars = ease(r.bars, std.f32.clamp(turned, -BARS_MOST, BARS_MOST), BARS_QUICK)
+
+    // Falling into the lean and standing up again.
+    let quick = if r.nimble { CARVE_LEANS } else { std.f32.lerp(LEAN_QUICK, LEAN_QUICK_FAST, std.f32.clamp(speed / 30.0, 0.0, 1.0)) }
+    let rolling = r.spin.dot(f.ahead)
+    let roll = ROLL_WEIGHT * (quick * quick * (goal - r.lean) - 1.8 * quick * rolling)
+    let feet = HELP_FEET * (1.0 - std.f32.smoothstep(2.0, 4.5, speed)) * std.f32.min(1.0, want.throttle + speed)
+    let yaw = YAW_WEIGHT * (feet * (want.lean * 1.2 - turning) + HELP_SLIDE * std.f32.max(loose, std.f32.min(1.0, std.f32.abs(excess) * 4.0)) * steady * (round - turning) + (if r.nimble { CARVE_NOSE } else { 0.0 }) * steady * (round - turning))
+
+    // Nose up and tail up are caught before they go over.
+    let nose = std.f32.asin(std.f32.clamp(f.ahead.dot(normal), -1.0, 1.0))
+    let lifting = r.spin.dot(f.right)
+    let most_up = std.f32.lerp(HELP_WHEELIE, HELP_WHEELIE_ASKED, std.f32.clamp(-want.body, 0.0, 1.0))
+    let wheelie = if r.front.touching || r.balancing { 0.0 } else { std.f32.smoothstep(most_up * 0.55, most_up, nose + lifting * 0.12) }
+    if r.balancing && !r.front.touching {
+        // The rear does the work. The loose bars come to the middle and the wheel coasts.
+        r.front.spin = ease(r.front.spin, 0.0, LIFT_DRAG)
+        r.bars = ease(r.bars, 0.0, BARS_QUICK)
+    }
+    let stoppie = if r.rear.touching { 0.0 } else { std.f32.smoothstep(HELP_STOPPIE * 0.3, HELP_STOPPIE, -nose - lifting * 0.12) }
+    let shift = -(front.load + rear.load) * BODY_REACH * r.body
+    let high = std.f32.max(0.0, r.at.minus(r.rear.at).dot(normal))
+    let level = if r.nimble { CARVE_LEVEL * (1.0 - std.f32.smoothstep(CARVE_LEVELS.0, CARVE_LEVELS.1, speed)) * (1.0 - std.f32.clamp(-want.body, 0.0, 1.0)) } else { 0.0 }
+    let leans_in = level * std.f32.max(0.0, r.rear.push_along) * rear.grips * high
+    let caught = PITCH_WEIGHT * (-9.0 * wheelie + 9.0 * stoppie - 3.0 * lifting * (wheelie + stoppie))
+
+    // The throttle gives in when the wheel runs away, the brakes just before they lock. The slide brake does lock.
+    let runaway = std.f32.max(HELP_TRACTION * PEAK_ALONG * speed, 3.0)
+    let traction = 1.0 - std.f32.smoothstep(runaway * 0.6, runaway * 1.7, r.rear.rub_along)
+    // What the lean needs of the grip comes first, and a front that slides gets its wheel back.
+    let leaning = std.f32.min(0.85, std.f32.max(std.f32.abs(held), std.f32.abs(leaned) / (GRAVITY * earth(r.front.kind).grip)))
+    let turns = std.f32.sqrt(1.0 - leaning * leaning) * (1.0 - 0.8 * std.f32.smoothstep(1.0, 1.7, r.front.slip))
+    let front_can = can * WHEEL * HELP_BRAKES * turns
+    let light = 1.0 - std.f32.smoothstep(0.10, 0.50, r.rear_load / STANDING)
+    let front_brake = std.f32.min(want.front * FRONT_BRAKE, front_can) * (1.0 - stoppie) * (1.0 - HELP_LIGHT * light)
+    let rear_side = std.f32.min(0.95, std.f32.abs(r.rear.push_side) / earth(r.rear.kind).grip)
+    let rear_can = r.rear_load * earth(r.rear.kind).grip * WHEEL * HELP_BRAKES * std.f32.sqrt(1.0 - rear_side * rear_side)
+    // A back that steps out unasked needs its wheel to turn.
+    let stays = 1.0 - std.f32.smoothstep(0.02, 0.15, std.f32.abs(excess))
+    let rear_brake = if want.slide > 0.5 { SLIDE_BRAKE * want.slide } else { std.f32.min(want.rear * REAR_BRAKE, rear_can) * stays }
+    r.braking = want.front
+    r.locking = std.f32.max(want.rear, want.slide)
+    let hangs = (1.0 - std.f32.smoothstep(0.05, 0.35, r.front_load / STANDING)) * std.f32.min(1.0, std.f32.abs(r.lean) * 2.0)
+    Helm {
+        throttle: want.throttle * traction * (1.0 - wheelie) * (1.0 - HELP_STEERS * hangs) * if want.slide > 0.5 { 0.35 } else { 1.0 },
+        front_brake: if r.held { FRONT_BRAKE } else { front_brake },
+        rear_brake: if r.held { REAR_BRAKE } else { rear_brake },
+        nose: shift + caught - leans_in, yaw, roll,
+    }
+}
+
+/// Off the ground: throttle and brake turn the nose through the wheels, the body turns it further, and the bike lines up to land.
+fn Ride.handle_air<G: ground.Ground>(
+    mut r: Ride, g: G, f: Frame, way: space.V3, side: space.V3, leaning: f32, want: hands.Meaning,
+) -> Helm {
+    let here = g.spot(r.at.x, r.at.z).height
+    let high = std.f32.max(0.0, r.at.y - 0.8 - here)
+    let rise = r.going.y
+    let left = std.f32.min(2.0, (rise + std.f32.sqrt(std.f32.max(0.0, rise * rise + 2.0 * GRAVITY * high))) / GRAVITY)
+    let meets = g.spot(r.at.x + r.going.x * left, r.at.z + r.going.z * left)
+    let n = space.v3(meets.nx, meets.ny, meets.nz)
+    let lies = -std.f32.atan2(n.dot(way), n.y)
+    let nose = std.f32.asin(std.f32.clamp(f.ahead.y, -1.0, 1.0))
+    let slope = std.f32.clamp(lies, -0.8, 0.8)
+    let goal = slope - r.body * BODY_SEAT
+    let lifting = r.spin.dot(f.right)
+    let turning = r.turning(f)
+    let away = std.f32.atan2(r.going.dot(side), std.f32.max(r.going.dot(way), 2.0))
+    let tipped = std.f32.atan2(n.dot(side), n.y)
+    // A hop over a ripple changes nothing. In a jump the bike comes upright, with a little style.
+    let upright = std.f32.clamp(tipped, -0.5, 0.5) + want.lean * 0.38
+    let over = std.f32.lerp(leaning, upright, std.f32.smoothstep(HOP * 0.5, HOP * 2.0, r.air_time))
+    let rolls = r.going.dot(way) * HELP_ROLLING
+    let firm = if r.nimble { CARVE_FLIES } else { 1.0 }
+    let calm = std.f32.sqrt(firm)
+    let pitch = HELP_LANDING * firm * (goal - nose) - 1.5 * std.f32.sqrt(HELP_LANDING) * calm * lifting
+    let roll = 18.0 * firm * (over - r.lean) - 7.0 * calm * r.spin.dot(f.ahead)
+    // Let go and the same quick swing brings the bike round to the landing.
+    if want.body != 0.0 || want.hang != 0.0 { r.trick = true }
+    if r.trick {
+        let up = if r.balancing { slope + wheelie_height(want) } else { slope * (1.0 - std.f32.abs(want.body)) - want.body * BODY_AIR }
+        let tip = over * (1.0 - std.f32.abs(want.hang)) + want.hang * BODY_SIDE
+        pitch = swing_to(up - nose, lifting)
+        roll = swing_to(tip - r.lean, r.spin.dot(f.ahead))
+    }
+    r.bars = ease(r.bars, away * 0.6 - want.lean * 0.12, 8.0)
+    r.braking = want.front
+    r.locking = std.f32.max(want.rear, want.slide)
+    Helm {
+        throttle: want.throttle, front_brake: if r.front.spin * WHEEL > rolls { want.front * FRONT_BRAKE * 0.4 } else { 0.0 },
+        rear_brake: if r.rear.spin * WHEEL > rolls { std.f32.max(want.rear, want.slide) * REAR_BRAKE } else { 0.0 },
+        nose: PITCH_WEIGHT * pitch,
+        yaw: YAW_WEIGHT * (HELP_FLIGHT * firm * (away + want.lean * 0.12) - 1.6 * std.f32.sqrt(HELP_FLIGHT) * calm * turning),
+        roll: ROLL_WEIGHT * roll,
+    }
+}
+
+fn swing_to(angle: f32, spin: f32) -> f32 { BODY_SWING * (BODY_SWING * angle - 1.85 * spin) }
+
+/// Height above the trail under the rear tire, or above the slope it will land on.
+fn wheelie_height(want: hands.Meaning) -> f32 {
+    let gas = if want.front + want.rear + want.slide > 0.0 { 0.0 } else { want.throttle }
+    let back = std.f32.max(0.0, -want.body)
+    back * std.f32.smoothstep(0.0, 0.10, gas) * std.f32.lerp(LIFT_LOW, LIFT_HIGH, gas)
+}
+
+/// Against the push of the driven tire and every change of gear the rider holds the pitch with his weight and the rear brake.
+/// The spring, the grip and the turn still work at the rear wheel. Ease either hand and the same balance lowers the fork.
+fn Ride.on_one_wheel(mut r: Ride, f: Frame, normal: space.V3, twist: space.V3, want: hands.Meaning) -> space.V3 {
+    if !r.rear.touching { return twist }
+    let past = std.f32.smoothstep(LIFT_PAST, LIFT_LOST, r.launch)
+    let goal = std.f32.lerp(wheelie_height(want), 1.24, past)
+    let nose = std.f32.asin(std.f32.clamp(f.ahead.dot(normal), -1.0, 1.0))
+    let lifting = r.spin.dot(f.right)
+    if r.launch >= LIFT_LOST && nose > 1.0 {
+        r.fall()
+        r.spin = r.spin.along(f.right, 2.8)
+        return twist
+    }
+    let balance = PITCH_WEIGHT * LIFT_QUICK * (LIFT_QUICK * (goal - nose) - 1.9 * lifting)
+    twist.along(f.right, balance - twist.dot(f.right))
+}

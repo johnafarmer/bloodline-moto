@@ -1,0 +1,8 @@
+Package {
+    name: "hear"
+    entry: "hear.main"
+    deps: [
+        Dep { name: "bloodline", allow_ffi: true }
+        Dep { name: "tone" }
+    ]
+}

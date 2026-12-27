@@ -1,0 +1,360 @@
+// Grass that is really there: blades in tufts, thick near the eye and thinner and broader away from it, moving in the wind, with flowers in drifts. The ground
+// under it is asked once for a whole square, into two small pictures, and every blade reads its height there.
+namespace land_grass
+
+const LAWN: u32 = 210
+const BLADES: u32 = 211
+const FLOWERS: u32 = 212
+/// The two pictures of the ground, and the places they are drawn on.
+const MAP: u32 = 210
+const MAP_TARGET: u32 = 210
+const POINTS: u32 = 512
+/// Meters each picture covers, and how far ahead of the eye its middle is.
+const COVERS: [f32; 2] = [50.0, 176.0]
+const AHEAD: [f32; 2] = [15.0, 62.0]
+
+const TUFT: u32 = 210
+const TUFTS: u32 = 4
+const FLOWER: u32 = 215
+const CORNERS: u32 = 2010
+const FACES: u32 = 2020
+
+/// A field of tufts: meters from one to the next, how many each way, how far ahead of the eye its middle is, where it begins and ends, and which picture of
+/// the ground it reads.
+@derive(Copy)
+priv struct Field {
+    gap: f32
+    many: u32
+    ahead: f32
+    from: f32
+    to: f32
+    map: u32
+}
+
+priv const FIELDS: [Field; 4] = [
+    Field { gap: 0.062, many: 144, ahead: 2.7, from: 0.0, to: 5.6, map: 0 }
+    Field { gap: 0.13, many: 144, ahead: 6.0, from: 3.3, to: 13.5, map: 0 }, Field { gap: 0.33, many: 132, ahead: 15.0, from: 9.5, to: 34.0, map: 0 }
+    Field { gap: 1.05, many: 150, ahead: 60.0, from: 30.0, to: 112.0, map: 1 }
+]
+/// Each field is drawn in so many parts each way.
+const PARTS: [u32; 4] = [12, 12, 12, 6]
+/// Blades in a tuft, and pieces along a blade, for each field.
+const MANY: [u32; 4] = [11, 12, 10, 7]
+const PIECES: [u32; 4] = [2, 2, 1, 1]
+
+pub fn programs(mut book: shade.Book, l: land.Land) needs { stage.Card } {
+    parts.program(mut book, LAWN, "lawn", finish.whole(), shade.piece("lawn", [light.frame(), land_field.ground_piece(l), blood_line.banks()], shade.Glsl"""
+        // Where the picture begins, and how many meters one of its points is.
+        uniform vec4 push[1];
+        out vec4 color;
+        void main() {
+          level = eye.y;
+          vec2 p = push[0].xy + gl_FragCoord.xy * push[0].z;
+          foot = push[0].z;
+          vec3 b = bed(p);
+          float guess = hint(p);
+          vec2 near = vec2(0.0, 999.0);
+          Way w;
+          if (guess >= 0.0) { near = beside(p, guess, 3); w = way_at(near.x); }
+          Ground g = ground_of(p, b, guess >= 0.0, w, w.at.y, near);
+          float grows = g.turf * (1.0 - g.dirt) * (1.0 - smoothstep(0.0, 0.5, g.slab)) * (1.0 - g.bald);
+          // Clear the whole root even between two samples of the map.
+          // Shorten the tuft just outside so its tips stay off the water.
+          if (grows > 0.0 && abs(near.y) < 7.0) {
+            Stream water = streamAt(near + vec2(${l.trail.ends().0}, 0.0), length(vec3(p - eye.xz, g.high)));
+            float pad = push[0].z * 1.42;
+            grows *= mix(1.0, smoothstep(pad, pad + 0.15, water.edge), smoothstep(0.0, 0.35, water.fade));
+          }
+          color = vec4(g.high, grows, g.slope, g.trod);
+        }
+        """))
+    parts.program(mut book, BLADES, "grass", shade.piece("grass_corners", [light.frame(), standing(), land_paint.paint(l)], shade.Glsl"""
+        // Which blade, which side of it, and how far up.
+        layout(location = 0) in vec4 blade;
+        // On a thin blade the middle of a pixel can lie well beyond its tip.
+        centroid out vec3 from, n, tint;
+        void main() {
+          Spot s = spot_of(gl_InstanceID);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          if (!s.there) return;
+          uint h = hash(s.cell * 31 + int(blade.x) * ivec2(7, 13), 281u);
+          float a = unit(h, 0) * 6.2832, out_ = sqrt(unit(h, 1)) * push[0].z * 0.75;
+          vec2 off = vec2(cos(a), sin(a)) * out_;
+          vec4 g = lawn(s.at + off);
+          float grows = smoothstep(0.08, 0.26 + 0.35 * unit(h, 2), g.y);
+          if (grows <= 0.0) return;
+          vec2 p = s.at + off + eye.xz;
+          float far = length(vec3(s.at.x + off.x, g.x, s.at.y + off.y));
+          // Grazed short, a little longer in hollows and where wheels do not go.
+          vec2 fall = lawn_lean(s.at);
+          vec3 flat_ = normalize(vec3(-fall.x, 1.0, -fall.y));
+          float steep = 1.0 - smoothstep(0.49, 0.78, flat_.y);
+          vec2 face = vec2(p.y - 0.27 * p.x, g.x + eye.y);
+          float tuft = grain(p / 0.34, 284u), patch_ = grain(p / 2.7, 283u);
+          if (steep > 0.0) tuft = mix(tuft, grain(face / vec2(0.48, 0.20), 284u), steep);
+          float lush = clamp(0.47 + 0.37 * patch_ + 0.79 * tuft, 0.0, 1.15);
+          float rim = 1.0 - smoothstep(0.55, 1.0, g.y), t = blade.z;
+          float high = (0.054 + 0.11 * lush + 0.065 * rim) * (0.72 + 0.58 * unit(h, 3)) * (1.0 - 0.26 * g.w) * grows * s.big;
+          // Long grass overhangs the bank. Distant tufts stand up against the skyline.
+          high *= 1.0 + 0.83 * steep + 0.53 * smoothstep(32.0, 71.0, far);
+          float lean = (0.25 + 0.75 * unit(h, 2)) * high, b = a + unit(h, 3) * 3.0;
+          float gust = 0.5 + 0.5 * grain(p / 5.0 - wind.xy * wind.w * 0.7, 285u), sway = (0.35 * gust + 0.10 * sin(wind.w * 7.0 + a * 5.0 + p.x)) * high;
+          vec2 bow = vec2(cos(b), sin(b)) * lean + wind.xy * sway + 0.46 * high * steep * flat_.xz;
+          float wide = max(0.0040 + 0.0045 * unit(h, 1), far * 0.00115) * (1.0 - t * 0.88) * s.big * grows * push[1].w;
+          vec2 across = normalize(vec2(-s.at.y - off.y, s.at.x + off.x) + vec2(cos(a), sin(a)) * far * 0.6);
+          from = vec3(s.at.x + off.x, g.x - 0.012, s.at.y + off.y) + vec3(bow.x, 0.0, bow.y) * t * t + vec3(0.0, high * (t - 0.18 * t * t), 0.0) + vec3(across.x, 0.0, across.y) * blade.y * wide;
+          n = normalize(flat_ + 0.92 * vec3(cos(a), 0.2, sin(a)) * (1.0 - smoothstep(9.0, 40.0, far)));
+          foot = 0.12;
+          vec3 c = season(meadow(p, g.x + eye.y, g.z), p);
+          c *= between(vec3(0.80, 0.90, 0.78), vec3(1.0), vec3(1.16, 1.14, 1.02), unit(h, 1) * 2.0 - 1.0);
+          // Long grass is greener at the root. Straw collects in short dry clumps.
+          c *= mix(vec3(0.69, 0.82, 0.73), vec3(1.0, 1.08, 0.97), lush);
+          float dry = smoothstep(0.68, 0.95, unit(h, 1) - 0.36 * patch_ - 0.17 * tuft + 0.12 * g.w);
+          c = mix(c, vec3(0.242, 0.184, 0.071), dry * t * t);
+          c *= 0.94 + 0.14 * gust;
+          tint = c * mix(0.30, 1.73, t);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), leaf())
+    parts.program(mut book, FLOWERS, "flowers", shade.piece("flower_corners", [light.frame(), standing(), land_paint.paint(l)], shade.Glsl"""
+        // A place on the flower, one across: first the stem, then petals. The last number says which.
+        layout(location = 0) in vec4 blade;
+        centroid out vec3 from, n, tint;
+        void main() {
+          Spot s = spot_of(gl_InstanceID);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          if (!s.there) return;
+          vec2 p = s.at + eye.xz;
+          int kind = ON_STAND ? 1 : bloom(p);
+          vec4 g = lawn(s.at);
+          if (kind == 0 || g.y < 0.72) return;
+          uint h = hash(s.cell, 291u);
+          // Thick in the middle of a drift, and thin at its edge.
+          if (unit(h, 2) > (ON_STAND ? 0.36 : 0.07) + 0.42 * smoothstep(0.12, 0.75, grain(p / 11.0, 271u) + 0.5 * grain(p / 3.1, 272u)) - 0.05 * g.w) return;
+          float far = length(vec3(s.at.x, g.x, s.at.y)), high = (0.097 + 0.10 * unit(h, 0)) * s.big, a = unit(h, 1) * 6.2832;
+          float size = max(0.011 + 0.009 * unit(h, 3), far * 0.00062) * s.big * (ON_STAND ? 1.6 : 1.0);
+          vec2 sway = (wind.xy * (0.04 * grain(p / 4.0 - wind.xy * wind.w * 0.7, 285u) + 0.012 * sin(wind.w * 6.0 + a * 4.0)) + vec2(cos(a), sin(a)) * 0.03) * s.big;
+          vec3 top = vec3(s.at.x + sway.x, g.x + high, s.at.y + sway.y), look = normalize(vec3(cos(a * 3.0) * 0.45, 1.0, sin(a * 3.0) * 0.45) + sun.xyz * 0.6);
+          vec3 u = normalize(cross(look, vec3(0.0, 0.0, 1.0))), v = cross(u, look);
+          if (blade.w < 0.5) {
+            from = mix(vec3(s.at.x, g.x, s.at.y), top, blade.z) + u * blade.x * max(0.0015, far * 0.0004);
+            tint = vec3(0.085, 0.14, 0.03); n = vec3(0.0, 1.0, 0.0);
+          } else {
+            from = top + (u * blade.x + v * blade.y + look * blade.z * 0.35) * size;
+            vec3 petal = kind == 1 ? vec3(0.48, 0.32, 0.04) : kind == 2 ? vec3(0.34, 0.36, 0.29) : vec3(0.24, 0.15, 0.42), heart = kind == 1 ? vec3(0.58, 0.29, 0.01) : vec3(0.73, 0.40, 0.03);
+            tint = blade.w > 1.5 ? heart : petal;
+            n = normalize(look + (u * blade.x + v * blade.y) * 0.3);
+          }
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), leaf())
+}
+
+/// Where a tuft stands, for its number in the field.
+priv fn standing() -> shade.Piece {
+    shade.piece("grass_standing", [light.frame(), land_field.grains()], shade.Glsl"""
+        // First the first square of the field, and how big a square is, and how many there are each way. Then where the field begins and ends, which picture
+        // of the ground is read, and how broad a blade is. Then where that picture begins, measured from the eye, how much it covers, and how much
+        // higher the eye was when it was drawn.
+        uniform vec4 push[3];
+        uniform highp sampler2DArray t5_lawn;
+        struct Spot { vec2 at; ivec2 cell; float big; bool there; };
+        vec4 lawn(vec2 at) { vec4 g = textureLod(t5_lawn, vec3((at - push[2].xy) / push[2].z, push[1].z), 0.0); g.x += push[2].w; return g; }
+        vec2 lawn_lean(vec2 at) { float e = push[2].z / 512.0 * 1.5; return vec2(lawn(at + vec2(e, 0.0)).x - lawn(at - vec2(e, 0.0)).x, lawn(at + vec2(0.0, e)).x - lawn(at - vec2(0.0, e)).x) / (2.0 * e); }
+        Spot spot_of(int i) {
+          Spot s; int many = int(push[0].w);
+          s.cell = ivec2(push[0].xy) + ivec2(i % many, i / many);
+          uint h = hash(s.cell, 279u);
+          s.at = (vec2(s.cell) + vec2(unit(h, 0), unit(h, 1))) * push[0].z - eye.xz;
+          float far = length(s.at), here = smoothstep(push[1].x, push[1].x * 1.35 + 0.01, far) * (1.0 - smoothstep(push[1].y * 0.62, push[1].y, far));
+          // Each tuft folds into the turf over a different part of the overlap.
+          float start = unit(h, 2) * 0.58;
+          s.big = smoothstep(start, start + 0.42, here);
+          s.there = s.big > 0.01;
+          return s;
+        }
+        """)
+}
+
+priv fn leaf() -> shade.Piece {
+    shade.piece("leaf", [sky.surface()], shade.Glsl"""
+        centroid in vec3 from, n, tint;
+        out vec4 color;
+        void main() {
+          vec3 m = normalize(n);
+          float sunny = sunlit(from, vec3(0.0, 1.0, 0.0)), through = max(dot(normalize(from), sun.xyz), 0.0);
+          vec3 c = lit(tint, m, sunny, 0.9) + tint * vec3(1.1, 1.2, 0.35) * (through * through * sunny * 1.6);
+          color = vec4(air(c, from), length(from));
+        }
+        """)
+}
+
+pub fn make() needs { stage.Card } {
+    stage.Card.picture(MAP, stage.RGBA16F, stage.SMOOTH, POINTS, POINTS, 2, 1)
+    for i in 0u32..2u32 { stage.Card.target(MAP_TARGET + i, [MAP, i, 0], []) }
+    for f in 0..TUFTS {
+        let corners: Vec<f32> = []
+        let faces: Vec<u32> = []
+        let pieces = PIECES[f.to_u64()]
+        for b in 0..MANY[f.to_u64()] {
+            let at = (corners.len() / 4).to_u32()
+            for k in 0..pieces { for side in [-1.0f32, 1.0f32] { for v in [b.to_f32(), side, k.to_f32() / pieces.to_f32(), 0.0] { corners.push(v) } } }
+            for v in [b.to_f32(), 0.0, 1.0, 0.0] { corners.push(v) }
+            for k in 0..pieces {
+                let a = at + k * 2
+                if k + 1 < pieces { for q in [a, a + 1, a + 2, a + 2, a + 1, a + 3] { faces.push(q) } } else { for q in [a, a + 1, a + 2] { faces.push(q) } }
+            }
+        }
+        send(TUFT + f, CORNERS + f, corners, faces)
+    }
+    flower()
+}
+
+priv fn send(mesh: u32, buffer: u32, corners: Vec<f32>, faces: Vec<u32>) needs { stage.Card } {
+    stage.Card.floats(buffer, stage.VERTICES, corners)
+    stage.Card.words(buffer + FACES - CORNERS, stage.FACES, faces)
+    let l = stage.Layout.new()
+    l.corner(0, buffer, 4, stage.F32, 16, 0)
+    l.make(mesh, buffer + FACES - CORNERS)
+}
+
+const PETALS: u32 = 7
+/// How many corners each mesh is drawn with.
+const FLOWER_COUNT: u32 = 6 + PETALS * 3 + 12
+
+priv fn flower() needs { stage.Card } {
+    let c: Vec<f32> = [-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let f: Vec<u32> = [0, 1, 2, 2, 1, 3]
+    for k in 0..PETALS {
+        let a = k.to_f32() / PETALS.to_f32() * std.f32.TAU
+        let at = (c.len() / 4).to_u32()
+        for (turn, far, up) in [(0.0f32, 0.05f32, 0.0f32), (-0.42f32, 1.0f32, 0.5f32), (0.42f32, 1.0f32, 0.5f32)] { for v in [(a + turn).cos() * far, (a + turn).sin() * far, up, 1.0] { c.push(v) } }
+        for i in 0u32..3u32 { f.push(at + i) }
+    }
+    // The heart.
+    let at = (c.len() / 4).to_u32()
+    for v in [0.0f32, 0.0f32, 0.6f32, 2.0f32] { c.push(v) }
+    for k in 0..4 { for v in [(k.to_f32() * 1.5708).cos() * 0.42, (k.to_f32() * 1.5708).sin() * 0.42, 0.35, 2.0] { c.push(v) } }
+    for k in 0u32..4u32 { for q in [at, at + 1 + k, at + 1 + (k + 1) % 4] { f.push(q) } }
+    send(FLOWER, CORNERS + TUFTS, c, f)
+}
+
+/// Where the pictures of the ground begin, on whole points, so that they stand still while the eye moves.
+priv fn begins(s: light.Seen, i: u64) -> (f32, f32) {
+    let a = s.look.apply(space.AHEAD)
+    let level = space.v3(a.x, 0.0, a.z).unit()
+    let one = COVERS[i] / POINTS.to_f32()
+    (((s.eye.x + level.x * AHEAD[i] - COVERS[i] * 0.5) / one).floor() * one, ((s.eye.z + level.z * AHEAD[i] - COVERS[i] * 0.5) / one).floor() * one)
+}
+
+/// What the two pictures of the ground show now: where each begins, and how high the eye was.
+pub struct Lawns {
+    at: [[f32; 3]; 2]
+    /// Which of them was drawn last.
+    last: u64
+}
+
+pub fn blank() -> Lawns { Lawns { at: [[0.0; 3]; 2], last: 0 } }
+
+/// Asks the ground for its height all around, before anything is drawn on it. At the last step of the pace the two pictures take turns, and only in
+/// the pictures that do not draw the wider shade. Each covers more than is ridden in the meantime.
+pub fn look(mut w: Lawns, mut l: stage.List, s: light.Seen) {
+    if s.plain >= pace.PLAINER && s.held.is_none() { return }
+    l.tie(2, blood_line.BUFFER)
+    for i in 0..2 {
+        if s.plain >= pace.PLAINER && i == w.last { continue }
+        l.pass(MAP_TARGET + i.to_u32(), 0)
+        l.how(0)
+        l.tie(0, light.FRAMES + light.NEAR)
+        land_draw.bind(mut l)
+        let (x, z) = begins(s, i)
+        l.draw(LAWN, finish.NOTHING, 0, 3, 0, 0, [x, z, COVERS[i] / POINTS.to_f32(), 0.0])
+        w.at[i] = [x, z, s.eye.y]
+    }
+    w.last = if s.plain >= pace.PLAINER { 1 - w.last } else { 0 }
+}
+
+pub fn draw(w: Lawns, m: land.Land, mut l: stage.List, s: light.Seen) {
+    let a = s.look.apply(space.AHEAD)
+    let level = space.v3(a.x, 0.0, a.z).unit()
+    l.bind(5, MAP)
+    l.how(stage.TEST + stage.WRITE)
+    for i in 0..4 {
+        let f = FIELDS[i]
+        // Half as many blades or a third, each broader, for a machine that cannot keep up.
+        let (less, broad): (u32, f32) = if s.plain < 2 { (1, 1.0) } else if s.plain < pace.PLAINER { (2, 1.5) } else { (3, 1.9) }
+        let blades = std.num.max(MANY[i] / less, 3)
+        field(w, m, mut l, s, level, f, PARTS[i], BLADES, TUFT + i.to_u32(), blades * (PIECES[i] * 6 - 3), broad)
+    }
+    let (many, to): (u32, f32) = if s.plain < pace.PLAINER { (150, 30.0) } else { (96, 19.0) }
+    field(w, m, mut l, s, level, Field { gap: 0.24, many, ahead: to * 0.47, from: 0.0, to, map: 0 }, 6, FLOWERS, FLOWER, FLOWER_COUNT, 1.0)
+}
+
+priv fn field(w: Lawns, m: land.Land, mut l: stage.List, s: light.Seen, level: space.V3, f: Field, parts: u32, program: u32, mesh: u32, count: u32, broad: f32) {
+    let half = f.many.to_f32() * f.gap * 0.5
+    let x = ((s.eye.x + level.x * f.ahead - half) / f.gap).floor()
+    let z = ((s.eye.z + level.z * f.ahead - half) / f.gap).floor()
+    let held = w.at[f.map.to_u64()]
+    let (mx, mz, high) = (held[0], held[1], held[2])
+    // In parts, so that what lies beside or behind the eye costs nothing. Those that are seen side by side in a row go together.
+    let part = f.many / parts
+    let size = part.to_f32() * f.gap
+    let view = land_tiles.view_of(s, 0.0, f.to * 2.0)
+    // The ground takes its time to say how high it is, so it is asked once for all parts of a block, and only for one that may be in the picture.
+    let block = parts / BLOCKS
+    let asked: [Option<ground.Spot>; 9] = [.None; 9]
+    let wide = size * block.to_f32()
+    // Beside the wall, and beside a rock, the ground is high here and low one step farther.
+    let room = if beside_wall(m, s.eye) { 9.0 } else { 0.6 + wide * 0.10 }
+    for j in 0..parts {
+        let pz = z + (j * part).to_f32()
+        let first = parts
+        for i in 0..parts + 1 {
+            let seen = false
+            if i < parts {
+                let at = (j / block * BLOCKS + i / block).to_u64()
+                let (mx_, mz_) = ((x + (i / block * block * part).to_f32()) * f.gap + wide * 0.5, (z + (j / block * block * part).to_f32()) * f.gap + wide * 0.5)
+                let (west, north) = ((x + (i * part).to_f32()) * f.gap, pz * f.gap)
+                if grows(view, f, west, north, size) {
+                    let g = asked[at] ?? ground.Ground.spot(m, mx_, mz_)
+                    asked[at] = .Some(g)
+                    seen = shown(view, f, west, north, size, g, mx_, mz_, if g.kind == ground.ROCK || (g.height - m.wide(mx_, mz_)).abs() > 1.5 { 9.0 } else { room })
+                }
+            }
+            if seen && first == parts { first = i }
+            if seen || first == parts { continue }
+            let many = part * (i - first)
+            l.draw(program, mesh, 0, count, 0, part * many, [x + (first * part).to_f32(), pz, f.gap, many.to_f32(), f.from, f.to, f.map.to_f32(), broad, mx - s.eye.x, mz - s.eye.z, COVERS[f.map.to_u64()], high - s.eye.y])
+            first = parts
+        }
+    }
+}
+
+/// Whether any of the ground that grows blades around the eye may lie at the wall or at the bank before it.
+priv fn beside_wall(m: land.Land, eye: space.V3) -> bool {
+    if !m.trail.walled() { return false }
+    let .Some(n) = m.beside(eye.x, eye.z) else { return true }
+    let reach = surface.BANK + FIELDS[3].to
+    n.along > m.wall_from - reach && n.along < m.wall_to + reach
+}
+
+/// How many blocks a field has each way.
+const BLOCKS: u32 = 3
+
+/// Whether a part of a field is near enough and far enough for anything to grow in it, and not beside or behind the picture. A blade can lean out of its part by a little.
+priv fn grows(view: land_tiles.View, f: Field, x: f32, z: f32, size: f32) -> bool {
+    let room = f.gap + 0.3
+    let (west, north) = (x - room - view.eye.x, z - room - view.eye.z)
+    let (east, south) = (x + size + room - view.eye.x, z + size + room - view.eye.z)
+    if west.max(-east).max(0.0).hypot(north.max(-south).max(0.0)) > f.to || west.abs().max(east.abs()).hypot(north.abs().max(south.abs())) < f.from { return false }
+    view.level((west + east) * 0.5, (north + south) * 0.5, (size * 0.5 + room) * 1.42)
+}
+
+/// Whether the ground of a part is in the picture, with room for `bumps` and for the blades on it. `g` is the ground in the middle of its block.
+priv fn shown(view: land_tiles.View, f: Field, x: f32, z: f32, size: f32, g: ground.Spot, mx: f32, mz: f32, bumps: f32) -> bool {
+    let room = f.gap + 0.3
+    let (gx, gz) = (-g.nx / g.ny, -g.nz / g.ny)
+    let high = g.height + (x + size * 0.5 - mx) * gx + (z + size * 0.5 - mz) * gz
+    let climbs = (size * 0.5 + room) * (gx.abs() + gz.abs()) + bumps
+    view.box(space.v3(x - room, high - climbs, z - room), space.v3(x + size + room, high + climbs + 0.4, z + size + room))
+}

@@ -1,0 +1,70 @@
+// From the foot on the left, around the opening and down to the foot on the right.
+// Each slice gives the inner and outer edges, then half the depth of the rock.
+namespace utah
+
+const EDGES: [[f32; 5]; 19] = [
+    [-18.0, -103.0, -67.0, -103.0, 25.0], [-17.0, -42.0, -53.0, -42.0, 20.0], [-16.0, -13.0, -47.0, -12.0, 16.0],
+    [-17.8, 0.0, -41.0, 5.0, 11.0], [-19.0, 7.0, -35.0, 13.0, 9.0], [-18.6, 14.0, -32.0, 22.0, 8.4],
+    [-16.0, 21.0, -29.0, 31.0, 8.4], [-11.0, 27.1, -22.0, 36.0, 7.2], [-3.0, 32.9, -11.0, 40.2, 6.2],
+    [5.0, 37.4, -1.0, 46.2, 5.7], [10.0, 39.4, 5.0, 51.3, 6.3], [14.0, 37.7, 17.0, 51.1, 6.8],
+    [19.0, 32.5, 24.0, 46.5, 7.4], [23.1, 24.0, 30.0, 38.0, 8.6], [24.7, 15.0, 35.0, 28.0, 9.0],
+    [24.0, 5.0, 43.0, 16.5, 11.0], [22.0, -6.0, 53.0, 1.0, 14.0], [20.0, -33.0, 60.0, -31.0, 19.0],
+    [18.0, -140.0, 76.0, -140.0, 26.0]
+]
+
+fn section(i: u64, u: f32) -> [f32; 5] {
+    let a = EDGES[if i == 0 { 0 } else { i - 1 }]
+    let b = EDGES[i]
+    let c = EDGES[i + 1]
+    let d = EDGES[if i + 2 < EDGES.len() { i + 2 } else { i + 1 }]
+    let row = b
+    for j in 0..5u64 {
+        row[j] = grain.mix(b[j], c[j], grain.ease(u)) + 0.5 * u * (1.0 - u) * ((c[j] - a[j]) * (1.0 - u) - (d[j] - b[j]) * u)
+    }
+    row
+}
+
+/// Only the harder beds stand proud of the broad, wind-worn face.
+fn lip(bed: f32, y: f32) -> f32 {
+    grain.step(y - 0.46, y, bed) * (1.0 - grain.step(y + 0.67, y + 3.9, bed))
+}
+
+fn arch_offset(x: f32, z: f32 = 0.0, wear: f32 = 0.0) -> f32 { z + x * 0.54 + wear + 0.74 * (x / 8.3).sin() }
+
+fn arch(mut m: body.Bodies, t: trail.Trail) {
+    let p = t.at(t.mark(ARCH))
+    let start = m.next()
+    let first = start
+    let n: u32 = 76
+    for k in 0..EDGES.len() - 1 {
+        for j in 0..18u32 {
+            let row = section(k, j.to_f32() / 18.0)
+            let a = m.next()
+            for i in 0..n {
+                let (sn, cs) = (i.to_f32() * std.f32.TAU / n.to_f32()).sin_cos()
+                let blend = 0.5 + 0.5 * cs * (1.21 - 0.21 * cs * cs)
+                let x = grain.mix(row[0], row[2], blend)
+                let y = grain.mix(row[1], row[3], blend)
+                let z = row[4] * sn * (1.22 - 0.22 * sn * sn)
+                let worn = 1.0 - grain.step(0.03, 0.6, blend)
+                let bed = y + 0.111 * x + 0.72 * grain.at(x / 8.3, z / 5.6, 339)
+                let strata = 1.26 * lip(bed, 8.0) + 1.13 * lip(bed, 27.5) + 0.85 * lip(bed, 44.6)
+                let cut = x + 0.32 * grain.at(y / 3.4, z / 3.5, 343)
+                let crack = (cut + 0.23 * y + 21.3).abs().min((cut - 0.19 * y - 25.7).abs()).min((cut + 0.36 * y - 26.0).abs())
+                let split = 1.85 * (1.0 - grain.step(0.06, 1.0, crack))
+                let grainy = 0.33 * grain.at(x / 2.4, bed / 1.6 + z / 2.5, 340) + 0.15 * grain.at(x, bed + z * 0.6, 341)
+                let width = 0.98 * grain.at(x / 6.0, y / 7.6, 345) + (1.0 - 0.91 * worn) * (strata - split + grainy)
+                let rise = 0.68 * grain.at(x / 4.7, z / 3.6, 346) + (1.0 - worn) * (grainy - 0.35 * split)
+                let point = here(p, x + width * cs, y + rise)
+                point.z += arch_offset(x, z, sn * width)
+                m.put(point, SPAN, worn)
+            }
+            if a > start { m.join(a - n, n, true) }
+        }
+        if k % 3 == 2 || k + 2 == EDGES.len() {
+            bound(mut m, first)
+            first = m.next() - n
+        }
+    }
+    m.smooth(start, n, true)
+}

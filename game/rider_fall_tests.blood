@@ -1,0 +1,57 @@
+namespace rider_fall
+
+const FLAT: ground.Slope = ground.Slope { top: 50.0, drop: 0.25 }
+
+/// A rider who falls at `speed`, leaning by `lean`, from one step to another.
+fn falls(mut f: Fall, speed: f32, lean: f32, from: u32, to: u32) {
+    let r = ride.Ride.new(FLAT, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed }, 3)
+    let up = r.pose()
+    let p = ride.Pose { turn: ride.turned(0.0, 0.0, lean), lean, ..up }
+    for i in from..to {
+        let now = ride.Pose { phase: .Falling, phase_time: i.to_f32() * STEP, at: p.at.along(p.going, i.to_f32() * STEP * 0.7), ..p }
+        f.step(p, now, FLAT)
+    }
+}
+
+fn fallen(speed: f32, lean: f32, steps: u32) -> Fall {
+    let f = SITS
+    falls(mut f, speed, lean, 0, steps)
+    f
+}
+
+test "no fall goes below the ground, and no limb is torn or bent the wrong way" {
+    for (speed, lean) in [(6.0f32, 0.9f32), (14.0f32, -1.0f32), (24.0f32, 0.2f32), (18.0f32, 1.3f32)] {
+        let f = SITS
+        let was: u32 = 0
+        for steps in [1u32, 10u32, 30u32, 60u32, 126u32] {
+            falls(mut f, speed, lean, was, steps)
+            was = steps
+            assert f.off
+            for i in 0..POINTS {
+                let s = ground.Ground.spot(FLAT, f.now[i].x, f.now[i].z)
+                assert (f.now[i].y - s.height) * s.ny > ROUND[i] - 0.005
+            }
+            for i in 0..10 {
+                let (a, b, long) = HELD[i]
+                assert std.f32.abs(f.now[a].minus(f.now[b]).long() - long) < 0.06
+            }
+            let ahead = f.ahead()
+            for i in 0..2 { assert f.now[KNEE + i].minus(f.now[HIP + i].toward(f.now[ANKLE + i], 0.5)).dot(ahead) > -0.05 }
+        }
+    }
+}
+
+test "a fall keeps its speed at first, comes to rest, and is the same every time" {
+    let (early, late) = (fallen(14.0, 0.8, 4), fallen(14.0, 0.8, 240))
+    assert early.now[HIP].minus(early.was[HIP]).long() / STEP > 11.0
+    assert late.now[HIP].minus(late.was[HIP]).long() / STEP < 1.0
+    let again = fallen(14.0, 0.8, 240)
+    for i in 0..POINTS { assert late.now[i] == again.now[i] }
+}
+
+test "whoever sits has no loose body" {
+    let r = ride.Ride.new(FLAT, ride.Place { x: 0.0, z: 0.0, heading: 0.0 }, 3)
+    let f = fallen(9.0, 0.5, 20)
+    f.step(r.pose(), r.pose(), FLAT)
+    assert f.body(0.5) is .None
+}

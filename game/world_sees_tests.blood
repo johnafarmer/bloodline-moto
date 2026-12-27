@@ -1,0 +1,108 @@
+namespace world
+
+/// Rides down and compares the picture with the way the bike goes, for every 100 meters past the start. In a bend the eyes go ahead of the bike,
+/// and in a slide the bike goes ahead of them. Neither lasts.
+fn looks_ahead(where_: place.Name, view: settings.View) {
+    let w = new(5, BLIND | AUTO, where_)
+    w.width = 1280
+    w.height = 720
+    w.set.view = view
+    while rise(mut w) < 1.0 {}
+    let off: f32 = 0.0
+    let steps: f32 = 0.0
+    let next: f32 = 300.0
+    for _ in 0..44000 {
+        step(mut w)
+        if w.race.phase is .Done { break }
+        if w.near.along < 200.0 || w.pose.speed < 5.0 || !(w.pose.phase is .Riding) { continue }
+        off += ride.wrapped(ride.heading_of(seen(w, 1.0).look.apply(space.AHEAD)) - ride.heading_of(w.pose.going))
+        steps += 1.0
+        if w.near.along < next { continue }
+        assert (off / steps).abs() < 0.07
+        next += 100.0
+        off = 0.0
+        steps = 0.0
+    }
+    assert w.race.phase is .Done
+}
+
+@tag("native")
+test "from the saddle one looks where the bike goes, all the way down the Dolomites" { looks_ahead(.Dolomites, .Saddle) }
+
+@tag("native")
+test "from the saddle one looks where the bike goes, all the way down Utah" { looks_ahead(.Utah, .Saddle) }
+
+@tag("native")
+test "from behind one looks where the bike goes, all the way down Utah" { looks_ahead(.Utah, .Chase) }
+
+/// Hands off in the middle of a turn, wherever that is: half a second later nose and picture are back in line with the way the bike goes.
+fn comes_back(where_: place.Name) {
+    let w = new(3, BLIND, where_)
+    w.width = 1280
+    w.height = 720
+    while rise(mut w) < 1.0 {}
+    count(mut w)
+    while !(w.race.phase is .Riding) { step(mut w) }
+    let guide = ride.Rider.new(ride.GOOD, 0.0, 7)
+    let tried: u32 = 0
+    let free: u32 = 0
+    for i in 0..40000u32 {
+        let want = guide.step(w.land[0].trail, w.ride)
+        // He turns with the keys alone, and every three seconds he lets go of them for a while.
+        let lets = i % 360 >= 300
+        w.hands.key("KeyA", !lets && want.lean < -0.25)
+        w.hands.key("KeyD", !lets && want.lean > 0.25)
+        w.hands.key("KeyW", want.throttle > 0.3)
+        w.hands.key("KeyS", want.front > 0.2)
+        step(mut w)
+        if w.race.phase is .Done { break }
+        let rolls = w.pose.phase is .Riding && w.pose.speed > 5.0 && w.pose.front.touching && w.pose.rear.touching
+        free = if lets && rolls { free + 1 } else { 0 }
+        if free < 60 { continue }
+        tried += 1
+        let way = ride.heading_of(w.pose.going)
+        assert ride.wrapped(w.pose.heading - way).abs() < 0.10
+        if w.near.along > 200.0 { assert ride.wrapped(ride.heading_of(seen(w, 1.0).look.apply(space.AHEAD)) - way).abs() < 0.24 }
+    }
+    assert w.race.phase is .Done && tried > 20
+}
+
+@tag("native")
+test "hands off, and nose and picture are back in line within half a second in the Dolomites" { comes_back(.Dolomites) }
+
+@tag("native")
+test "hands off, and nose and picture are back in line within half a second in Utah" { comes_back(.Utah) }
+
+@tag("native")
+test "the view stays level with the trail for the first six seconds on both rides" {
+    for where_ in [place.Name.Dolomites, place.Name.Utah] {
+        let w = new(7, BLIND | AUTO, where_)
+        while rise(mut w) < 1.0 {}
+        while !(w.race.phase is .Riding) { step(mut w) }
+        let start = [0.0f32, 0.0f32]
+        for i in 0..=720u32 {
+            // Average over the bumps under the two wheels.
+            let d = ride.way_of(w.pose.heading).times(4.0)
+            let a = w.pose.at.minus(d)
+            let b = w.pose.at.plus(d)
+            let slope = std.f32.atan2(ground.Ground.spot(w.land[0], a.x, a.z).height - ground.Ground.spot(w.land[0], b.x, b.z).height, 8.0)
+            for k in 0..2u64 {
+                let across = if k == 0 { WIDE } else { TALL }
+                let t: f32 = if i % 2 == 0 { 0.5 } else { 1.0 }
+                let look = framed(w, w.was.toward(w.now, t), across)
+                let seen = w.view.camera.look(look, t, across)
+                assert seen.at == look.at && seen.going == look.going && seen.turn == look.turn
+                let way = look.turn.apply(space.AHEAD)
+                let pitch = std.f32.asin(way.y) + slope
+                if i == 0 {
+                    start[k] = pitch
+                    assert ride.wrapped(ride.heading_of(way) - w.pose.heading).abs() < 0.055
+                    assert look.turn.back().apply(look.bars).x.abs() < 0.06
+                }
+                assert (pitch - start[k]).abs() < 0.0349
+            }
+            step(mut w)
+        }
+        assert w.near.along > 50.0
+    }
+}

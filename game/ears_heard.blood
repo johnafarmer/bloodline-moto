@@ -1,0 +1,185 @@
+// What the game tells the ears, about 60 times a second: a flat list of numbers. The game fills in a `Heard` and calls `tell`. Beside the speaker only the
+// list arrives. A list that is too short has zeros at its end.
+namespace ears
+
+/// How loud everything is, 0 to 1. At 0 it fades away, for a pause.
+pub const LOUD: u64 = 0
+/// Turns of the crank a minute, 1500 standing still and 9500 at the limiter.
+pub const REVS: u64 = 1
+/// 0 shut, 1 wide open.
+pub const THROTTLE: u64 = 2
+/// The gear that is in, 0 for none. When it changes there is a clunk.
+pub const GEAR: u64 = 3
+/// 1 while the gear changes and the engine is cut.
+pub const SHIFTING: u64 = 4
+/// 1 while the limiter holds the engine back.
+pub const LIMITER: u64 = 5
+/// How much the back wheel spins faster than the ground goes by, 0 to 1.
+pub const SPIN: u64 = 6
+/// Meters a second.
+pub const SPEED: u64 = 7
+/// Meters a second the tires go sideways over the ground.
+pub const SLIDE: u64 = 8
+/// `ground.DIRT`, `ground.GRASS`, `ground.GRAVEL`, `ground.ROCK` or `ground.WORN`.
+pub const GROUND: u64 = 9
+/// 1 while no wheel touches the ground.
+pub const AIR: u64 = 10
+/// How hard the bike came down since the list before this one, 0 to 1. 0 when it did not.
+pub const LANDED: u64 = 11
+/// How hard the rider fell since the list before this one, 0 to 1. 0 when it did not happen.
+pub const CRASHED: u64 = 12
+/// Meters a second the suspension moves, in or out.
+pub const FORK: u64 = 13
+/// Meters to a rock wall on each side, 0 for none. Up to 400.
+pub const LEFT: u64 = 14
+pub const RIGHT: u64 = 15
+/// Meters up to the underside of a beam or an arch, 0 for open sky, and how shut in the rider is, under it or between two walls, 0 to 1.
+pub const ROOF: u64 = 16
+pub const UNDER: u64 = 17
+/// Meters to the nearest sheep with a bell, 0 for none, and the side it is on, -1 left to 1 right.
+pub const SHEEP: u64 = 18
+pub const SHEEP_SIDE: u64 = 19
+/// How many birds there are, 0 to 1.
+pub const BIRDS: u64 = 20
+/// How loud a marmot whistled since the list before this one, 0 to 1, and the side it is on. 0 when it did not.
+pub const WHISTLE: u64 = 21
+pub const WHISTLE_SIDE: u64 = 22
+/// 1 when the tin card with the place on it fell over since the list before this one.
+pub const CARD: u64 = 23
+
+/// From here on the other riders, `EACH` numbers for each of `RIDERS`. The last one is the ghost.
+pub const OTHERS: u64 = 24
+pub const RIDERS: u64 = 6
+pub const GHOST: u64 = 5
+pub const EACH: u64 = 6
+/// Meters away, 0 for nobody. The change of it is what bends the pitch as one goes by, so nothing else has to say so.
+pub const FAR: u64 = 0
+/// -1 left to 1 right, and -1 behind to 1 ahead.
+pub const SIDE: u64 = 1
+pub const AHEAD: u64 = 2
+pub const THEIR_REVS: u64 = 3
+pub const THEIR_THROTTLE: u64 = 4
+/// How much of the mountain stands between, 0 to 1.
+pub const HIDDEN: u64 = 5
+
+/// Strength of the falling song in the canyon and of the wind on the rim.
+pub const WREN: u64 = OTHERS + RIDERS * EACH
+pub const WIND: u64 = WREN + 1
+/// One-shot sounds from the cliff, 0 to 1.
+pub const STONES: u64 = WIND + 1
+pub const HOOVES: u64 = STONES + 1
+pub const BLEAT: u64 = HOOVES + 1
+/// How hard the heart of the bike has struck since the list before this one, 0 to 1. 0 when it did not.
+pub const BEAT: u64 = BLEAT + 1
+
+/// A wet slap and a rubber squeak, 0 to 1. A negative slap stops both.
+pub const SLAP: u64 = BEAT + 1
+pub const SQUEAK: u64 = SLAP + 1
+
+/// Pressure on the boost line and the last cough when it runs dry.
+pub const BOOST: u64 = SQUEAK + 1
+pub const COUGH: u64 = BOOST + 1
+
+/// How many numbers the list has.
+pub const NUMBERS: u64 = COUGH + 1
+pub const SILENCE: [f32; 70] = [0.0; 70]
+
+/// Another rider, as heard from the saddle. The words are those of the list.
+@derive(Copy)
+pub struct Rider {
+    pub far: f32 = 0.0
+    pub side: f32 = 0.0
+    pub ahead: f32 = 0.0
+    pub revs: f32 = 1500.0
+    pub throttle: f32 = 0.0
+    pub hidden: f32 = 0.0
+}
+
+/// Everything there is to hear now. The words are those of the list.
+pub struct Heard {
+    pub loud: f32 = 1.0
+    pub revs: f32 = 1500.0
+    pub throttle: f32 = 0.0
+    pub gear: u32 = 0
+    pub shifting: bool = false
+    pub limiter: bool = false
+    pub spin: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub slide: f32 = 0.0
+    pub ground: u32 = ground.DIRT
+    pub air: bool = false
+    pub landed: f32 = 0.0
+    pub crashed: f32 = 0.0
+    pub fork: f32 = 0.0
+    pub left: f32 = 0.0
+    pub right: f32 = 0.0
+    pub roof: f32 = 0.0
+    pub under: f32 = 0.0
+    pub sheep: f32 = 0.0
+    pub sheep_side: f32 = 0.0
+    pub birds: f32 = 0.0
+    pub wren: f32 = 0.0
+    pub wind: f32 = 0.0
+    pub stones: f32 = 0.0
+    pub hooves: f32 = 0.0
+    pub bleat: f32 = 0.0
+    pub whistle: f32 = 0.0
+    pub whistle_side: f32 = 0.0
+    pub card: bool = false
+    pub beat: f32 = 0.0
+    pub slap: f32 = 0.0
+    pub squeak: f32 = 0.0
+    pub boost: bool = false
+    pub cough: bool = false
+    pub riders: [Rider; 6] = [Rider {}; 6]
+}
+
+/// Writes it as the list. `to` holds `NUMBERS` numbers.
+pub fn Heard.tell(h: Heard, mut to: [f32]) {
+    to[LOUD] = h.loud
+    to[REVS] = h.revs
+    to[THROTTLE] = h.throttle
+    to[GEAR] = h.gear.to_f32()
+    to[SHIFTING] = yes(h.shifting)
+    to[LIMITER] = yes(h.limiter)
+    to[SPIN] = h.spin
+    to[SPEED] = h.speed
+    to[SLIDE] = h.slide
+    to[GROUND] = h.ground.to_f32()
+    to[AIR] = yes(h.air)
+    to[LANDED] = h.landed
+    to[CRASHED] = h.crashed
+    to[FORK] = h.fork
+    to[LEFT] = h.left
+    to[RIGHT] = h.right
+    to[ROOF] = h.roof
+    to[UNDER] = h.under
+    to[SHEEP] = h.sheep
+    to[SHEEP_SIDE] = h.sheep_side
+    to[BIRDS] = h.birds
+    to[WREN] = h.wren
+    to[WIND] = h.wind
+    to[STONES] = h.stones
+    to[HOOVES] = h.hooves
+    to[BLEAT] = h.bleat
+    to[WHISTLE] = h.whistle
+    to[WHISTLE_SIDE] = h.whistle_side
+    to[CARD] = yes(h.card)
+    to[BEAT] = h.beat
+    to[SLAP] = h.slap
+    to[SQUEAK] = h.squeak
+    to[BOOST] = yes(h.boost)
+    to[COUGH] = yes(h.cough)
+    for i in 0..RIDERS {
+        let r = h.riders[i]
+        let at = OTHERS + i * EACH
+        to[at + FAR] = r.far
+        to[at + SIDE] = r.side
+        to[at + AHEAD] = r.ahead
+        to[at + THEIR_REVS] = r.revs
+        to[at + THEIR_THROTTLE] = r.throttle
+        to[at + HIDDEN] = r.hidden
+    }
+}
+
+fn yes(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }

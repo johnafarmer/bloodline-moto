@@ -1,0 +1,58 @@
+namespace ride
+
+/// How a rider did.
+@derive(Copy)
+struct Way {
+    falls: u32
+    off: f32
+    seconds: f32
+    lean: f32
+}
+
+/// Rides one leg of a winding way, from a flying start.
+fn leg(skill: Skill, g: Lab, from: f32, to: f32, wild: f32, seed: u32) -> Way {
+    let c = Winding.new(to.to_u64() + 100, wild)
+    let first = c.mark(from)
+    let r = Ride.new(g, Place { x: first.x, z: first.z, heading: first.heading, speed: 13.0 }, seed)
+    let p = Rider.new(skill, from, seed)
+    let w = Way { falls: 0, off: 0.0, seconds: 0.0, lean: 0.0 }
+    while p.along < to && w.seconds < 9.5 {
+        let m = c.mark(p.along)
+        r.back = Place { x: m.x, z: m.z, heading: m.heading }
+        r.step(g, p.step(c, r))
+        w.seconds += STEP
+        w.off = std.f32.max(w.off, std.f32.abs(p.off))
+        w.lean = std.f32.max(w.lean, std.f32.abs(r.lean))
+    }
+    w.falls = r.falls
+    w
+}
+
+const HILL: Lab = Lab { drop: 0.1 }
+
+/// A good rider stays within a wheel's length of his line, leans into it, and keeps over 50 km/h.
+fn check_good(w: Way) {
+    assert w.falls == 0
+    assert w.off < 1.5
+    assert w.lean > 0.5
+    assert w.seconds < 125.0 / 13.9
+}
+
+test "a good rider, first leg" { check_good(leg(GOOD, HILL, 60.0, 185.0, 0.6, 1)) }
+
+test "a good rider, second leg" { check_good(leg(GOOD, HILL, 185.0, 310.0, 0.6, 1)) }
+
+test "a good rider, third leg" { check_good(leg(GOOD, HILL, 310.0, 435.0, 0.6, 1)) }
+
+test "a clumsy rider with late, shaking hands gets down too" {
+    let w = leg(CLUMSY, HILL, 60.0, 185.0, 0.6, 5)
+    assert w.falls == 0
+    assert w.off < 8.0
+    assert w.seconds < 9.0
+}
+
+test "rough ground throws a clumsy rider about and seldom off" {
+    let w = leg(CLUMSY, Lab { drop: 0.2, shape: .Rough }, 60.0, 185.0, 0.45, 4)
+    assert w.falls <= 1
+    assert w.seconds < 9.5
+}

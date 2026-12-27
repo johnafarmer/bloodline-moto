@@ -1,0 +1,79 @@
+namespace ride
+
+const PLAIN: Lab = Lab {}
+
+fn at_place(x: f32, z: f32, heading: f32, speed: f32) -> Ride {
+    let r = Ride.new(PLAIN, Place { x, z, heading, speed }, 1)
+    r.safe = 0.0
+    r
+}
+
+test "two posts that touch push apart along the line between them" {
+    let a = Solid.post(0.0, 0.0, 0.5, 0.0, 1.0, 10.0)
+    let b = Solid.post(0.8, 0.0, 0.5, 0.0, 1.0, 10.0)
+    let .Some(m) = a.meets(b) else {
+        assert false
+        return
+    }
+    assert std.f32.abs(m.deep - 0.2) < 0.001
+    assert m.out_x < -0.99
+    assert a.meets(Solid.post(0.8, 0.0, 0.5, 2.0, 3.0, 10.0)).is_none()
+    assert a.meets(Solid.post(1.2, 0.0, 0.5, 0.0, 1.0, 10.0)).is_none()
+}
+
+test "crossed lines are found where they cross" {
+    let a = Solid { bx: 4.0, ..Solid.post(0.0, 0.0, 0.1, 0.0, 1.0, 1.0) }
+    let b = Solid { bz: 2.0, ..Solid.post(3.0, -2.0, 0.1, 0.0, 1.0, 1.0) }
+    assert a.meets(b).is_some()
+}
+
+test "brushing a rock bumps and slows, riding into it is a fall" {
+    let rock = Solid.post(0.68, -20.0, 0.4, -1.0, 1.0, 0.0)
+    let brush = at_place(0.0, -19.0, 0.02, 15.0)
+    let hard = brush.meet(rock)
+    assert hard < FALL_BUMP
+    assert brush.phase is .Riding
+    let into = at_place(0.5, -19.0, 0.0, 15.0)
+    assert into.meet(rock) > 10.0
+    assert into.phase is .Falling
+    assert into.said & SAID_BUMP != 0
+}
+
+test "a sheep weighs less than a rock" {
+    let sheep = Solid.post(0.5, -20.0, 0.4, -1.0, 1.0, 60.0)
+    let r = at_place(0.5, -19.0, 0.0, 12.0)
+    let _ = r.meet(sheep)
+    assert r.phase is .Riding
+    assert r.speed() < 11.0
+}
+
+test "the whole tire clears stone in the step it hits, even at 45 meters a second" {
+    let wall = Solid { bx: 6.0, ..Solid.post(-6.0, -5.0, 0.24, -1.0, 4.0, 0.0) }
+    for speed in [10.0f32, 25.0, 45.0] {
+        let bike = at_place(0.0, -3.70, 0.0, speed)
+        bike.step(PLAIN, hands.Meaning {})
+        assert bike.meet_wall(wall) > FALL_BUMP
+        assert bike.phase is .Falling
+        assert bike.solid().az - bike.solid().round >= wall.az + wall.round - 0.001
+    }
+}
+
+test "the front tire stops at a steep bank, and a glancing blow keeps the speed along it" {
+    let bank = Lab { shape: .Wall }
+    for angle in [0.0f32, 1.32] {
+        let bike = at_place(0.0, -58.5, angle, 45.0)
+        let hit = false
+        for _ in 0..24 {
+            bike.step(bank, hands.Meaning {})
+            let axle = frame(bike.turn).at(bike.at, 0.0, AXLE_UP + bike.front.travel, FRONT_AHEAD)
+            assert axle.z + frame(bike.turn).ahead.z * WHEEL > -60.08
+            if bike.phase is .Falling || bike.said & SAID_BUMP != 0 {
+                hit = true
+                break
+            }
+        }
+        assert hit
+        if angle == 0.0 { assert bike.phase is .Falling }
+        else { assert bike.phase is .Riding && bike.going.x > 40.0 }
+    }
+}

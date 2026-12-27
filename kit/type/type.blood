@@ -1,0 +1,264 @@
+// Real faces, drawn sharp at any size. The outlines come as numbers; the graphics card works out once how far every point is from the edge of its letter, and any program can
+// ask for that afterwards: to fill a letter, to round its edge, or to press it into metal.
+namespace type
+
+/// Room around each letter on the sheet, in ems: this far out the distance is known.
+pub const ROOM: f32 = 0.07
+const WIDE: u32 = 2048
+/// Points the distance goes on for past the room of a letter, so that nobody who looks close beside it sees another.
+const MORE: u32 = 6
+const NONE: u32 = 4294967295
+/// Places in one row of the picture that holds the outlines.
+const ROW: u32 = 1024
+
+pub struct Sheet {
+    /// For each face: its first sign and one past its last, its first pair and one past its last, then the height of a capital in ems.
+    faces: Vec<[f32; 5]>
+    codes: Vec<u32>
+    wides: Vec<f32>
+    /// Left, low, width and height of each sign with its room, in ems, and the same on the sheet in points.
+    boxes: Vec<[f32; 4]>
+    spots: Vec<[f32; 4]>
+    /// Its first straight piece, and one past its last.
+    from: Vec<u32>
+    pieces: Vec<f32>
+    pairs: Vec<u32>
+    kerns: Vec<f32>
+    x: u32
+    y: u32
+    tall: u32
+}
+
+pub fn blank() -> Sheet { Sheet { faces: [], codes: [], wides: [], boxes: [], spots: [], from: [0], pieces: [], pairs: [], kerns: [], x: 0, y: 0, tall: 0 } }
+
+/// Adds a face, with so many points to the em on the sheet. Answers its number.
+pub fn Sheet.add(mut s: Sheet, codes: [u16], wides: [i16], starts: [u16], pairs: [u32], kerns: [i16], places: [i16], capital: i16, points: f32) -> u32 {
+    let one = 1.0 / 4096.0
+    let first = s.codes.len()
+    for i in 0..codes.len() {
+        s.codes.push(codes[i].to_u32())
+        s.wides.push(wides[i].to_f32() * one)
+        let (low_x, low_y, high_x, high_y): (f32, f32, f32, f32) = (9.0, 9.0, -9.0, -9.0)
+        let at = starts[i].to_u64()
+        while at < starts[i + 1].to_u64() {
+            let many = places[at].to_u64()
+            at += 1
+            let (ax, ay) = (places[at].to_f32() * one, places[at + 1].to_f32() * one)
+            for k in 0..(many - 1) / 2 {
+                let q = at + 2 + k * 4
+                let (bx, by, cx, cy) = (places[q].to_f32() * one, places[q + 1].to_f32() * one, places[q + 2].to_f32() * one, places[q + 3].to_f32() * one)
+                // As many straight pieces as it takes to stay within a small part of a point.
+                let bent = std.f32.hypot(ax - 2.0 * bx + cx, ay - 2.0 * by + cy)
+                let steps = std.f32.clamp(std.f32.ceil(std.f32.sqrt(bent * points * 2.0)), 1.0, 14.0).to_u32()
+                let (px, py) = (ax, ay)
+                for j in 1..=steps {
+                    let t = j.to_f32() / steps.to_f32()
+                    let u = 1.0 - t
+                    let (x, y) = (u * u * ax + 2.0 * u * t * bx + t * t * cx, u * u * ay + 2.0 * u * t * by + t * t * cy)
+                    for v in [px, py, x, y] { s.pieces.push(v) }
+                    low_x = std.f32.min(low_x, std.f32.min(px, x))
+                    low_y = std.f32.min(low_y, std.f32.min(py, y))
+                    high_x = std.f32.max(high_x, std.f32.max(px, x))
+                    high_y = std.f32.max(high_y, std.f32.max(py, y))
+                    px = x
+                    py = y
+                }
+                ax = cx
+                ay = cy
+            }
+            at += many * 2
+        }
+        s.from.push((s.pieces.len() / 4).to_u32())
+        if high_x < low_x {
+            low_x = 0.0
+            low_y = 0.0
+            high_x = 0.0
+            high_y = 0.0
+        }
+        let b: [f32; 4] = [low_x - ROOM, low_y - ROOM, high_x - low_x + ROOM * 2.0, high_y - low_y + ROOM * 2.0]
+        let (w, h) = (std.f32.ceil(b[2] * points).to_u32() + MORE * 2, std.f32.ceil(b[3] * points).to_u32() + MORE * 2)
+        if s.x + w + 1 > WIDE {
+            s.x = 0
+            s.y += s.tall + 1
+            s.tall = 0
+        }
+        s.boxes.push(b)
+        s.spots.push([(s.x + MORE).to_f32(), (s.y + MORE).to_f32(), b[2] * points, b[3] * points])
+        s.x += w + 1
+        s.tall = std.num.max(s.tall, h)
+    }
+    let pair = s.pairs.len()
+    for i in 0..pairs.len() {
+        s.pairs.push(pairs[i])
+        s.kerns.push(kerns[i].to_f32() * one)
+    }
+    s.faces.push([first.to_f32(), s.codes.len().to_f32(), pair.to_f32(), s.pairs.len().to_f32(), capital.to_f32() * one])
+    (s.faces.len() - 1).to_u32()
+}
+
+/// How many faces there are.
+pub fn Sheet.faces(s: Sheet) -> u64 { s.faces.len() }
+
+fn Sheet.high(s: Sheet) -> u32 { s.y + s.tall + 1 }
+
+/// The height of a capital, in ems.
+pub fn Sheet.capital(s: Sheet, face: u32) -> f32 { s.faces[face.to_u64()][4] }
+
+/// The number of a sign in a face, or none.
+fn Sheet.find(s: Sheet, face: u32, code: u32) -> u32 {
+    let f = s.faces[face.to_u64()]
+    among(s.codes, f[0].to_u64(), f[1].to_u64(), code)
+}
+
+/// Where a number is in a part of a list that goes up, or none.
+fn among(all: Vec<u32>, from: u64, to: u64, what: u32) -> u32 {
+    let (low, high) = (from, to)
+    while low < high {
+        let middle = (low + high) / 2
+        if all[middle] < what { low = middle + 1 } else { high = middle }
+    }
+    if low < to && all[low] == what { low.to_u32() } else { NONE }
+}
+
+/// How far it is from one sign to the next, in ems. A space is a quarter.
+pub fn Sheet.step(s: Sheet, face: u32, code: u32) -> f32 {
+    let i = s.find(face, code)
+    if i == NONE { 0.25 } else { s.wides[i.to_u64()] }
+}
+
+/// How much closer or farther the second of two signs stands than their widths say.
+pub fn Sheet.kern(s: Sheet, face: u32, a: u32, b: u32) -> f32 {
+    let f = s.faces[face.to_u64()]
+    let i = among(s.pairs, f[2].to_u64(), f[3].to_u64(), a << 16 | b & 65535)
+    if i == NONE { 0.0 } else { s.kerns[i.to_u64()] }
+}
+
+/// Where a sign lies: left, low, width and height in ems from where it stands, then the same on the sheet from 0 to 1. Nothing for a space.
+pub fn Sheet.place(s: Sheet, face: u32, code: u32) -> Option<[f32; 8]> {
+    let i = s.find(face, code)
+    if i == NONE { return .None }
+    let (b, p) = (s.boxes[i.to_u64()], s.spots[i.to_u64()])
+    let (w, h) = (1.0 / WIDE.to_f32(), 1.0 / s.high().to_f32())
+    .Some([b[0], b[1], b[2], b[3], p[0] * w, p[1] * h, p[2] * w, p[3] * h])
+}
+
+/// Makes the program that fills the sheet. It uses the numbers `id` and `id + 1`: a program, two pictures, a target, a mesh and a buffer.
+pub fn Sheet.program(s: Sheet, mut book: shade.Book, id: u32) needs { stage.Card } {
+    let vert = book.join(shade.piece("type_corners", [], shade.Glsl"""
+        layout(location = 0) in vec4 spot;
+        layout(location = 1) in vec4 area;
+        layout(location = 2) in vec2 range;
+        uniform vec4 push[1];
+        out vec2 em;
+        flat out ivec2 pieces;
+        void main() {
+          vec2 q = vec2(gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4, gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5);
+          vec2 more = ${MORE.to_f32()} * area.zw / spot.zw, wide = ${MORE.to_f32()} * vec2(1.0);
+          em = area.xy - more + q * (area.zw + more * 2.0); pieces = ivec2(range);
+          gl_Position = vec4((spot.xy - wide + q * (spot.zw + wide * 2.0)) / push[0].xy * 2.0 - 1.0, 0.0, 1.0);
+        }
+        """))
+    let frag = book.join(shade.piece("type_points", [], shade.Glsl"""
+        uniform highp sampler2D t0_pieces;
+        in vec2 em;
+        flat in ivec2 pieces;
+        out vec4 color;
+        void main() {
+          float near = 1.0; int round_ = 0;
+          for (int i = pieces.x; i < pieces.y; i++) {
+            vec4 s = texelFetch(t0_pieces, ivec2(i % ${ROW.to_i32()}, i / ${ROW.to_i32()}), 0);
+            vec2 e = s.zw - s.xy, w = em - s.xy, d = w - e * clamp(dot(w, e) / max(dot(e, e), 1.0e-12), 0.0, 1.0);
+            near = min(near, dot(d, d));
+            if ((s.y <= em.y) != (s.w <= em.y) && (w.x < e.x * w.y / e.y)) round_ += s.w > s.y ? 1 : -1;
+          }
+          color = vec4(round_ != 0 ? sqrt(near) : -sqrt(near), 0.0, 0.0, 1.0);
+        }
+        """))
+    stage.Card.program(id, "type", vert, frag)
+}
+
+/// Makes the pictures and hands the outlines over.
+pub fn Sheet.make(s: Sheet, id: u32) needs { stage.Card } {
+    let many = (s.pieces.len() / 4).to_u32()
+    let rows = (many + ROW - 1) / ROW
+    let words: Vec<u32> = [0 for _ in 0..(rows * ROW * 4).to_u64()]
+    for i in 0..s.pieces.len() { words[i] = s.pieces[i].to_bits() }
+    stage.Card.picture(id + 1, stage.RGBA32F, 0, ROW, rows, 0, 1)
+    stage.Card.texels(id + 1, 0, 0, ROW, rows, words)
+    stage.Card.picture(id, stage.R16F, stage.SMOOTH, WIDE, s.high(), 0, 1)
+    stage.Card.target(id, [id, 0, 0], [])
+    let each: Vec<f32> = []
+    for i in 0..s.codes.len() {
+        for v in s.spots[i] { each.push(v) }
+        for v in s.boxes[i] { each.push(v) }
+        each.push(s.from[i].to_f32())
+        each.push(s.from[i + 1].to_f32())
+    }
+    stage.Card.floats(id, stage.VERTICES, each)
+    let l = stage.Layout.new()
+    l.each(0, id, 4, stage.F32, 40, 0)
+    l.each(1, id, 4, stage.F32, 40, 16)
+    l.each(2, id, 2, stage.F32, 40, 32)
+    l.make(id, 0)
+}
+
+/// Fills the sheet, one go of `goes` after another. Once is enough. Picture `id` then holds how deep each point lies in its letter, in ems: less than 0 is outside.
+pub fn Sheet.fill(s: Sheet, mut l: stage.List, id: u32, go: u32) {
+    let (from, to) = s.go(go)
+    l.pass(id, if go == 0 { stage.COLOR } else { 0 })
+    l.how(0)
+    l.bind(0, id + 1)
+    if to > from { l.draw(id, id, 0, 6, from, to - from, [WIDE.to_f32(), s.high().to_f32(), 0.0, 0.0]) }
+}
+
+/// Every point of a sign looks at every piece of its outline. All signs in one drawing take 0.15 s on an Intel UHD 630, and that chip
+/// gets twelve times slower when the processor beside it is busy. So many looks take about 0.01 s.
+const LOOKS: f32 = 25.0e6
+
+/// How many goes the sheet is filled in. The card should have finished one before the next is asked for.
+pub fn Sheet.goes(s: Sheet) -> u32 {
+    let n: u32 = 0
+    while s.go(n).1 < s.codes.len().to_u32() { n += 1 }
+    n + 1
+}
+
+/// The signs of one go: the first, and one past the last. Always at least one sign, while there are any.
+fn Sheet.go(s: Sheet, go: u32) -> (u32, u32) {
+    let (at, from, looks): (u32, u64, f32) = (0, 0, 0.0)
+    for i in 0..s.codes.len() {
+        let one = s.looks(i)
+        if i > from && looks + one > LOOKS {
+            if at == go { return (from.to_u32(), i.to_u32()) }
+            at += 1
+            from = i
+            looks = 0.0
+        }
+        looks += one
+    }
+    if at == go { (from.to_u32(), s.codes.len().to_u32()) } else { (s.codes.len().to_u32(), s.codes.len().to_u32()) }
+}
+
+/// Points of a sign times pieces of its outline.
+fn Sheet.looks(s: Sheet, i: u64) -> f32 {
+    let more = MORE.to_f32() * 2.0
+    (s.spots[i][2] + more) * (s.spots[i][3] + more) * (s.from[i + 1] - s.from[i]).to_f32()
+}
+
+/// For a program that draws letters: `covered` says how much of a point of the picture is ink, with the sheet as picture 0. `on` is the place on the sheet and `em` the place in the
+/// letter, in ems. It is sharp from as high as the picture down to a few points.
+pub fn cover() -> shade.Piece {
+    shade.piece("type_cover", [], shade.Glsl"""
+        uniform highp sampler2D t0_sheet;
+        // `more` makes every stroke that much wider on both sides, in ems.
+        float covered(vec2 on, vec2 em, float more) {
+          vec2 ox = dFdx(on), oy = dFdy(on);
+          float one = max(0.5 * (length(dFdx(em)) + length(dFdy(em))), 1.0e-6), sum = 0.0;
+          for (int i = 0; i < 4; i++) {
+            vec2 o = i == 0 ? vec2(0.125, 0.375) : i == 1 ? vec2(-0.375, 0.125) : i == 2 ? vec2(-0.125, -0.375) : vec2(0.375, -0.125);
+            sum += clamp(0.5 + (textureLod(t0_sheet, on + ox * o.x + oy * o.y, 0.0).r + more) / one * 1.35, 0.0, 1.0);
+          }
+          return sum * 0.25;
+        }
+        float covered(vec2 on, vec2 em) { return covered(on, em, 0.0); }
+        """)
+}

@@ -1,0 +1,68 @@
+namespace rider
+
+fn far(a: space.V3, b: space.V3) -> f32 { a.minus(b).long() }
+
+/// Hands on the grips, feet where they belong, and no bone longer than it is.
+fn check_whole(s: bike_whole_move.Stance) {
+    let j = joints(s)
+    let steer = bike_whole_move.steering(s)
+    for i in 0..2 {
+        let side: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let g = bike_whole_bars.HAND
+        assert far(j.wrist[i], steer.apply(space.v3(g.x * side, g.y, g.z))) < 0.10
+        assert std.f32.abs(far(j.shoulder[i], j.elbow[i]) - ARM.0) < 0.002
+        assert std.f32.abs(far(j.elbow[i], j.wrist[i]) - ARM.1) < 0.030
+        assert std.f32.abs(far(j.hip[i], j.knee[i]) - LEG.0) < 0.002
+        assert std.f32.abs(far(j.knee[i], j.ankle[i]) - LEG.1) < 0.030
+        // Elbows point out, the outer one up when the chest hangs to the other side, and knees ahead.
+        let between = j.shoulder[i].toward(j.wrist[i], 0.5)
+        let (out, up) = ((j.elbow[i].x - between.x) * side, j.elbow[i].y - between.y)
+        if s.side == 0.0 { assert j.elbow[i].x * side > 0.20 }
+        if s.side * side > 0.0 { assert out > 0.0 } else { assert out + up > 0.0 }
+        assert j.knee[i].z < j.hip[i].z
+    }
+}
+
+test "however the bike moves, the rider holds on" {
+    for up in [0.0f32, 0.5f32, 1.0f32] {
+        for ahead in [-1.0f32, 0.0f32, 1.0f32] {
+            for side in [-1.0f32, 0.0f32, 1.0f32] {
+                for steer in [-0.5f32, 0.0f32, 0.5f32] { check_whole(bike_whole_move.Stance { up, ahead, side, steer, foot: side, throttle: 1.0 }) }
+            }
+        }
+    }
+}
+
+test "a rider who sits as he was made has not moved" {
+    let all: Vec<bike_whole_move.Bone> = []
+    parts(bike_whole_move.Stance {}, rest(), mut all)
+    assert all.len() == BONES
+    for i in 0..BONES { assert far(all[i].apply(space.v3(0.3, 1.2, -0.4)), space.v3(0.3, 1.2, -0.4)) < 0.0001 }
+}
+
+test "in a turn he hangs to the inside with his head level, looking through it" {
+    for way in [-1.0f32, 1.0f32] {
+        let turn = space.turn(space.AHEAD, way * 0.75)
+        let up = joints(bike_whole_move.Stance { turn })
+        let j = joints(bike_whole_move.Stance { turn, side: way, look: way * 0.6 })
+        // The helmet, sideways from where the rear tire stands, in meters.
+        let out = turn.apply(j.neck).x * way
+        // As far as the outer arm lets him.
+        assert out > turn.apply(up.neck).x * way + 0.10 && out > 1.0
+        assert j.neck.z < up.neck.z - 0.08
+        assert std.f32.abs(turn.after(j.head).apply(space.RIGHT).y) < 0.35
+        assert j.head.apply(space.AHEAD).x * way > 0.4
+    }
+}
+
+test "he slides over the rear with straight arms and comes over the bars" {
+    let a = joints(bike_whole_move.Stance { ahead: -1.0, reach: -1.0 })
+    let b = joints(bike_whole_move.Stance { ahead: 1.0, reach: 1.0 })
+    assert a.hips.z > 0.55 && a.hips.z - b.hips.z > 0.30
+    assert a.neck.z - b.neck.z > 0.18
+    for i in 0..2 {
+        assert far(a.wrist[i], a.shoulder[i]) > 0.53
+        assert far(a.ankle[i], b.ankle[i]) < 0.001
+        assert far(a.wrist[i], b.wrist[i]) < 0.001
+    }
+}

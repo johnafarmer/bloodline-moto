@@ -1,0 +1,81 @@
+// The rider and the eye behind him. Nothing that rides reads either of them.
+namespace world
+
+@derive(Copy)
+pub struct View {
+    camera: chase.Camera = chase.Camera {}
+    sits: bike_whole_ride.Sits = bike_whole_ride.Sits {}
+    fall: rider_fall.Fall = rider_fall.SITS
+    down: bool = false
+}
+
+/// Take a press only once, even when held through a start.
+fn change_view(mut w: World) {
+    let down = w.hands.pad[stage.PAD_Y] > 0.5
+    let ask = w.hands.pressed(stage.key('V')) || down && !w.view.down
+    w.view.down = down
+    if !ask || w.race.phase is .Waiting { return }
+    w.set.view = w.set.view.next()
+    w.settles = true
+}
+
+fn follow(mut w: World, ahead: f32) {
+    w.view.sits.step(w.pose)
+    w.view.fall.step(w.posed, w.pose, w.land[0])
+    w.land[0].walls.hold(mut w.view.fall)
+    w.view.camera.step(w.land[0], w.near.along, w.pose, w.view.fall, w.head.look, ahead, w.set.view)
+}
+
+/// View in Settings moves the eye while the race and the rider stand still.
+fn paused_view(mut w: World) {
+    w.view.down = w.hands.pad[stage.PAD_Y] > 0.5
+    if !w.halt.on || w.apart { return }
+    w.view.camera.step(w.land[0], w.near.along, w.pose, w.view.fall, w.head.look, bend(w), w.set.view, true)
+}
+
+fn outside(w: World, between: f32) -> f32 {
+    if w.apart || w.race.phase is .Waiting { 0.0 } else { w.view.camera.out(between) }
+}
+
+fn toward_rider(w: World, at: space.V3, between: f32) -> space.V3 {
+    if outside(w, between) == 0.0 { return space.ZERO }
+    let rider = if w.view.fall.off { w.view.fall.middle() } else { w.posed.at.toward(w.pose.at, between).along(space.UP, 0.94) }
+    rider.minus(at)
+}
+
+fn yours(w: World, between: f32) -> bike_whole_move.Stance {
+    let p = w.posed.mix(w.pose, between)
+    let s = bike_whole_ride.stance_of(p, w.view.sits, w.view.fall, between, 0, tank(w), false)
+    bike_whole_move.Stance { flow: w.pulsed.mix(w.pulse.flow(), between), blood: w.blood.up(), ..s }
+}
+
+/// The place, elapsed time and speed share one little plate. The last split hangs under it as long as the flag on the bars would show.
+fn on_trail(mut w: World, between: f32) {
+    let solid = std.f32.smoothstep(0.28, 0.95, outside(w, between))
+    if solid <= 0.0 || !(w.race.phase is .Riding) { return }
+    let g = title.page(across(w), 1.0, kept_clear(w))
+    let h = ((g.right - g.edge) * 0.17).min(0.091)
+    let x = g.edge + 1.49 * h
+    let p = tin.plate(x, g.top, 2.98 * h, 1.25 * h, solid)
+    p.gauge = 0.158
+    p.radius = 0.080
+    p.glass = 0.93
+    p.run = w.ride.boost.reserve()
+    p.time = w.race.time.to_f32() * STEP
+    p.pulse = w.pulse.signal + 0.50 * w.pulse.surge
+    let s = bike_timer.shows(w.race)
+    w.ink.plates.push(p)
+    words.stamp(mut w.ink, p, ink.number(s.place), -0.747, 0.352, 0.496, if s.place == 1 { 0.256 } else { 0.384 })
+    words.stamp(mut w.ink, p, ink.words(ink.ordinal(s.place)), -0.412, 0.652, 0.188, 0.20, 0.1)
+    let time = type.EMPTY
+    ink.clock(mut time, s.time)
+    words.stamp(mut w.ink, p, time, 0.362, 0.628, 0.234, 1.072)
+    let speed = (w.pose.speed * 3.6 + 0.5).to_u32()
+    let digits = ink.number(speed)
+    let wide = 0.183 * digits.many.to_f32()
+    words.stamp(mut w.ink, p, digits, 0.36 - wide * 0.5, 0.323, 0.232, wide)
+    words.stamp(mut w.ink, p, ink.words("kph"), 0.683, 0.324, 0.148, 0.48, 0.1)
+    if s.up > 0.0 {
+        words.say(mut w.ink, bike_timer.difference(s), x, g.top - 1.70 * h, 0.31 * h, solid * s.up, 0.5, 2.75 * h)
+    }
+}

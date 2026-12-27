@@ -1,0 +1,83 @@
+namespace ghost
+
+const NOW: ride.Place = ride.Place { x: 0.0, z: 0.0, heading: 0.3, speed: 18.0 }
+
+/// A short run over an even slope, high up.
+fn short() -> Run {
+    let g = ground.Slope { top: 2380.0, drop: 0.1 }
+    let b = ride.Ride.new(g, NOW, 4)
+    let r = blank()
+    for i in 0..241u32 {
+        r.write(b.pose(), i)
+        b.step(g, hands.Meaning { throttle: 0.6, lean: 0.3 })
+    }
+    r.time = 241
+    r.splits = [10, 20, 30, 40, 50]
+    r
+}
+
+test "what is kept comes back the same" {
+    let a = short()
+    let bytes = std.bytes.Bytes.new()
+    a.pack(77, mut bytes)
+    assert bytes.len() == HEAD + 25 * EACH + 8
+    let b = blank()
+    b.unpack(77, bytes.view_of())
+    assert b.whole() && b.time == 241 && b.splits[4] == 50 && b.notes.len() == a.notes.len()
+    for i in 0..a.notes.len() {
+        let (m, n) = (a.notes[i], b.notes[i])
+        assert m.x == n.x && m.y == n.y && m.z == n.z && m.heading == n.heading && m.pitch == n.pitch && m.lean == n.lean && m.bars == n.bars
+        assert m.revs == n.revs && m.throttle == n.throttle && m.how == n.how
+    }
+}
+
+test "a run from another trail, a damaged one and nonsense are thrown away" {
+    let bytes = std.bytes.Bytes.new()
+    short().pack(77, mut bytes)
+    let r = blank()
+    r.unpack(78, bytes.view_of())
+    assert !r.whole()
+    let v = std.bytes.Bytes.into_vec(move bytes)
+    r.unpack(77, v[0..v.len() - 1])
+    assert !r.whole()
+    v[60] = v[60] ^ 4
+    r.unpack(77, v)
+    assert !r.whole()
+    r.unpack(77, [])
+    assert !r.whole() && r.at(3.0).is_none()
+}
+
+test "the ghost rides where the run went, also between its notes" {
+    let g = ground.Slope { top: 2380.0, drop: 0.1 }
+    let b = ride.Ride.new(g, NOW, 4)
+    let r = short()
+    for i in 0..236u32 {
+        let .Some(s) = r.at(i.to_f32()) else {
+            assert false
+            return
+        }
+        assert s.at.minus(b.at).long() < 0.08
+        assert std.f32.abs(s.speed - b.speed()) < 1.5
+        b.step(g, hands.Meaning { throttle: 0.6, lean: 0.3 })
+    }
+    assert r.at(245.0).is_none()
+}
+
+test "a rider who is put back does not fly there" {
+    let g = ground.Slope { top: 0.0, drop: 0.0 }
+    let b = ride.Ride.new(g, NOW, 4)
+    b.back = ride.Place { x: 40.0, z: 0.0, heading: 0.0, speed: 7.0 }
+    let r = blank()
+    for i in 0..81u32 {
+        b.step(g, hands.Meaning { back: i == 44 })
+        r.write(b.pose(), i)
+    }
+    r.time = 80
+    for i in 0..80u32 {
+        let .Some(s) = r.at(i.to_f32()) else {
+            assert false
+            return
+        }
+        assert s.at.x < 6.0 || s.at.x > 38.0
+    }
+}

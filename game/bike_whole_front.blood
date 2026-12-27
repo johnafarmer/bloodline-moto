@@ -1,0 +1,203 @@
+// Everything that turns with the bars: fork, clamps, front fender, headlight, bars and what is on them. In the frame of the bike: zero on the ground between the
+// wheels, x right, y up, ahead is -z, standing still.
+namespace bike_whole_front
+
+/// How far the fork leans back, and where its legs would meet the height of the axle.
+pub const RAKE: f32 = 0.48
+pub const UPWARD: space.V3 = space.V3 { x: 0.0, y: 0.88699, z: 0.46178 }
+const FOOT: space.V3 = space.V3 { x: 0.0, y: 0.35, z: -0.700 }
+/// The line the bars turn around, behind the legs.
+pub const HEAD: space.V3 = space.V3 { x: 0.0, y: 0.35, z: -0.655 }
+pub const AXLE: space.V3 = space.V3 { x: 0.0, y: 0.35, z: -0.74 }
+const APART: f32 = 0.100
+/// Straight ahead of the legs, square to them.
+const BEFORE: space.V3 = space.V3 { x: 0.0, y: 0.46178, z: -0.88699 }
+
+/// A place on the fork: to the right, up along it, and ahead of it.
+@inline
+fn on(x: f32, up: f32, before: f32) -> space.V3 { FOOT.along(UPWARD, up).along(BEFORE, before).along(space.RIGHT, x) }
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+fn leaning() -> space.Turn { space.turn(space.RIGHT, RAKE) }
+
+/// The legs, their guards and what holds the axle. They slide up when the fork goes in.
+pub fn low(mut m: bike_whole_build.Maker) {
+    let (corner, face) = (m.s.places.len(), m.s.faces.len())
+    let x = APART
+    let n = m.sides(18)
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[-0.045, 0.012], [-0.040, 0.021], [0.02, 0.0225], [0.34, 0.0225]], n)
+    m.is(bike_whole_build.STEEL, bike_whole_build.FORK)
+    // The guard wraps the front of the leg.
+    shape.sheet(mut m.s, m.many(12), m.many(14), 0.003, { u, w =>
+        let up = -0.034 + 0.350 * w
+        // Its top is round and its foot is cut straight.
+        let wide = 3.24 * (1.0 - std.f32.pow(w, 9.0) * 0.72) * (0.985 + 0.015 * std.f32.sin(w * 3.1))
+        let (s, c) = std.f32.sin_cos((u - 0.5) * 2.0 * wide)
+        let r = 0.0370 + 0.0065 * std.f32.exp(-square((u - 0.5) * 3.4)) + 0.004 * (1.0 - w)
+        on(x + s * r, up, c * r + 0.002)
+    })
+    m.is(bike_whole_build.TRIM, bike_whole_build.FORK)
+    // The foot that carries the axle.
+    m.beam(on(x, 0.010, 0.004), on(x, -0.056, 0.010), 0.021, 0.024, 0.006)
+    m.beam(on(x, -0.040, 0.0), AXLE.along(space.RIGHT, x), 0.0160, 0.0250, 0.006)
+    m.is(bike_whole_build.BLACK, bike_whole_build.FORK)
+    shape.turned(mut m.s, v(x - 0.030, AXLE.y, AXLE.z), space.RIGHT, [[-0.024, 0.019], [0.012, 0.019], [0.014, 0.0245], [0.044, 0.0245], [0.049, 0.0205], [0.049, 0.0135], [0.043, 0.0120], [0.043, 0.0]], m.sides(16))
+    m.is(bike_whole_build.STEEL, bike_whole_build.FORK)
+    for (a, side) in [(-0.016f32, 0.75f32), (-0.016f32, -0.75f32)] { m.bolt(on(x + 0.037 * side, a, 0.034), BEFORE.along(space.RIGHT, side).unit(), 0.0055) }
+    m.is(bike_whole_build.STEEL, bike_whole_build.FORK)
+    m.pair(corner, face)
+    twin(mut m)
+    // The caliper, behind the left leg, over the disc: two round chambers side by side, bolted to a bracket.
+    let hold = CALIPER
+    let t = space.turn(space.RIGHT, 0.34)
+    if m.plain == 0 { m.lay(hold.plus(v(-0.045, -0.075, -0.050)), hold.plus(v(0.045, 0.075, 0.050)), 0.0048, { p => caliper(shape.seen_from(p, hold, t)) }) } else { shape.brick(mut m.s, hold, t, v(0.027, 0.056, 0.026), 0.007, 0.9) }
+    m.is(bike_whole_build.BLACK, bike_whole_build.FORK)
+    for y in [0.0215f32, -0.0215f32] { shape.turned(mut m.s, hold.plus(t.apply(v(-0.0275, y, 0.002))), space.RIGHT.times(-1.0), [[0.0, 0.0150], [0.0035, 0.0150], [0.0050, 0.0130], [0.0040, 0.0095], [0.0040, 0.0]], m.sides(16)) }
+    m.beam(on(-x, 0.040, -0.012), hold.plus(t.apply(v(0.004, 0.048, 0.010))), 0.0075, 0.0130, 0.002)
+    m.beam(on(-x, -0.030, -0.012), hold.plus(t.apply(v(0.004, -0.046, 0.006))), 0.0075, 0.0110, 0.002)
+    m.is(bike_whole_build.BRUSHED, bike_whole_build.FORK)
+    for (y, z) in [(0.050f32, 0.010f32), (-0.049f32, 0.008f32), (0.0f32, 0.020f32)] { m.bolt(hold.plus(t.apply(v(-0.022, y, z))), space.RIGHT.times(-1.0), 0.0062) }
+    m.is(bike_whole_build.STEEL, bike_whole_build.FORK)
+    // The clear line along the leg down to the brake, held by a clamp. Its upper half turns with the bars.
+    if m.plain < 2 {
+        m.tube([holds(), on(-0.1500, 0.22, 0.012), on(-0.1530, 0.12, 0.002), on(-0.1480, 0.04, -0.022), hold.plus(v(-0.012, 0.050, 0.004))], 0.0074, 0.0074, 9, 4)
+        m.is(bike_whole_build.HOSE, bike_whole_build.FORK)
+        shape.brick(mut m.s, on(-0.127, 0.287, 0.018), leaning(), v(0.013, 0.012, 0.013), 0.003, 1.0)
+        m.is(bike_whole_build.BRUSHED, bike_whole_build.FORK)
+    }
+}
+
+/// Where the clear line comes to the leg of the fork.
+pub fn holds() -> space.V3 { on(-0.128, 0.30, 0.020) }
+const CALIPER: space.V3 = space.V3 { x: -0.084, y: 0.318, z: -0.604 }
+
+/// Seen from its own middle: outward is -x, up is y, away from the wheel is z.
+fn caliper(q: space.V3) -> f32 {
+    let one = shape.disk(q.minus(v(-0.002, 0.0215, 0.002)), space.RIGHT, 0.0215, 0.0255, 0.0040)
+    let two = shape.disk(q.minus(v(-0.002, -0.0215, 0.002)), space.RIGHT, 0.0215, 0.0255, 0.0040)
+    let back = shape.block(q.minus(v(-0.001, 0.0, 0.010)), v(0.0200, 0.0560, 0.0150), 0.0060)
+    let d = shape.melt(shape.melt(one, two, 0.006), back, 0.008)
+    // A bridge with two openings, and the gap the disc runs in.
+    let opening = shape.block(q.minus(v(0.0, 0.0, 0.027)), v(0.0100, 0.0170, 0.0120), 0.0040)
+    shape.carve(shape.carve(d, opening, 0.003), shape.block(q.minus(v(0.0140, 0.0, -0.030)), v(0.0042, 0.080, 0.0400), 0.001), 0.002)
+}
+
+/// What was just copied to the other side is made of the same as here.
+fn twin(mut m: bike_whole_build.Maker) {
+    let one = m.s.places.len() - m.stuff.len()
+    let from = m.stuff.len() - one
+    for i in 0..one { m.stuff.push(m.stuff[from + i]) }
+}
+
+/// Gold tubes, clamps, and the plate with its lamp.
+pub fn high(mut m: bike_whole_build.Maker) {
+    let (corner, face) = (m.s.places.len(), m.s.faces.len())
+    let n = m.sides(22)
+    let x = APART
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[0.300, 0.0225], [0.300, 0.0325], [0.304, 0.0340], [0.326, 0.0340], [0.332, 0.0310], [0.530, 0.0310], [0.545, 0.0290], [0.768, 0.0275]], n)
+    m.is(bike_whole_build.GOLD, bike_whole_build.STEER)
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[0.294, 0.0225], [0.294, 0.0315], [0.301, 0.0315]], n)
+    m.is(bike_whole_build.SOFT, bike_whole_build.STEER)
+    // The clamps: a thick collar with a groove, and its bolts.
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[0.548, 0.030], [0.548, 0.0395], [0.551, 0.0420], [0.570, 0.0420], [0.573, 0.0400], [0.577, 0.0400], [0.580, 0.0420], [0.599, 0.0420], [0.602, 0.0395], [0.602, 0.029]], n)
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[0.712, 0.028], [0.712, 0.0375], [0.715, 0.0395], [0.750, 0.0395], [0.753, 0.0375], [0.753, 0.027]], n)
+    shape.turned(mut m.s, on(x, 0.0, 0.0), UPWARD, [[0.768, 0.0275], [0.772, 0.0255], [0.772, 0.0160], [0.780, 0.0160], [0.780, 0.0]], n)
+    m.is(bike_whole_build.BLACK, bike_whole_build.STEER)
+    for (up, r) in [(0.560f32, 0.0065f32), (0.590f32, 0.0065f32), (0.731f32, 0.0060f32)] { m.bolt(on(x + 0.034, up, -0.027), v(0.75, -0.30, 0.58).unit(), r) }
+    m.is(bike_whole_build.STEEL, bike_whole_build.STEER)
+    m.pair(corner, face)
+    twin(mut m)
+    // The bridges between the legs, and the head of the frame between them.
+    shape.brick(mut m.s, on(0.0, 0.575, -0.022), leaning(), v(0.075, 0.021, 0.028), 0.006, 0.96)
+    shape.brick(mut m.s, on(0.0, 0.731, -0.022), leaning(), v(0.075, 0.015, 0.026), 0.005, 0.96)
+    shape.turned(mut m.s, on(0.0, 0.600, -0.045), UPWARD, [[-0.045, 0.024], [0.125, 0.024]], m.sides(14))
+    m.is(bike_whole_build.BLACK, bike_whole_build.STEER)
+    fender(mut m)
+    face_plate(mut m)
+}
+
+/// Along the middle of the fender, from its tip to behind the fork: ahead or behind, and height.
+const SPINE: [[f32; 2]; 7] = [[-0.985, 0.716], [-0.925, 0.782], [-0.830, 0.841], [-0.720, 0.879], [-0.610, 0.894], [-0.500, 0.888], [-0.395, 0.862]]
+
+/// The place `t`, from 0 to 1, on a smooth line through all of these.
+pub fn along(all: [[f32; 2]], t: f32) -> [f32; 2] {
+    let many = all.len()
+    let x = std.f32.clamp(t, 0.0, 1.0) * (many - 1).to_f32()
+    let i = std.num.min(x.to_u64(), many - 2)
+    let f = x - i.to_f32()
+    let (a, b, c, d) = (all[if i > 0 { i - 1 } else { 0 }], all[i], all[i + 1], all[std.num.min(i + 2, many - 1)])
+    [curve(a[0], b[0], c[0], d[0], f), curve(a[1], b[1], c[1], d[1], f)]
+}
+
+@inline
+fn square(a: f32) -> f32 { a * a }
+
+fn curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))) }
+
+fn fender(mut m: bike_whole_build.Maker) {
+    shape.sheet(mut m.s, m.many(20), m.many(34), 0.0042, { u, w =>
+        // `w` goes from the back to the tip, `u` across.
+        let t = 1.0 - w
+        let p = along(SPINE, t)
+        let q = along(SPINE, t + 0.02)
+        let (dz, dy) = (q[0] - p[0], q[1] - p[1])
+        let l = std.f32.max(std.f32.hypot(dz, dy), 0.00001)
+        // Wide in the middle, a round tip, narrow between the legs.
+        let tip = std.f32.sqrt(std.f32.max(1.0 - std.f32.pow(std.f32.max(1.0 - t / 0.13, 0.0), 2.2), 0.0))
+        let wide = (0.066 + 0.026 * std.f32.smoothstep(0.0, 0.45, t) - 0.030 * std.f32.smoothstep(0.58, 0.80, t)) * (0.10 + 0.90 * tip)
+        let s = (u - 0.5) * 2.0
+        let a = std.f32.abs(s)
+        // A flat top with a soft crease on each side, then the skirts.
+        let crease = std.f32.smoothstep(0.50, 0.78, a)
+        let drop = (0.006 * a * a + crease * (0.012 + 0.034 * (a - 0.50)) * (0.6 + 1.5 * std.f32.smoothstep(0.02, 0.55, t))) * tip * tip
+        v(s * wide, p[1] - drop * std.f32.abs(dz / l), p[0] + drop * dy / l)
+    })
+    m.is(bike_whole_build.BODY, bike_whole_build.STEER)
+}
+
+/// The plate before the bars. A place in it: right, up along the fork, ahead of it.
+fn plate_at(p: space.V3) -> space.V3 {
+    let q = p.minus(FOOT)
+    v(q.x, q.dot(UPWARD), q.dot(BEFORE))
+}
+
+const PLATE: [[f32; 2]; 8] = [[-0.058, 0.562], [0.058, 0.562], [0.088, 0.590], [0.111, 0.668], [0.100, 0.728], [-0.100, 0.728], [-0.111, 0.668], [-0.088, 0.590]]
+const LAMP: [[f32; 2]; 6] = [[-0.058, 0.587], [0.058, 0.587], [0.080, 0.606], [0.075, 0.644], [-0.075, 0.644], [-0.080, 0.606]]
+
+/// How far ahead of the fork the plate stands: bent back at its sides and over the bars, with an edge above the lamp.
+fn plate_deep(x: f32, up: f32) -> f32 {
+    let a = std.f32.abs(x)
+    0.092 - 1.9 * a * a * a * 6.0 - 0.10 * std.f32.max(a - 0.070, 0.0) - 0.42 * std.f32.max(up - 0.652, 0.0) - 1.6 * square(std.f32.max(0.590 - up, 0.0)) * 14.0
+}
+
+fn plate(p: space.V3) -> f32 {
+    let q = plate_at(p)
+    let d = shape.rounded(q.x, q.y, PLATE, 0.022)
+    let deep = (q.z - plate_deep(q.x, q.y)) * 0.86
+    // A shell that is deeper at its edge.
+    let body = shape.both_round(d, std.f32.abs(deep + 0.008) - 0.008, 0.005)
+    let hole = shape.rounded(q.x, q.y, LAMP, 0.016)
+    shape.carve(body, shape.both(hole, -(deep + 0.03)), 0.007)
+}
+
+fn lamp(p: space.V3) -> f32 {
+    let q = plate_at(p)
+    let d = shape.rounded(q.x, q.y, LAMP, 0.016) + 0.0012
+    let deep = (q.z - plate_deep(q.x, q.y)) * 0.86
+    shape.both_round(d, std.f32.abs(deep + 0.012) - 0.007, 0.004)
+}
+
+fn face_plate(mut m: bike_whole_build.Maker) {
+    let (low, high) = (v(-0.135, 0.845, -0.62), v(0.135, 1.055, -0.38))
+    m.lay(low, high, 0.0052, { p => plate(p) })
+    m.is(bike_whole_build.BODY, bike_whole_build.STEER)
+    m.lay(v(-0.10, 0.86, -0.61), v(0.10, 0.96, -0.44), 0.0085, { p => lamp(p) })
+    m.is(bike_whole_build.LAMP, bike_whole_build.STEER)
+    for (x, up) in [(-0.092f32, 0.712f32), (0.0f32, 0.716f32), (0.092f32, 0.712f32)] { m.bolt(on(x, up, plate_deep(x, up) + 0.001), BEFORE.along(UPWARD, 0.4).unit(), 0.0048) }
+    m.is(bike_whole_build.STEEL, bike_whole_build.STEER)
+    // What the lamp hangs in, dark.
+    shape.brick(mut m.s, on(0.0, 0.635, 0.045), leaning(), v(0.070, 0.050, 0.028), 0.012, 0.9)
+    m.is(bike_whole_build.SOFT, bike_whole_build.STEER)
+}

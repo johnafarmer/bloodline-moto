@@ -1,0 +1,124 @@
+// The tank with its window, the front wheel under its fender, the seat, and the rider's legs, as solids. Measured like bike_saddle.blood.
+namespace bike_body
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The window in the tank: its middle, the way it looks, its way up, and half its sizes.
+pub const WINDOW: space.V3 = space.V3 { x: 0.0, y: -0.041, z: 0.100 }
+pub const WINDOW_WAY: space.V3 = space.V3 { x: 0.0, y: 0.80, z: 0.60 }
+pub const WINDOW_UP: space.V3 = space.V3 { x: 0.0, y: 0.60, z: -0.80 }
+pub const WINDOW_HALF: (f32, f32) = (0.100, 0.0375)
+
+/// How far a place on the window's plane is from its rounded outline.
+fn outline(u: f32, w: f32, grow: f32) -> f32 {
+    // Narrower at the top, as painted.
+    let half = WINDOW_HALF.0 + grow - 0.10 * (w + 0.04)
+    let x = std.f32.abs(u) - half + 0.030 + grow * 0.5
+    let y = std.f32.abs(w) - WINDOW_HALF.1 - grow + 0.030 + grow * 0.5
+    std.f32.hypot(std.f32.max(x, 0.0), std.f32.max(y, 0.0)) + std.f32.min(std.f32.max(x, y), 0.0) - 0.030 - grow * 0.5
+}
+
+fn on_window(p: space.V3) -> (f32, f32, f32) {
+    let q = p.minus(WINDOW)
+    (q.x, q.dot(WINDOW_UP), q.dot(WINDOW_WAY))
+}
+
+/// The tank: one soft shape, flat around the window, with a hole for it.
+pub fn tank(p: space.V3) -> f32 {
+    let (u, w, out) = on_window(p)
+    let whole = shape.egg(p.minus(v(0.0, -0.195, 0.190)), v(0.172, 0.205, 0.255))
+    let shoulders = shape.egg(shape.mirrored(p).minus(v(0.070, -0.170, 0.150)), v(0.100, 0.105, 0.170))
+    let body = shape.carve(shape.melt(whole, shoulders, 0.05), -(out - 0.0005), 0.035)
+    shape.carve(body, std.f32.max(outline(u, w, 0.004), std.f32.abs(out) - 0.030), 0.004)
+}
+
+/// The metal frame of the window, with its screws.
+pub fn rim(p: space.V3) -> f32 {
+    let (u, w, out) = on_window(p)
+    let o = outline(u, w, 0.0065)
+    let a = std.f32.abs(o) - 0.0070
+    let b = std.f32.abs(out - 0.0022) - 0.0040
+    let r: f32 = 0.0022
+    let frame = std.f32.hypot(std.f32.max(a + r, 0.0), std.f32.max(b + r, 0.0)) + std.f32.min(std.f32.max(a + r, b + r), 0.0) - r
+    let screws: f32 = 10.0
+    for (x, y) in [(0.0f32, 0.0445f32), (0.066f32, 0.0435f32), (0.0f32, -0.0445f32), (0.060f32, -0.0445f32), (0.0985f32, 0.022f32), (0.1065f32, -0.018f32)] {
+        let s = std.f32.hypot(std.f32.abs(u) - x, w - y)
+        screws = std.f32.min(screws, std.f32.max(s - 0.0030, std.f32.abs(out - 0.0066) - 0.0010) - 0.0003)
+    }
+    shape.join(frame, screws)
+}
+
+/// The plate behind the gauge that carries the headlight. Only its upper edge shows.
+pub fn plate(p: space.V3) -> f32 {
+    let bend = p.z + 0.118 + p.x * p.x * -4.0 + (p.y + 0.02) * 0.45
+    let edge = shape.block(v(p.x, p.y + 0.092, 0.0), v(0.112 - std.f32.max(p.y + 0.05, 0.0) * 0.6, 0.088, 1.0), 0.045)
+    std.f32.max(std.f32.abs(bend) * 0.88 - 0.0032, edge)
+}
+
+/// The middle of the front wheel.
+pub const HUB: space.V3 = space.V3 { x: 0.0, y: -0.620, z: -0.690 }
+const TIRE: f32 = 0.302
+
+/// The front fender: a bent sheet over the wheel, from behind the fork to its round tip ahead, with a soft fold along each side.
+pub fn fender(mut s: shape.Skin) {
+    shape.sheet(mut s, 20, 46, 0.0040, { u, w =>
+        // 0 is straight up from the hub, more is ahead.
+        let a = -1.10 + 1.74 * w
+        let x = (u - 0.5) * 2.0
+        let tip = std.f32.sqrt(std.f32.max(1.0 - std.f32.pow(std.f32.max((w - 0.90) / 0.10, 0.0), 2.4), 0.0))
+        let half = (0.066 - std.f32.max(a - 0.15, 0.0) * 0.045 - std.f32.max(-a, 0.0) * 0.010) * (0.25 + 0.75 * tip)
+        let side = x * half
+        let fold = 0.010 * std.f32.smoothstep(0.62, 1.0, std.f32.abs(x)) * tip
+        let r = 0.425 - side * side * 3.2 - fold + std.f32.max(a - 0.2, 0.0) * 0.02
+        let (sn, cs) = std.f32.sin_cos(a)
+        HUB.plus(v(side, cs * r, -sn * r))
+    })
+}
+
+/// The knobby tire. It is made around zero, so that it can roll.
+pub fn tire(p: space.V3) -> f32 {
+    let r = std.f32.hypot(p.y, p.z)
+    let round = std.f32.hypot(r - TIRE, p.x * 0.94) - 0.0455
+    let a = std.f32.atan2(p.z, p.y) * 40.0 / std.f32.TAU
+    let row = if std.f32.abs(p.x) < 0.0175 { a } else { a + 0.5 }
+    let along = std.f32.abs(std.f32.fract(row) - 0.5) * std.f32.TAU / 40.0 * r - 0.0135
+    let across = if std.f32.abs(p.x) < 0.0175 { std.f32.abs(p.x) - 0.0125 } else { std.f32.abs(std.f32.abs(p.x) - 0.0310) - 0.0085 }
+    let knob = std.f32.max(std.f32.max(along, across), std.f32.hypot(r - TIRE, p.x * 0.94) - 0.0565)
+    shape.melt(round, knob, 0.004)
+}
+
+pub fn hub(p: space.V3) -> f32 {
+    let r = std.f32.hypot(p.y, p.z)
+    let rim_ = std.f32.max(std.f32.abs(r - 0.262) - 0.006, std.f32.abs(p.x) - 0.022)
+    shape.join(rim_, shape.disk(p, space.RIGHT, 0.030, 0.045, 0.004))
+}
+
+/// Cloth that folds around a leg: rings that wander, deeper on the inside of the bend.
+fn folds(t: f32, a: f32, deep: f32) -> f32 {
+    deep * (std.f32.sin(t * 95.0 + std.f32.sin(a * 2.0 + 0.7) * 2.6) * 0.55 + std.f32.sin(t * 61.0 - a * 1.6 + 1.3) * 0.45) * (0.55 + 0.45 * std.f32.sin(a + 2.4 + t * 9.0))
+}
+
+const KNEE_AT: space.V3 = space.V3 { x: 0.236, y: -0.118, z: 0.112 }
+const HIP: space.V3 = space.V3 { x: 0.165, y: -0.330, z: 0.560 }
+const FOOT: space.V3 = space.V3 { x: 0.215, y: -0.600, z: 0.210 }
+
+/// The rider's legs, whole: shins down to the boots, thighs, and the hips they come from.
+pub fn knee(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let thigh = shape.cone(q, KNEE_AT, HIP, 0.0760, 0.0980)
+    let shin = shape.cone(q, KNEE_AT, FOOT, 0.0680, 0.0600)
+    let hips = shape.egg(p.minus(v(0.0, -0.300, 0.665)), v(0.205, 0.130, 0.150))
+    let way = HIP.minus(KNEE_AT).unit()
+    let r = q.minus(KNEE_AT)
+    let t = r.dot(way)
+    let off = r.along(way, -t)
+    let a = std.f32.atan2(off.y, off.x)
+    (shape.melt(shape.melt(thigh, shin, 0.05), hips, 0.07) - folds(t * 0.8, a, 0.0045)) * 0.9
+}
+
+/// The front of the seat, which comes up behind the tank.
+pub fn seat(p: space.V3) -> f32 {
+    let up = std.f32.smoothstep(0.62, 0.36, p.z)
+    shape.block(p.minus(v(0.0, -0.335 + 0.045 * up, 0.570)), v(0.098 - 0.020 * up, 0.075, 0.225), 0.034)
+}

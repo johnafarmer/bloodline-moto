@@ -1,0 +1,77 @@
+// A line of letters, put together without asking for memory, and where each letter of it stands.
+namespace type
+
+/// Stands in the middle of the height of the figures, between hours, minutes and seconds.
+pub const COLON: u32 = 8758
+const LONGEST: u64 = 48
+
+@derive(Copy)
+pub struct Line {
+    pub signs: [u32; 48]
+    pub many: u64
+}
+
+pub const EMPTY: Line = Line { signs: [0; 48], many: 0 }
+
+/// What no longer fits is left out.
+pub fn Line.sign(mut l: Line, code: u32) {
+    if l.many < LONGEST {
+        l.signs[l.many] = code
+        l.many += 1
+    }
+}
+
+pub fn Line.text(mut l: Line, text: str) { for c in text.chars() { l.sign(c) } }
+
+/// A whole number with at least so many digits.
+pub fn Line.number(mut l: Line, n: u32, least: u32) {
+    let unit: u32 = 1
+    let digits: u32 = 1
+    while digits < 9 && (n / unit >= 10 || digits < least) {
+        unit *= 10
+        digits += 1
+    }
+    while unit > 0 {
+        l.sign(48 + n / unit % 10)
+        unit /= 10
+    }
+}
+
+/// How far it is from sign `i` of a line to the next, in ems. `apart` is added between any two signs.
+pub fn Sheet.advance(s: Sheet, face: u32, l: Line, i: u64, apart: f32) -> f32 {
+    let kern = if i + 1 < l.many { s.kern(face, l.signs[i], l.signs[i + 1]) + apart } else { 0.0 }
+    s.step(face, l.signs[i]) + kern
+}
+
+/// How long a line is, in ems.
+pub fn Sheet.long(s: Sheet, face: u32, l: Line, apart: f32) -> f32 {
+    let x: f32 = 0.0
+    for i in 0..l.many { x += s.advance(face, l, i, apart) }
+    x
+}
+
+/// How far to the right the ink of a sign goes between two heights, in ems from where it stands. Something small that is set beside its head can come this close.
+pub fn Sheet.reach(s: Sheet, face: u32, code: u32, low: f32, high: f32) -> f32 {
+    let i = s.find(face, code)
+    if i == NONE { return 0.0 }
+    let far: f32 = -9.0
+    for k in s.from[i.to_u64()].to_u64()..s.from[i.to_u64() + 1].to_u64() {
+        let (ax, ay, bx, by) = (s.pieces[k * 4], s.pieces[k * 4 + 1], s.pieces[k * 4 + 2], s.pieces[k * 4 + 3])
+        if std.f32.max(ay, by) < low || std.f32.min(ay, by) > high { continue }
+        // The part of this piece that lies between the two heights.
+        for y in [ay, by, low, high] {
+            let on = std.f32.clamp(std.f32.clamp(y, low, high), std.f32.min(ay, by), std.f32.max(ay, by))
+            far = std.f32.max(far, if ay == by { std.f32.max(ax, bx) } else { ax + (bx - ax) * (on - ay) / (by - ay) })
+        }
+    }
+    far
+}
+
+/// Empty room before the first sign and after the last, in ems: what a line is moved by when its ink should begin or end where something else does.
+pub fn Sheet.edges(s: Sheet, face: u32, l: Line) -> (f32, f32) {
+    if l.many == 0 { return (0.0, 0.0) }
+    let (a, b) = (l.signs[0], l.signs[l.many - 1])
+    let left = if s.place(face, a) is .Some(p) { p[0] + ROOM } else { 0.0 }
+    let right = if s.place(face, b) is .Some(p) { s.step(face, b) - (p[0] + p[2] - ROOM) } else { 0.0 }
+    (left, right)
+}

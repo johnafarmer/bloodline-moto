@@ -1,0 +1,300 @@
+// Those with the tag `native` make more sound than Blood's own test machine has room for.
+namespace ears
+
+const LONG: u64 = 9600
+
+fn quiet(long: u64) -> Vec<f32> {
+    let v = Vec.with_capacity<f32>(long)
+    for _ in 0..long { v.push(0.0) }
+    v
+}
+
+fn tell(mut e: Ears, h: Heard) {
+    let numbers = SILENCE
+    h.tell(mut numbers)
+    e.hear(numbers)
+}
+
+/// A busy moment.
+fn busy() -> Heard {
+    let h = Heard { revs: 7000.0, throttle: 0.9, gear: 3, speed: 22.0, slide: 3.0, ground: ground.GRAVEL, left: 20.0, right: 60.0, roof: 180.0, under: 1.0, sheep: 10.0, birds: 1.0, landed: 0.6 }
+    for i in 0..RIDERS { h.riders[i] = Rider { far: 8.0 + i.to_f32() * 20.0, side: 0.4, ahead: 1.0, revs: 6000.0, throttle: 0.8 } }
+    h
+}
+
+fn power(x: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for v in x { sum += v * v }
+    sum / x.len().to_f32()
+}
+
+test "the list and the names agree" {
+    let numbers = SILENCE
+    let h = Heard { revs: 4321.0, birds: 0.7, limiter: true, wren: 0.25, wind: 0.5, bleat: 0.6, beat: 0.75, boost: true, cough: true }
+    h.riders[GHOST] = Rider { far: 12.0, hidden: 0.5 }
+    h.tell(mut numbers)
+    assert OTHERS + RIDERS * EACH == WREN && BLEAT + 1 == BEAT && BEAT + 1 == SLAP && SLAP + 1 == SQUEAK
+    assert SQUEAK + 1 == BOOST && BOOST + 1 == COUGH && COUGH + 1 == NUMBERS
+    assert numbers[BOOST] == 1.0 && numbers[COUGH] == 1.0
+    assert numbers.len() == NUMBERS && numbers[WREN] == 0.25 && numbers[WIND] == 0.5 && numbers[BLEAT] == 0.6 && numbers[BEAT] == 0.75
+    assert numbers[REVS] == 4321.0 && numbers[BIRDS] == 0.7 && numbers[LIMITER] == 1.0
+    assert numbers[OTHERS + GHOST * EACH + FAR] == 12.0 && numbers[OTHERS + GHOST * EACH + HIDDEN] == 0.5
+}
+
+@tag("native")
+test "the size of a block changes nothing" {
+    let a = make(48000.0, 4)
+    let b = make(48000.0, 4)
+    tell(mut a, busy())
+    tell(mut b, busy())
+    let al = quiet(2048)
+    let ar = quiet(2048)
+    let bl = quiet(2048)
+    let br = quiet(2048)
+    a.fill(mut al, mut ar)
+    let at: u64 = 0
+    for long in [128u64, 1u64, 700u64, 31u64, 1188u64] {
+        b.fill(mut bl.items.slice_mut(at, at + long), mut br.items.slice_mut(at, at + long))
+        at += long
+    }
+    for i in 0..2048u64 { assert al[i] == bl[i] && ar[i] == br[i] }
+}
+
+test "a few samples come out the same however they are asked for" {
+    let a = make(8000.0, 4)
+    let b = make(8000.0, 4)
+    let h = Heard { speed: 20.0, landed: 1.0 }
+    tell(mut a, h)
+    tell(mut b, h)
+    let al: [f32; 48] = [0.0; 48]
+    let ar: [f32; 48] = [0.0; 48]
+    let bl: [f32; 48] = [0.0; 48]
+    let br: [f32; 48] = [0.0; 48]
+    a.fill(mut al, mut ar)
+    b.fill(mut bl[0..17], mut br[0..17])
+    b.fill(mut bl[17..48], mut br[17..48])
+    for i in 0..48 { assert al[i] == bl[i] && ar[i] == br[i] && std.f32.abs(al[i]) < 1.0 }
+}
+
+@tag("native")
+test "nothing is ever too loud or lost, whatever it is told" {
+    let e = make(44100.0, 8)
+    let l = tone.luck(2)
+    let left = quiet(160)
+    let right = quiet(160)
+    for _ in 0..50 {
+        let numbers = SILENCE
+        for i in 0..NUMBERS { numbers[i] = (l.some() - 0.3) * (if l.some() < 0.3 { 20000.0 } else { 3.0 }) }
+        if l.some() < 0.1 { numbers[REVS] = std.f32.NAN }
+        numbers[LOUD] = 1.0
+        e.hear(numbers)
+        e.fill(mut left, mut right)
+        for i in 0..160u64 { assert std.f32.abs(left[i]) < 1.0 && std.f32.abs(right[i]) < 1.0 }
+    }
+}
+
+@tag("native")
+test "loud at 0 is silence, and a list too short is no harm" {
+    let e = make(48000.0, 1)
+    let left = quiet(LONG)
+    let right = quiet(LONG)
+    e.hear([0.0, 5000.0, 1.0])
+    e.fill(mut left, mut right)
+    assert power(left) == 0.0
+    e.hear([1.0, 5000.0, 1.0])
+    e.fill(mut left, mut right)
+    e.fill(mut left, mut right)
+    assert power(left) > 0.0005
+}
+
+@tag("native")
+test "a rider on the right is louder on the right, and one far away is quieter" {
+    let near = other(0, 48000.0, 1)
+    let far = other(0, 48000.0, 1)
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    let away: f32 = 0.0
+    for i in 0..19200u32 {
+        if i % STRIDE == 0 {
+            near.look([6.0, 1.0, 0.0, 6000.0, 1.0, 0.0], 48000.0)
+            far.look([90.0, 1.0, 0.0, 6000.0, 1.0, 0.0], 48000.0)
+        }
+        let a = near.sample(48000.0)
+        let b = far.sample(48000.0)
+        l += a.left * a.left
+        r += a.right * a.right
+        away += b.right * b.right
+    }
+    assert r > l * 2.0 && r > away * 20.0 && away > 0.0
+}
+
+@tag("native")
+test "a wall gives a crack back after the way there and back" {
+    let p = place(48000.0, 1)
+    let told = SILENCE
+    told[LEFT] = 34.3
+    let first: u32 = 0
+    for i in 0..24000u32 {
+        if i % STRIDE == 0 { p.look(told, 48000.0) }
+        let b = p.sample(if i == 9600 { 1.0 } else { 0.0 })
+        if i > 9600 && first == 0 && std.f32.abs(b.left) > 0.01 {
+            first = i
+            assert std.f32.abs(b.left) > std.f32.abs(b.right) * 2.0
+        }
+    }
+    // 68.6 meters at 343 meters a second are a fifth of a second.
+    assert first >= 9600 + 9590 && first < 9600 + 9640
+}
+
+@budget(max_heap_allocs: 0)
+fn steady(mut e: Ears, numbers: [f32], mut left: [f32], mut right: [f32]) {
+    e.hear(numbers)
+    e.fill(mut left, mut right)
+}
+
+@tag("native")
+test "hearing and filling take no memory" {
+    let e = make(48000.0, 1)
+    let numbers = SILENCE
+    busy().tell(mut numbers)
+    let left = quiet(256)
+    let right = quiet(256)
+    steady(mut e, numbers, mut left, mut right)
+    assert power(left) >= 0.0
+}
+
+@tag("native")
+test "a marmot is heard once, on its side, and is quiet again" {
+    let e = make(48000.0, 4)
+    let left = quiet(LONG)
+    let right = quiet(LONG)
+    // Everything else off: the same without the whistle is taken away.
+    let f = make(48000.0, 4)
+    let fl = quiet(LONG)
+    let fr = quiet(LONG)
+    tell(mut e, Heard { whistle: 1.0, whistle_side: 1.0 })
+    tell(mut f, Heard {})
+    e.fill(mut left, mut right)
+    f.fill(mut fl, mut fr)
+    for i in 0..LONG {
+        left[i] -= fl[i]
+        right[i] -= fr[i]
+    }
+    assert power(right) > 0.00001 && power(right) > power(left) * 2.0
+}
+
+@tag("native")
+test "the card with the place claps once when it falls over, and only then" {
+    let (a, b) = (make(48000.0, 5), make(48000.0, 5))
+    let still = Heard { revs: 3000.0, gear: 2, speed: 9.0 }
+    let (left, right, more, other_) = (quiet(LONG), quiet(LONG), quiet(LONG), quiet(LONG))
+    for _ in 0..3 {
+        tell(mut a, still)
+        tell(mut b, still)
+        a.fill(mut left, mut right)
+        b.fill(mut more, mut other_)
+    }
+    tell(mut a, Heard { card: true, revs: 3000.0, gear: 2, speed: 9.0 })
+    tell(mut b, still)
+    a.fill(mut left, mut right)
+    b.fill(mut more, mut other_)
+    let (early, late): (f32, f32) = (0.0, 0.0)
+    for i in 0..2400 { early += (left[i] - more[i]) * (left[i] - more[i]) }
+    for i in 7200..9600 { late += (left[i] - more[i]) * (left[i] - more[i]) }
+    assert early > 0.05 && late < early * 0.05
+}
+
+test "the canyon wren starts high and whistles down in steps" {
+    let p = place(48000.0, 7)
+    p.birds = 1.0
+    p.wren = 1.0
+    let last: f32 = 5000.0
+    for i in 0..10u32 {
+        p.rest = 0.0
+        p.note = 0.0
+        p.sings()
+        assert p.to < p.from && (i < 3 || p.from < last)
+        last = p.from
+    }
+    assert p.notes == 0 && last < 1600.0
+}
+
+@tag("native")
+test "stone on the right, two clicks, one call and its echo from the left" {
+    let c = canyon(24000.0, 27)
+    let numbers = SILENCE
+    Heard { stones: 0.9 }.tell(mut numbers)
+    c.hear(numbers)
+    let a = c.sample()
+    assert a.right.abs() > a.left.abs() * 2.0
+    for _ in 0..24000 { c.sample() }
+    Heard { hooves: 1.0 }.tell(mut numbers)
+    c.hear(numbers)
+    let energy: [f32; 4] = [0.0; 4]
+    for i in 0..2400u64 { energy[i / 600] += c.sample().left.abs() }
+    assert energy[0] > energy[1] && energy[1] > energy[2] && energy[1] > 1.0
+    for _ in 0..24000 { c.sample() }
+    Heard { bleat: 1.0 }.tell(mut numbers)
+    c.hear(numbers)
+    let (near, echo, far): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for i in 0..32000u32 {
+        let v = c.sample()
+        if i < 4800 { near += v.left.abs() }
+        if i >= 13200 && i < 18000 {
+            echo += v.left.abs()
+            far += v.right.abs()
+        }
+    }
+    assert near > echo && echo > far && far > 1.0
+    assert c.sample().right == 0.0
+}
+
+test "a heart that struck is heard at idle and covered by the engine" {
+    let c = chest(8000.0)
+    let numbers = SILENCE
+    let loud: [f32; 2] = [0.0; 2]
+    for i in 0..2u64 {
+        numbers[REVS] = if i == 0 { 1500.0 } else { 7000.0 }
+        c.look(numbers)
+        for _ in 0..8000 { let _ = c.sample() }
+        c.strike(1.0)
+        for _ in 0..4000 { loud[i] = std.f32.max(loud[i], std.f32.abs(c.sample())) }
+    }
+    assert loud[0] > 0.05 && loud[0] < 1.0
+    assert loud[1] < loud[0] * 0.01
+}
+
+@tag("native")
+test "a pause reaches silence and rides on softly within a tenth of a second" {
+    let e = make(48000.0, 2)
+    let (left, right) = (quiet(4800), quiet(4800))
+    tell(mut e, busy())
+    e.fill(mut left, mut right)
+    assert e.loud == 1.0 && power(left) > 0.0
+    tell(mut e, Heard { loud: 0.0 })
+    e.fill(mut left, mut right)
+    assert power(left[0..128]) > 0.0 && power(left[3000..4800]) == 0.0
+    let at = e.count
+    e.fill(mut left, mut right)
+    assert at == e.count && power(left) == 0.0 && power(right) == 0.0
+    tell(mut e, Heard { loud: 0.5 })
+    e.fill(mut left[0..128], mut right[0..128])
+    assert e.loud > 0.0 && e.loud < 0.05
+    e.fill(mut left, mut right)
+    assert e.loud == 0.5 && power(left) > 0.0
+}
+
+@tag("native")
+test "the rush comes at once, tails off, coughs and falls silent" {
+    let b = boost(48000.0, 2147483647)
+    assert b.sample(0.0).left == 0.0
+    for _ in 0..960 { let _ = b.sample(1.0) }
+    assert b.pressure.y > 0.8
+    for _ in 0..960 { let _ = b.sample(0.0) }
+    assert b.pressure.y > 0.6
+    let a = b.clone()
+    b.cough = 1.0
+    assert a.sample(0.0).left != b.sample(0.0).left
+    for _ in 0..48000 { let _ = b.sample(0.0) }
+    assert b.sample(0.0).right == 0.0
+}

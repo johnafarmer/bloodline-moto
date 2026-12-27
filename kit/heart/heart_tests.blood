@@ -1,0 +1,53 @@
+namespace heart
+
+const STEP: f32 = 1.0 / 120.0
+
+/// How often it struck, and the most and least it pressed after the first second.
+fn after(rate: f32, seconds: u32) -> (u32, f32, f32) {
+    let h = Heart {}
+    let (struck, most, least): (u32, f32, f32) = (0, 0.0, 1.0)
+    for i in 0..seconds * 120 {
+        h.step(rate, STEP)
+        if h.struck { struck += 1 }
+        if i > 120 {
+            most = std.f32.max(most, h.squeeze)
+            least = std.f32.min(least, h.squeeze)
+        }
+    }
+    (struck, most, least)
+}
+
+test "it strikes as often as it is told, and lets go in between" {
+    let (struck, most, least) = after(1.2, 10)
+    assert struck == 11 || struck == 12
+    assert most > 0.6 && most <= 1.0 && least < 0.05
+}
+
+test "too fast to see it does not flicker" {
+    let (_, most, _) = after(6.0, 4)
+    assert most < 0.001
+}
+
+test "a heart that is stopped lets go, and a strike begins a beat at once" {
+    let h = Heart {}
+    for _ in 0..100 { h.step(1.5, STEP) }
+    for _ in 0..240 {
+        h.step(0.0, STEP)
+        assert !h.struck
+    }
+    assert h.squeeze < 0.001
+    h.strike()
+    h.step(1.0, STEP)
+    assert h.struck
+}
+
+test "what flows goes round and never back" {
+    let h = Heart {}
+    let was: f32 = 0.0
+    for _ in 0..60000 {
+        h.step(3.0, STEP)
+        assert h.gone >= was || was > ROUND - 0.1 && h.gone < 0.1
+        assert h.gone < ROUND
+        was = h.gone
+    }
+}

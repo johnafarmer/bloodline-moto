@@ -1,0 +1,39 @@
+// Renders a made-up ride to WAV files in out/, whole and scene by scene, so that the sound can be judged and measured. `blood run hear.main` from the root.
+namespace hear
+
+const RATE: u32 = 48000
+/// The speaker asks for this many at a time.
+const BLOCK: u64 = 128
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("out/hear")?
+    let e = ears.make(RATE.to_f32(), 7)
+    let long = (STARTS[11] * RATE.to_f32()).to_u64()
+    let left = quiet(long)
+    let right = quiet(long)
+    let numbers = ears.SILENCE
+    let r = start()
+    let told: u64 = 0
+    let began = std.perf.now_ns()
+    loop (at: u64 = 0) {
+        if at + BLOCK > long { break }
+        let time = at.to_f32() / RATE.to_f32()
+        while told.to_f32() / 60.0 <= time {
+            r.go(told.to_f32() / 60.0, 1.0 / 60.0)
+            r.now.tell(mut numbers)
+            e.hear(numbers)
+            told += 1
+        }
+        e.fill(mut left.items.slice_mut(at, at + BLOCK), mut right.items.slice_mut(at, at + BLOCK))
+        continue(at + BLOCK)
+    }
+    let took = (std.perf.now_ns() - began).to_f64() * 1.0e-9
+    std.sys.Stdio.write_out("a ride of ${STARTS[11].to_u64()} seconds took ${(took * 1000.0).to_u64()} ms\n")?
+    save("out/hear/ride.wav", left, right, RATE)?
+    for i in 0..SCENES.len() {
+        let a = (STARTS[i] * RATE.to_f32()).to_u64()
+        let b = (STARTS[i + 1] * RATE.to_f32()).to_u64()
+        save("out/hear/$i-${SCENES[i]}.wav", left.view_of()[a..b], right.view_of()[a..b], RATE)?
+    }
+    bikes()?
+}

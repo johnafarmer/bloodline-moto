@@ -1,0 +1,160 @@
+namespace bike_heart
+
+fn riding(revs: f32, throttle: f32) -> ride.Pose {
+    let r = ride.Ride.new(ground.Slope { top: 0.0, drop: 0.0 }, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 1)
+    ride.Pose { revs, throttle, ..r.pose() }
+}
+
+test "it is dark at idle and ruby at full throttle" {
+    let p = Pulse {}
+    for _ in 0..240 { p.step(riding(1500.0, 0.0)) }
+    assert p.drive < 0.01
+    for _ in 0..240 { p.step(riding(9000.0, 1.0)) }
+    assert p.drive > 0.9
+    for _ in 0..480 { p.step(riding(5000.0, 0.0)) }
+    assert p.drive < 0.05
+}
+
+test "in a fall it misses, and catches again as the rider gets up" {
+    let p = Pulse {}
+    let down = ride.Pose { phase: .Falling, phase_time: 0.1, ..riding(3000.0, 0.0) }
+    for _ in 0..60 { p.step(riding(6000.0, 1.0)) }
+    for _ in 0..100 {
+        p.step(down)
+        assert !p.heart.struck
+    }
+    p.step(riding(1500.0, 0.0))
+    assert p.heart.struck && p.spill < 0.20
+    for _ in 0..370 { p.step(riding(1500.0, 0.0)) }
+    assert p.spill == 3.0
+}
+
+test "the three numbers strike once each, whatever came before" {
+    let p = Pulse {}
+    for _ in 0..2 {
+        for i in 1..race.BEAT * 3 {
+            p.count(i)
+            assert p.heart.struck == (i == 1 || i == race.BEAT || i == 2 * race.BEAT)
+        }
+    }
+}
+
+test "the blood hangs in the air and surges on the brakes" {
+    let (air, road, slow) = (Pulse {}, Pulse {}, Pulse {})
+    let now = ride.Pose { speed: 20.0, ..riding(4200.0, 0.0) }
+    for _ in 0..60 {
+        air.step(ride.Pose { airborne: true, ..now })
+        road.step(now)
+        slow.step(ride.Pose { braking: 1.0, ..now })
+    }
+    assert air.heart.gone < 0.5 * road.heart.gone
+    assert slow.heart.gone > 2.0 * road.heart.gone
+}
+
+test "the picture keeps moving forward across the end of the count" {
+    let a = Flow { gone: heart.ROUND - 0.03 }
+    let b = Flow { gone: 0.01 }
+    assert std.f32.abs(a.mix(b, 0.5).gone - (heart.ROUND - 0.01)) < 0.0001
+}
+
+test "a gulp bends the pitch, leaves the ride alone and clears in a second and a half" {
+    let m = Mischief {}
+    let r = race.new()
+    r.phase = .Riding
+    r.time = 1200
+    let p = ride.Pose { said: ride.SAID_LAND, landing: 4.8, ..riding(6000.0, 0.8) }
+    m.step(r, 2, p, false, 280.0, 4000.0)
+    assert m.since(.Gulp) == 0.0
+    for _ in 0..76 { m.step(r, 2, p, false, 280.0, 4000.0) }
+    assert m.pitch() < 0.80 && p.revs == 6000.0
+    m.less = true
+    assert m.pitch() == 1.0 && m.since(.Gulp) > 1.5
+    m.less = false
+    for _ in 76..180 { m.step(r, 2, p, false, 280.0, 4000.0) }
+    assert m.pitch() == 1.0 && m.since(.Gulp) > 1.5
+}
+
+test "the same trick cannot repeat and even a restart waits twenty seconds" {
+    let m = Mischief {}
+    let r = race.new()
+    r.phase = .Riding
+    r.time = 1200
+    let (p, lands) = (riding(4000.0, 0.6), ride.Pose { said: ride.SAID_LAND, landing: 4.8, ..riding(4000.0, 0.6) })
+    m.step(r, 3, lands, false, 130.0, 4000.0)
+    assert m.since(.Gulp) == 0.0
+    m.age = REST - 2
+    m.step(r, 3, p, true, 2010.0, 4000.0)
+    assert m.since(.Slap) > 1.5
+    m.step(r, 3, lands, false, 2010.0, 4000.0)
+    assert m.since(.Gulp) > 1.5
+    m.step(r, 3, p, true, 2010.0, 4000.0)
+    assert m.since(.Slap) == 0.0
+    m.restart()
+    m.step(r, 3, lands, false, 130.0, 4000.0)
+    assert m.since(.Gulp) > 1.5
+}
+
+test "a hard turn on the first stretch slaps in every other race" {
+    let r = race.new()
+    r.phase = .Riding
+    r.time = 1800
+    let turn = ride.Pose { lean: 0.80, speed: 20.0, ..riding(5000.0, 0.5) }
+    let seen: u32 = 0
+    for i in 1u32..=10u32 {
+        let m = Mischief {}
+        r.begun = i
+        m.step(r, 4, turn, false, 240.0, 4000.0)
+        if m.since(.Slap) == 0.0 { seen += 1 }
+    }
+    assert seen == 4 || seen == 5
+}
+
+test "nothing happens before the start and after the finish" {
+    let r = race.new()
+    let m = Mischief {}
+    let lands = ride.Pose { said: ride.SAID_LAND, landing: 4.8, ..riding(4000.0, 0.6) }
+    r.record = true
+    for phase in [race.Phase.Waiting, race.Phase.Counting, race.Phase.Done] {
+        r.phase = phase
+        r.time = 1200
+        m.step(r, 3, lands, true, 130.0, 4000.0)
+        assert m.since(.Gulp) > 1.5 && m.since(.Slap) > 1.5
+    }
+}
+
+test "the wink waits for a straight and occurs once in ten races" {
+    let r = race.new()
+    r.phase = .Riding
+    r.time = 1800
+    let p = riding(4000.0, 0.5)
+    let seen: u32 = 0
+    for i in 1u32..=10u32 {
+        let m = Mischief {}
+        r.begun = i
+        m.step(r, 7, ride.Pose { lean: 0.50, ..p }, false, 240.0, 4000.0)
+        assert m.since(.Wink) > 1.5
+        m.step(r, 7, p, false, 240.0, 4000.0)
+        if m.since(.Wink) == 0.0 { seen += 1 }
+    }
+    assert seen == 1
+}
+
+test "the pump runs harder during boost, dips once when dry and beats when full" {
+    let (a, b) = (Pulse {}, Pulse {})
+    let pose = riding(4100.0, 0.7)
+    for _ in 0..120 {
+        a.step(pose)
+        b.step(pose, true, 0.5)
+    }
+    assert b.heart.gone > a.heart.gone && b.flow().drive > 1.5
+    b.step(pose, true, 0.0)
+    assert b.signal < 0.0 && b.cough && b.flow().drive < 0.1
+    b.cough = false
+    b.step(pose, false, 0.0)
+    assert !b.cough
+    for _ in 0..120 { b.step(pose, false, 0.7) }
+    b.step(pose, false, 1.0)
+    assert b.signal == 1.0 && b.heart.struck
+    b.step(pose, false, 1.0)
+    assert b.signal < 1.0
+}

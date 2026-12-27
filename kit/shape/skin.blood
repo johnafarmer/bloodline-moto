@@ -1,0 +1,145 @@
+// Lays a surface through a solid: a grid finds where it passes, every corner is then moved right onto it, and looks the way the solid says. Edges come out as round as
+// the solid is, and flat parts come out flat.
+namespace shape
+
+pub struct Skin {
+    pub places: Vec<space.V3>
+    pub ways: Vec<space.V3>
+    pub faces: Vec<u32>
+}
+
+pub fn Skin.new() -> Skin { Skin { places: [], ways: [], faces: [] } }
+
+const NONE: u32 = 4294967295
+const LUMP: u64 = 6
+
+/// Memory for laying skins, used again from one to the next.
+pub struct Bench {
+    field: Vec<f32>
+    corner: Vec<u32>
+}
+
+pub fn Bench.new() -> Bench { Bench { field: [], corner: [] } }
+
+/// Which way is out of a solid at a place.
+pub fn out_of(p: space.V3, e: f32, f: space.V3 -> f32 from { f }) -> space.V3 {
+    let a = f(space.v3(p.x + e, p.y - e, p.z - e))
+    let b = f(space.v3(p.x - e, p.y - e, p.z + e))
+    let c = f(space.v3(p.x - e, p.y + e, p.z - e))
+    let d = f(space.v3(p.x + e, p.y + e, p.z + e))
+    space.v3(a - b - c + d, -a - b + c + d, -a + b - c + d).unit()
+}
+
+/// The grid is only ever there for so many layers at once: the lump being filled, and the one before it.
+const LAYERS: u64 = LUMP * 2
+
+/// Adds the surface of `f` between `low` and `high` to a skin, with corners about `step` apart. Nothing is closed where the surface leaves the box.
+pub fn lay(mut s: Skin, mut b: Bench, low: space.V3, high: space.V3, step: f32, f: space.V3 -> f32 from { f }) {
+    let nx = ((high.x - low.x) / step).to_u64() + 2
+    let ny = ((high.y - low.y) / step).to_u64() + 2
+    let nz = ((high.z - low.z) / step).to_u64() + 2
+    while b.field.len() < nx * ny * LAYERS {
+        b.field.push(0.0)
+        b.corner.push(NONE)
+    }
+    let k0: u64 = 0
+    while k0 < nz {
+        let end = std.num.min(k0 + LUMP, nz)
+        fill(mut b, low, step, nx, ny, k0, end, f)
+        // The last layer waits for the one after it.
+        for k in std.num.max(k0, 1) - 1..end - 1 {
+            corners(mut s, mut b, low, step, nx, ny, k, f)
+            if k > 0 { faces(mut s, b, nx, ny, k) }
+        }
+        k0 = end
+    }
+}
+
+/// Asks the solid at every place of the layers from `from` to `to`. Lumps far from the surface are filled with one answer.
+fn fill(mut b: Bench, low: space.V3, step: f32, nx: u64, ny: u64, from: u64, to: u64, f: space.V3 -> f32 from { f }) {
+    let far = LUMP.to_f32() * step * 0.9
+    let half = LUMP.to_f32() * 0.5 - 0.5
+    for j0 in 0..(ny + LUMP - 1) / LUMP {
+        for i0 in 0..(nx + LUMP - 1) / LUMP {
+            let d = f(space.v3(low.x + (i0 * LUMP).to_f32() * step + half * step, low.y + (j0 * LUMP).to_f32() * step + half * step, low.z + from.to_f32() * step + half * step))
+            for k in from..to {
+                for j in j0 * LUMP..std.num.min((j0 + 1) * LUMP, ny) {
+                    for i in i0 * LUMP..std.num.min((i0 + 1) * LUMP, nx) {
+                        let at = i + nx * (j + ny * (k % LAYERS))
+                        b.corner[at] = NONE
+                        b.field[at] = if std.f32.abs(d) > far { d } else { f(space.v3(low.x + i.to_f32() * step, low.y + j.to_f32() * step, low.z + k.to_f32() * step)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One face across every edge of the grid that the surface passes through, for the edges that begin in layer `k`.
+fn faces(mut s: Skin, b: Bench, nx: u64, ny: u64, k: u64) {
+    let (here_, before, after) = (nx * ny * (k % LAYERS), nx * ny * ((k + LAYERS - 1) % LAYERS), nx * ny * ((k + 1) % LAYERS))
+    for j in 1..ny - 1 {
+        for i in 1..nx - 1 {
+            let cell = i + nx * j
+            let (at, under) = (here_ + cell, before + cell)
+            let here = b.field[at] < 0.0
+            if (b.field[at + 1] < 0.0) != here { face(mut s, b, under - nx, under, at, at - nx, here) }
+            if (b.field[at + nx] < 0.0) != here { face(mut s, b, under - 1, at - 1, at, under, here) }
+            if (b.field[after + cell] < 0.0) != here { face(mut s, b, at - 1 - nx, at - nx, at, at - 1, here) }
+        }
+    }
+}
+
+fn face(mut s: Skin, b: Bench, a: u64, c: u64, d: u64, e: u64, turned: bool) {
+    let (i, j, k, l) = (b.corner[a], b.corner[c], b.corner[d], b.corner[e])
+    if i == NONE || j == NONE || k == NONE || l == NONE { return }
+    if turned { for w in [i, j, k, i, k, l] { s.faces.push(w) } } else { for w in [i, k, j, i, l, k] { s.faces.push(w) } }
+}
+
+/// The corner of every cell between layer `k` and the next that the surface passes through.
+fn corners(mut s: Skin, mut b: Bench, low: space.V3, step: f32, nx: u64, ny: u64, k: u64, f: space.V3 -> f32 from { f }) {
+    let layers: [u64; 2] = [nx * ny * (k % LAYERS), nx * ny * ((k + 1) % LAYERS)]
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let at = i + nx * j
+            let sum = space.ZERO
+            let many: f32 = 0.0
+            // The twelve edges of a cell: four along each way.
+            for way in 0..3 {
+                for e in 0..4 {
+                    let (u, v) = (e & 1, e >> 1)
+                    let (x, y, z): (u64, u64, u64) = match way { 0 => (0, u, v), 1 => (u, 0, v), _ => (u, v, 0) }
+                    let one = at + x + nx * y
+                    let (p, q) = (b.field[layers[z] + one], if way == 2 { b.field[layers[1] + one] } else { b.field[layers[z] + one + if way == 0 { 1 } else { nx }] })
+                    if (p < 0.0) == (q < 0.0) { continue }
+                    let t = p / (p - q)
+                    sum = sum.plus(space.v3(x.to_f32() + if way == 0 { t } else { 0.0 }, y.to_f32() + if way == 1 { t } else { 0.0 }, z.to_f32() + if way == 2 { t } else { 0.0 }))
+                    many += 1.0
+                }
+            }
+            if many == 0.0 { continue }
+            let cell = space.v3(low.x + i.to_f32() * step, low.y + j.to_f32() * step, low.z + k.to_f32() * step)
+            let p = cell.along(sum, step / many)
+            // Onto the surface, but never far out of its cell.
+            for _ in 0..2 {
+                let d = std.f32.clamp(f(p), -step * 0.6, step * 0.6)
+                p = p.along(out_of(p, step * 0.35, f), -d)
+            }
+            b.corner[layers[0] + at] = s.places.len().to_u32()
+            s.places.push(p)
+            s.ways.push(out_of(p, step * 0.3, f))
+        }
+    }
+}
+
+/// How open a place on a surface is, 1 for all of it: solids close by take light away.
+pub fn open_at(p: space.V3, n: space.V3, reach: f32, f: space.V3 -> f32 from { f }) -> f32 {
+    let lost: f32 = 0.0
+    let much: f32 = 1.0
+    for i in 1..6 {
+        let h = reach * i.to_f32() * 0.2
+        lost += std.f32.max(h - f(p.along(n, h)), 0.0) * much / reach
+        much *= 0.72
+    }
+    std.f32.clamp(1.0 - lost * 1.15, 0.0, 1.0)
+}

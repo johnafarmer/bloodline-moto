@@ -1,0 +1,239 @@
+// The whole city at once is too big for Blood's own test machine, so these carry the tag `native`.
+namespace city
+
+fn seen(at: space.V3, yaw: f32) -> light.Seen { light.Seen { sun: dolomites.SUN, eye: at, look: space.turn(space.UP, yaw), high: 1.025, across: 1.78, time: 0.0, open: 1.0, speed: space.ZERO, spin: space.ZERO } }
+
+/// The city without a graphics card.
+fn planned() -> City {
+    let c = blank()
+    c.near = buildings(city_plan.make(dolomites.city()))
+    c.parts = []
+    for plain in 0u32..3u32 { for k in 0..KINDS { c.parts.push(Part { first: 0, count: city_district.make(k, plain).faces.len().to_u32() }) } }
+    c.first = [0 for _ in 0..KINDS * CLASSES]
+    c.count = [0 for _ in 0..KINDS * CLASSES]
+    c.size = [0 for _ in 0..c.near.len()]
+    c.each = [0 for _ in 0..MOST * EACH.to_u64()]
+    c
+}
+
+@budget(max_heap_allocs: 0)
+fn sorted(mut c: City, s: light.Seen) { sort(mut c, land_ridge.blank(), s, false) }
+
+test "from below a beam the near promenade and tall landmarks break the skyline" {
+    let t = city_plan.Tile { at: space.ZERO, turn: space.turn(space.UP, 0.0), kind: city_district.CORNICE, luck: 1, open: 1.0, near: true, twice: false, bent: (0.0, 0.0) }
+    let front = space.v3(-1100.0, 340.0, -1800.0)
+    let back = space.v3(1100.0, 340.0, -1800.0)
+    for kind in [city_district.CORNICE, city_district.CORNICE + 1, city_district.BELLS, city_district.TOWER, city_district.STEPS + 2] {
+        t.kind = kind
+        assert visible(t, front) && !visible(t, back)
+    }
+    for kind in [city_district.LOOKOUT, city_district.GREAT_TOP] {
+        t.kind = kind
+        assert visible(t, front) && visible(t, back)
+    }
+    t.kind = city_district.TOPS + 1
+    assert !visible(t, front) && visible(t, front.times(-1.0))
+}
+
+test "a street climbs in steps and leaves low roofs between its landmarks" {
+    for seed in 0u32..10u32 {
+        let last: u32 = 0
+        let quiet: u32 = 0
+        let tall: u32 = 0
+        for i in 0u32..60u32 {
+            let kind = city_quarters.skyline(seed, i, city_district.CORNICE)
+            if kind == city_district.CORNICE { quiet += 1 }
+            if kind == city_district.BELLS || kind == city_district.TOWER {
+                if tall > 0 { assert i - last >= 19 }
+                assert city_quarters.skyline(seed, i - 1, city_district.CORNICE) >= city_district.STEPS
+                assert city_quarters.skyline(seed, i + 1, city_district.CORNICE) >= city_district.STEPS
+                last = i
+                tall += 1
+            }
+        }
+        assert tall == 2 && quiet >= 25
+    }
+}
+
+@tag("native")
+test "a picture anywhere on the trail stays within its triangles, and choosing them allocates nothing" {
+    let c = planned()
+    let t = trail.make(dolomites.line())
+    let along: f32 = 0.0
+    let (least, most): (u32, u32) = (std.u32.MAX, 0)
+    while along < t.length() {
+        let p = t.at(along)
+        for turn in [-0.5f32, 0.5f32] {
+            sorted(mut c, seen(space.v3(p.x, p.y + 1.6, p.z), -(p.hx.atan2(-p.hz)) + turn))
+            let all: u32 = 0
+            for class in 0..CLASSES { for k in 0..KINDS { all += c.count[(class * KINDS + k).to_u64()] * c.parts[((std.num.max(class, 1) - 1) * KINDS + k).to_u64()].count / 3 } }
+            least = std.num.min(least, all)
+            most = std.num.max(most, all)
+        }
+        along += 200.0
+    }
+    assert least > 100000 && most < 2500000
+}
+
+/// How far the lowest corner of a district is from its ground, in meters.
+fn deep(kind: u32) -> f32 {
+    let s = city_district.make(kind, 2)
+    let most: f32 = 0.0
+    let i: u64 = 0
+    while i < s.corners.len() {
+        // Numbers of 16 bits: a sign, five bits of size and ten of the rest.
+        let h = s.corners[i] >> 16
+        if h & 32768 == 0 && h > 1024 { most = std.f32.max(most, std.f32.exp2((h >> 10).to_f32() - 15.0) * (1.0 + (h & 1023).to_f32() / 1024.0)) }
+        i += city_build.CORNER
+    }
+    most
+}
+
+@tag("native")
+test "nothing that hangs comes near the trail" {
+    let depth: Vec<f32> = [deep(k) for k in 0..KINDS]
+    let t = trail.make(dolomites.line())
+    let lowest: f32 = 1.0e9
+    for c in city_plan.make(dolomites.city()).near {
+        // Only what is overhead: the way it looks is down, or it is an edge below.
+        let hangs = c.turn.apply(space.UP).y < -0.7
+        if !hangs || c.at.y < 1700.0 { continue }
+        let n = t.find(c.at.x, c.at.z)
+        let p = t.at(n.along)
+        if std.f32.abs(p.x - c.at.x) < 75.0 && std.f32.abs(p.z - c.at.z) < 75.0 { lowest = std.f32.min(lowest, c.at.y - depth[c.kind.to_u64()] - p.y) }
+    }
+    assert lowest > 15.0 && lowest < 200.0
+}
+
+@tag("native")
+test "every district is there in three sizes, each with less in it" {
+    for k in 0..KINDS {
+        let (a, b, c) = (city_district.make(k, 0).faces.len(), city_district.make(k, 1).faces.len(), city_district.make(k, 2).faces.len())
+        assert c > 0 && c < b && b < a
+    }
+}
+
+@tag("native")
+test "houses on a wall stand upright" {
+    let least: f32 = 1.0
+    for t in city_plan.make(dolomites.city()).near {
+        let wall = t.kind >= city_district.SIDES && t.kind < city_district.UNDERS || t.kind >= city_district.GREAT && t.kind < city_district.GREAT_TOP
+        if wall { least = std.f32.min(least, t.turn.apply(space.v3(0.0, 0.0, -1.0)).y) }
+    }
+    // In a curve they lean a little.
+    assert least > 0.85
+}
+
+/// Where each pitched roof begins, and the clay or copper chosen for it.
+fn roofs(kind: u32, plain: u32) -> Vec<u32> {
+    let s = city_district.make(kind, plain)
+    let found: Vec<u32> = []
+    let i: u64 = 0
+    while i < s.corners.len() {
+        let stuff = s.corners[i + 4]
+        let material = stuff & 255
+        if (material == city_build.ROOF || material == city_build.COPPER) && s.corners[i + 3] == 0 {
+            found.push(s.corners[i])
+            found.push(s.corners[i + 1])
+            found.push(stuff)
+        }
+        i += city_build.CORNER
+    }
+    found
+}
+
+@tag("native")
+test "passing a district keeps every roof in place when its detail changes" {
+    for k in 0..KINDS {
+        let near = roofs(k, 0)
+        assert near == roofs(k, 1)
+        assert near == roofs(k, 2)
+    }
+}
+
+test "each side of a distant treetop narrows to a single point" {
+    let at = city_build.Spot { at: space.ZERO, side: space.RIGHT, up: space.UP, front: space.v3(0.0, 0.0, 1.0) }
+    for seed in [3u32, 5u32] {
+        let s = city_build.Shape.new(2)
+        s.tree(at, 6.0, seed, 1.0)
+        assert s.faces.len() == 9
+        let apex = s.faces[2].to_u64() * city_build.CORNER
+        for i in [5u64, 8u64] {
+            let tip = s.faces[i].to_u64() * city_build.CORNER
+            assert s.corners[tip] == s.corners[apex] && s.corners[tip + 1] == s.corners[apex + 1]
+        }
+    }
+}
+
+test "a distant tree stays in the grove as the rider gets closer" {
+    let at = city_build.Spot { at: space.ZERO, side: space.RIGHT, up: space.UP, front: space.v3(0.0, 0.0, 1.0) }
+    let middle: Vec<u32> = []
+    for plain in [1u32, 2u32] {
+        let s = city_build.Shape.new(plain)
+        let luck: u32 = 42
+        s.grove(at, 30.0, 30.0, 24, 8.0, mut luck, 1.0)
+        assert s.corners.len() > 0
+        // The leaf color carries the seed of the tree at every distance.
+        let i: u64 = 4
+        while i < s.corners.len() {
+            let tree = s.corners[i]
+            if plain == 1 { middle.push(tree) } else { assert middle.contains(tree) }
+            i += city_build.CORNER
+        }
+    }
+}
+
+@tag("native")
+test "a low ceiling keeps the longest spires away from the trail" {
+    let f = city_quarters.Face { which: city_quarters.UNDER, stands: false, nx: 32, nz: 5, seed: 70, shallow: true }
+    let depth: Vec<f32> = [deep(city_district.UNDERS + k) for k in 0..city_under.MANY]
+    for a in 0..f.nx {
+        for b in 0..f.nz {
+            assert f.great(a, b) is .None
+            let kind = f.one(a, b) - city_district.UNDERS
+            assert depth[kind.to_u64()] < city_district.SIZE * 0.5
+        }
+    }
+}
+
+test "each tier of niches fills one continuous block high on a pier" {
+    let pier = city_quarters.Face { which: city_quarters.SIDE, stands: true, nx: 4, nz: 24, seed: 70, shallow: false }
+    let rows: Vec<u32> = [0 for _ in 0..pier.nz]
+    for a in 0..pier.nx {
+        for b in 0..pier.nz {
+            if pier.great(a, b) is .Some((x, y, kind)) {
+                if kind == city_district.GREAT + city_walls.GATE || kind == city_district.GREAT + city_walls.GALLERY {
+                    assert x == 1 && y >= 3 && y <= 9
+                    assert a >= x && a <= x + 1 && b >= y && b <= y + 1
+                    rows[y.to_u64()] += 1
+                }
+            }
+        }
+    }
+    let count: u32 = 0
+    for n in rows {
+        assert n == 0 || n == 4
+        if n == 4 { count += 1 }
+    }
+    assert count == 2
+}
+
+@tag("native")
+test "low streets leave room for their houses below the trail and never run above it" {
+    let t = trail.make(dolomites.line())
+    let town = dolomites.city()
+    let along: f32 = 0.0
+    let clearance: f32 = std.f32.MAX
+    while along < t.length() {
+        let p = t.at(along)
+        for s in town {
+            if !s.low { continue }
+            let d = space.v3(p.x, p.y, p.z).minus(s.at)
+            if d.dot(s.along).abs() <= s.half.x + 20.0 && d.dot(s.along.cross(space.UP)).abs() <= s.half.z + 20.0 {
+                clearance = std.f32.min(clearance, d.y - s.half.y)
+            }
+        }
+        along += 2.0
+    }
+    assert clearance > city_district.SIZE && clearance < std.f32.MAX
+}

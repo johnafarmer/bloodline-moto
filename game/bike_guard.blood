@@ -1,0 +1,96 @@
+// The hand guards as the rider sees them: a pressed shell of white plastic with a rolled edge, a broad band of aluminium that carries it round the hand, and the bolts
+// that hold the two together. The right one; the left one is its mirror. Measured like bike_saddle.blood.
+namespace bike_guard
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The shell bends around the hand like a piece of a big cylinder with this middle. Places on it are told by how far along they are and how high.
+const ROUND: space.V3 = space.V3 { x: 0.378, y: 0.034, z: 0.238 }
+const FAR: f32 = 0.322
+/// Where its outline is measured from: under the band, where nobody sees that all of it comes together.
+const HEART: [f32; 2] = [0.000, -0.010]
+
+/// `lift` is toward the road.
+fn on(along: f32, y: f32, lift: f32) -> space.V3 {
+    let (s, c) = std.f32.sin_cos(along / FAR)
+    let r = FAR - y * 0.12 + lift
+    v(ROUND.x + s * r / 0.92, ROUND.y + y, ROUND.z - c * r)
+}
+
+/// Its outline: round and high over the knuckles, running out to a narrow end by the bar. Less than 0 is inside.
+fn outline(along: f32, y: f32) -> f32 {
+    let big = shape.egg(v(along - 0.038, y - 0.014, 0.0), v(0.096, 0.058, 1.0))
+    let tail = shape.cone(v(along, y, 0.0), v(-0.030, -0.006, 0.0), v(-0.122, -0.020, 0.0), 0.040, 0.011)
+    shape.melt(big, tail, 0.045)
+}
+
+/// How far the edge is from the heart, toward the angle `a`.
+fn reach(a: f32) -> f32 {
+    let (s, c) = std.f32.sin_cos(a)
+    let (low, high): (f32, f32) = (0.004, 0.20)
+    for _ in 0..13 {
+        let r = (low + high) * 0.5
+        if outline(HEART[0] + c * r, HEART[1] + s * r) < 0.0 { low = r } else { high = r }
+    }
+    low
+}
+
+/// The plastic: a shallow dish that is deepest toward the road, and a thick lip all around on the rider's side.
+pub fn shell(mut s: shape.Skin) {
+    let around: u32 = 72
+    let edge: Vec<f32> = []
+    // More places toward its two far ends.
+    let turn: Vec<f32> = [i.to_f32() * std.f32.TAU / around.to_f32() for i in 0..around + 1]
+    for a in mut turn {
+        a -= 0.42 * std.f32.sin(2.0 * a)
+        edge.push(reach(a))
+    }
+    // Seen from the rider's side.
+    shape.sheet(mut s, around, 9, 0.0034, { u, w =>
+        let at = u * around.to_f32()
+        let i = std.num.min(at.to_u64(), around.to_u64() - 1)
+        let f = at - i.to_f32()
+        let (sn, cs) = std.f32.sin_cos(std.f32.lerp(turn[i], turn[i + 1], f))
+        let part = 0.03 + 0.97 * w
+        let r = std.f32.lerp(edge[i], edge[i + 1], f) * part
+        on(HEART[0] + cs * r, HEART[1] + sn * r, 0.0085 * (1.0 - part * part * part * part))
+    })
+    let lip: Vec<space.V3> = []
+    for i in 0..turn.len() {
+        let (sn, cs) = std.f32.sin_cos(turn[i])
+        lip.push(on(HEART[0] + cs * edge[i], HEART[1] + sn * edge[i], -0.0008))
+    }
+    shape.flat_tube(mut s, lip, 0.0043, 0.0043, 1.0, v(0.0, 0.0, 1.0), 8)
+}
+
+/// Along the middle of the band: off the bar beside the lever, before the knuckles, and back to the end of the grip.
+const BAND: [space.V3; 8] = [
+    space.V3 { x: 0.232, y: 0.008, z: 0.004 }, space.V3 { x: 0.262, y: 0.017, z: -0.030 }, space.V3 { x: 0.306, y: 0.026, z: -0.060 }, space.V3 { x: 0.362, y: 0.031, z: -0.0755 },
+    space.V3 { x: 0.420, y: 0.027, z: -0.0700 }, space.V3 { x: 0.468, y: 0.017, z: -0.0440 }, space.V3 { x: 0.494, y: 0.004, z: 0.010 }, space.V3 { x: 0.496, y: -0.013, z: 0.082 },
+]
+
+pub fn band(mut s: shape.Skin) {
+    // As wide as a thumb, thin, and leaning back, so that its broad side looks up at the rider.
+    let face = v(0.40, 0.72, 0.45).unit()
+    shape.flat_tube(mut s, shape.line(BAND, 7), 0.0118, 0.0090, 0.20, face, 12)
+    // Heads with a socket, two where it is screwed to the shell and one at the bar.
+    let middle = shape.line(BAND, 8)
+    for i in [5u64, 18u64, 33u64] {
+        let out = face.flat(middle[i + 1].minus(middle[i - 1]).unit()).unit()
+        shape.turned(mut s, middle[i].along(out, 0.0022), out, [[-0.001, 0.0062], [0.0008, 0.0062], [0.0012, 0.0048], [0.0040, 0.0046], [0.0046, 0.0040], [0.0046, 0.0026], [0.0022, 0.0024], [0.0022, 0.0]], 14)
+    }
+}
+
+/// The shell and the band seen simply, for the light they take from each other.
+pub fn near_shell(p: space.V3) -> f32 {
+    let c = shape.mirrored(p).minus(ROUND)
+    std.f32.max(std.f32.abs(std.f32.hypot(c.x * 0.92, c.z) - FAR + c.y * 0.12) - 0.0020, outline(std.f32.atan2(c.x, -c.z) * FAR, c.y))
+}
+
+pub fn near_band(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let d: f32 = 1.0
+    for i in 0..BAND.len() - 1 { d = shape.join(d, shape.stick(q, BAND[i], BAND[i + 1], 0.0060)) }
+    d
+}

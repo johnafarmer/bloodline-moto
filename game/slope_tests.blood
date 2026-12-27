@@ -1,0 +1,102 @@
+// The room for another place, held against the smallest one there could be: what makes and rides a world asks for nothing that only the Dolomites have.
+namespace slope
+
+@tag("native")
+test "a plain slope is made and ridden to its finish, with nothing on it that belongs to another place" {
+    let l = works.make(place.of(.Slope))
+    let long = l.trail.length()
+    assert long > 359.0 && long < 361.0
+    assert l.trail.teeth.len() == 0 && l.trail.hops() == 1
+    // Nothing to call out but the end, no wall, and no rock or tree anywhere near.
+    assert l.trail.calls().len() == 1 && l.trail.calls()[0].what == trail.FINISH
+    for v in l.rock { assert v == 0 }
+    for v in l.loose { assert v == 0 }
+    let s: f32 = 0.0
+    while s < long {
+        let p = l.trail.at(s)
+        for side in [-60.0f32, -9.0, -4.0, 4.0, 9.0, 60.0] {
+            let g = ground.Ground.spot(l, p.x - p.hz * side, p.z + p.hx * side)
+            assert g.kind != ground.ROCK && (g.height - p.y).abs() < 14.0
+        }
+        s += 5.0
+    }
+    let r = ride.Ride.new(l, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 7)
+    let pilot = ride.Rider.new(ride.GOOD, 0.0, 7)
+    let steps: u32 = 0
+    while pilot.along < long && steps < 7200 {
+        let hands = pilot.step(l.trail, r)
+        r.step(l, hands)
+        steps += 1
+    }
+    // Under a minute, and nobody fell.
+    assert pilot.along >= long && r.falls == 0
+}
+
+@tag("native")
+test "the same number makes the same place, whatever was made before it" {
+    let a = ghost.print(works.make(place.of(.Slope)))
+    let d = ghost.print(works.make(place.of(.Dolomites)))
+    assert a == ghost.print(works.make(place.of(.Slope))) && a != d
+}
+
+@budget(max_heap_allocs: 0)
+priv fn against(l: land.Land, mut r: ride.Ride, along: f32, side: f32) -> f32 { solid.touch(l, mut r, trail.Near { along, side }) }
+
+/// A bike `side` meters right of the trail that goes on to the side, away from the middle.
+priv fn at_side(l: land.Land, along: f32, side: f32, up: f32) -> ride.Ride {
+    let p = l.trail.at(along)
+    let r = ride.Ride.new(l, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 7)
+    r.at = space.v3(p.x - p.hz * side, p.y + 0.6 + up, p.z + p.hx * side)
+    r.going = space.v3(-p.hz, 0.0, p.hx).times(if side < 0.0 { -3.0 } else { 3.0 })
+    r
+}
+
+@tag("native")
+test "solids of a place's own stop a bike beside the trail and leave the way under them free" {
+    let l = works.make(place.of(.Slope))
+    let wall = (LEANS.0 + LEANS.1) * 0.5
+    for (along, side, up, hits) in [
+        (ARCH, 0.0f32, 0.0f32, false), (ARCH, 4.8, 0.0, true), (ARCH, -4.8, 0.0, true), (ARCH + 6.0, 4.8, 0.0, false)
+        // Under what hangs over there is room, and up there is rock.
+        (wall, -4.5, 0.0, false), (wall, -6.8, 0.0, true), (wall, -2.0, 7.0, true), (wall, 6.6, 0.0, false)
+    ] {
+        let r = at_side(l, along, side, up)
+        assert (against(l, mut r, along, side) > 0.0) == hits
+    }
+    // A bike that lies slides no farther than the wall, and whoever fell off it stays on this side too.
+    let r = at_side(l, wall, -6.0, 0.0)
+    r.fall()
+    let was = r.pose()
+    let f = rider_fall.SITS
+    for _ in 0..240 {
+        r.step(l, hands.Meaning {})
+        let _ = against(l, mut r, wall, -6.0)
+        let now = r.pose()
+        f.step(was, now, l)
+        l.walls.hold(mut f)
+        was = now
+        if now.phase is .Falling { assert r.at.x > -7.1 && f.middle().x > -7.1 }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hears(l: land.Land, along: f32, side: f32) -> (f32, f32, f32, f32) {
+    let p = l.trail.at(along)
+    let at = space.v3(p.x - p.hz * side, p.y + 0.8, p.z + p.hx * side)
+    let (up, under) = l.walls.above(at)
+    (l.walls.toward(at, p.hz, -p.hx), l.walls.toward(at, -p.hz, p.hx), up, under)
+}
+
+@tag("native")
+test "an arch and a wall give sound back from where they stand, and the open slope gives none" {
+    let l = works.make(place.of(.Slope))
+    let (left, right, up, under) = hears(l, ARCH, 0.0)
+    assert (left - 5.0).abs() < 0.05 && (right - 5.0).abs() < 0.05 && (up - 5.2).abs() < 0.05 && under > 0.8
+    // One meter to the right it is nearer there.
+    assert (hears(l, ARCH, 1.0).1 - 4.0).abs() < 0.05
+    // The foot of the leaning wall is too low to be heard, but what of it hangs over the trail is.
+    let (left, right, up, under) = hears(l, (LEANS.0 + LEANS.1) * 0.5, 0.0)
+    assert left == 0.0 && right == 0.0 && up > 4.5 && up < 8.0 && under > 0.0 && under < 0.5
+    for along in [20.0f32, 85.0, 200.0, 330.0] { assert hears(l, along, 0.0) == (0.0, 0.0, 0.0, 0.0) }
+    assert body.shut(5.0, 5.0) > 0.9 && body.shut(5.0, 0.0) == 0.0 && body.shut(5.0, 30.0) == 0.0
+}

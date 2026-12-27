@@ -1,0 +1,87 @@
+// What is written while a trail is chosen: the name of each place, your best there, and how to go on. `rooms` says where all of it stands, `words` how it looks.
+namespace choose
+
+/// Where things stand while a trail is chosen. A plate fits into `title` and `trail`; letters without one stand on their lower left or right corner.
+@derive(Copy)
+pub struct Rooms {
+    pub title: words.Room
+    /// The left place and the right one.
+    pub trail: [words.Room; 2]
+    /// The foot of your best there, and of what to press.
+    pub best: [f32; 2]
+    pub next: f32
+    /// How high small letters are.
+    pub small: f32
+}
+
+/// How much smaller the plate of a place is that is not chosen.
+const LESS: f32 = 0.62
+
+/// In a square or a little wider the wheels reach both plates. Set one row below the tires.
+fn below(across: f32) -> bool { across >= 0.81 && across < 1.55 }
+fn key_size(g: title.Page) -> f32 {
+    if below(g.across) { return 0.67 * g.size }
+    // Beside the front tire the last key ends just short of the tread.
+    if g.across >= 1.55 { std.f32.min(1.0, 0.435 * g.across) } else { g.size }
+}
+fn key_room(g: title.Page) -> f32 { key_size(g) * (if below(g.across) { 0.106 } else { 0.116 }) }
+
+/// `over` is how much of the right place is chosen, `times` whether there is a best run in the left one and in the right one, `rows` how high the list of keys below is.
+pub fn rooms(across: f32, kept: [f32; 4], over: f32, times: [bool; 2], rows: f32, glass: bool) -> Rooms {
+    let g = title.page(across, title.NAME, kept)
+    let (tall, width) = (across < 1.0, g.right - g.edge)
+    let between = below(across)
+    let small: f32 = if between { std.f32.min(0.023, width * 0.025) } else if tall { 0.0175 } else if glass { 0.040 } else { 0.030 }
+    // Beside the bars of the bike where there is room for that, else above them.
+    let (bars, top) = title.bars(across)
+    let beside = (bars - g.edge - 0.012) / words.TITLE
+    // Leave room for a full turn of hose beside the plate and inside the divider.
+    let above = std.f32.min(g.top - top - 0.008, width * 0.82 / words.TITLE)
+    let high = std.f32.clamp(std.f32.max(beside, above), 0.10, 0.34)
+    let trail: [words.Room; 2] = [words.Room { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }; 2]
+    let best: [f32; 2] = [0.0; 2]
+    let most = if between { std.f32.min(0.078 * g.size, 0.066 + 0.024 * (across - 1.0)) } else { std.f32.min(0.118, width * 0.90 / words.TRAIL) }
+    // Where the list of keys reaches under the other name, that name stands above it.
+    let foot = if rows > 0.0 && width < title.NAME * g.size + most * LESS * words.TRAIL + 0.02 { rows + (if tall { small * 1.94 } else { 0.0 }) } else { 0.0 }
+    for i in 0..2u64 {
+        let on = if i == 1 { over } else { 1.0 - over }
+        let size = most * std.f32.lerp(LESS, 1.0, on)
+        // Chosen, a name rises to make room for what belongs to it, and stands clear above the other one.
+        let y = if between { g.low + rows + 0.5 * (most - size) } else { g.low + foot + (std.f32.max(rows + small * (if times[i] { 3.9 } else { 2.0 }), if tall { foot + most * LESS + 0.008 } else { 0.0 }) - foot) * on }
+        trail[i] = words.Room { x: if i == 1 { g.right - size * words.TRAIL } else { g.edge }, y, wide: size * words.TRAIL, high: size }
+        best[i] = if between { g.low + rows + most - small } else { y - small * 1.55 }
+    }
+    let chosen = if over > 0.5 { 1u64 } else { 0u64 }
+    let lift = if between && !times[chosen] { 0.5 * (most - 1.8 * small) } else { 0.0 }
+    Rooms { title: words.Room { x: g.edge, y: g.top - high, wide: high * words.TITLE, high }, trail, best, next: g.low + rows + lift, small }
+}
+
+/// `clock` counts steps since the bike was put on its stand, `best` is your best where the game is.
+pub fn write(mut k: ink.Ink, across: f32, c: Choice, clock: u32, best: u32, holds: title.Holds, kept: [f32; 4]) {
+    let g = title.page(across, title.NAME, kept)
+    let first = std.f32.smoothstep(0.3, 0.5, clock.to_f32() * STEP)
+    let keys = holds != .Glass
+    let times = [if c.left == c.here { best } else { c.other_best }, if c.right == c.here { best } else { c.other_best }]
+    let r = rooms(across, kept, c.over(), [times[0] > 0, times[1] > 0], if keys { key_room(g) } else { 0.0 }, !keys)
+    title.name(mut k, r.title.x + r.title.wide * 0.5, g.top, r.title.high, clock)
+    let w = r.small
+    let between = below(across)
+    let left = r.trail[0].x + r.trail[0].wide
+    let gap = r.trail[1].x - left
+    for i in 0..2u64 {
+        let on = if i == 1 { c.over() } else { 1.0 - c.over() }
+        let (x, part) = if between { (left + gap * 0.5, 0.5f32) } else if i == 1 { (g.right, 1.0f32) } else { (g.edge, 0.0f32) }
+        let told = std.f32.smoothstep(0.55, 1.0, on) * first
+        let at = r.trail[i]
+        words.trail(mut k, at, place.called(place.numbered(if i == 1 { c.right } else { c.left })), i == 1, on, first, clock)
+        if times[i] > 0 {
+            let l = ink.words("Your best ")
+            ink.clock(mut l, times[i])
+            words.say(mut k, l, x, r.best[i], w, told, part, if between { gap - 0.025 } else { g.right - g.edge })
+        }
+        if (i == 1) == c.right_is_chosen {
+            words.prompt(mut k, x, r.next, w * 1.12, told, holds, false, part)
+            if keys { words.keys(mut k, if between { (g.edge + g.right) * 0.5 } else { x }, g.low, key_size(g), told, holds == .Pad, part) }
+        }
+    }
+}

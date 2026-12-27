@@ -1,0 +1,52 @@
+namespace bike_hands
+
+fn posed(h: Hold) -> [bike_whole_move.Bone; 34] {
+    let all: [bike_whole_move.Bone; 34] = [bike_whole_move.STILL; 34]
+    bones(h, bike_whole_move.STILL, mut all)
+    all
+}
+
+/// Where the tip of a finger of the right hand is.
+fn tip(h: Hold, i: u64) -> space.V3 { posed(h)[FINGER.to_u64() + i * 3 + 2].apply(finger(i)[3]) }
+
+fn far(a: space.V3, b: space.V3) -> f32 { a.minus(b).long() }
+
+test "hands at rest hold the grip as they were made" {
+    let still = Hold { throttle: 0.143, ..RESTS }
+    for i in 0..FINGERS { assert far(tip(still, i), finger(i)[3]) < 0.002 }
+}
+
+test "the throttle turns the right hand and not the left one" {
+    let (off, on) = (posed(RESTS), posed(Hold { throttle: 1.0, ..RESTS }))
+    assert far(on[PALM.to_u64()].apply(WRIST), off[PALM.to_u64()].apply(WRIST)) > 0.025
+    // The wrist drops when the throttle opens.
+    assert on[PALM.to_u64()].apply(WRIST).y < off[PALM.to_u64()].apply(WRIST).y - 0.02
+    let left = (SIDE + PALM).to_u64()
+    assert far(on[left].apply(space.v3(-WRIST.x, WRIST.y, WRIST.z)), off[left].apply(space.v3(-WRIST.x, WRIST.y, WRIST.z))) < 0.0001
+}
+
+test "two fingers go out to the lever and bring it back, the others hold on" {
+    let (rest, touch, pull) = (RESTS, Hold { reach: 1.0, ..RESTS }, Hold { reach: 1.0, pull: 1.0, ..RESTS })
+    for i in 0..2 {
+        assert tip(touch, i).minus(HAND).dot(BACK) < -0.050
+        assert tip(pull, i).minus(tip(touch, i)).dot(BACK) > 0.010
+    }
+    for i in 2..4 { assert far(tip(pull, i), tip(rest, i)) < 0.001 }
+    let end = space.v3(0.449, -0.0065, -0.015)
+    assert posed(pull)[LEVER.to_u64()].apply(end).minus(end).dot(BACK) > 0.025
+}
+
+test "in a fall both hands come off the bars, and find them again" {
+    let g = ground.Slope { top: 0.0, drop: 0.0 }
+    let up = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0 }, 7).pose()
+    let h = RESTS
+    for _ in 0..40 { h.step(ride.Pose { phase: .Falling, ..up }) }
+    let all = posed(h)
+    assert far(all[PALM.to_u64()].apply(HAND), HAND) > 0.10
+    assert far(all[(SIDE + PALM).to_u64()].apply(space.v3(-HAND.x, HAND.y, HAND.z)), space.v3(-HAND.x, HAND.y, HAND.z)) > 0.10
+    // An arm still ends at its hand.
+    assert far(all[ARM.to_u64()].apply(WRIST), all[PALM.to_u64()].apply(WRIST)) < 0.001
+    assert far(all[UPPER.to_u64()].apply(ELBOW), all[ARM.to_u64()].apply(ELBOW)) < 0.001
+    for _ in 0..90 { h.step(up) }
+    assert far(posed(h)[PALM.to_u64()].apply(HAND), HAND) < 0.002
+}

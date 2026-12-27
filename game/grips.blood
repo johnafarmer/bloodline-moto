@@ -1,0 +1,154 @@
+// Two thumbs on glass hold the grips: the left one slides sideways and the bike leans with it, the right one rolls the gas up and pulls the brake down. A thumb means nothing by where it
+// lands, only by where it goes from there, so nobody has to look down. All of it is counted in steps and points of the page: the same touches give the same race.
+namespace grips
+
+const STEP: f32 = 1.0 / 120.0
+/// How far a thumb goes for all of the lean or the gas, in points: about 9 mm on a phone. And how far it may tremble before it means anything.
+pub const REACH: f32 = 56.0
+pub const REST: f32 = 4.0
+/// At full gas slide inward to boost. A small tremble cannot shut it off.
+const INWARD: f32 = 38.0
+const EASE_OFF: f32 = 12.0
+/// Down to the full brake, and the way before it.
+pub const PULL: f32 = 46.0
+pub const SLACK: f32 = 9.0
+/// Pulled down faster than this in points a second in a lean, the back wheel locks and comes round.
+const STAB: f32 = 700.0
+const STAB_LEAN: f32 = 0.22
+/// Pulling the brake anew once the bike stands, and holding it for so many steps, asks to be put back on the trail.
+const ASKS: u32 = 72
+/// What lands wider than this is a palm, in points. Browsers measure very differently, so only the plainly wide counts, and a thumb that already holds is never let go for it.
+const PALM: f32 = 110.0
+/// Not every glass says how wide. The heel of a hand lies lower than the tip of its thumb, by this much and more, and it lies still.
+const ABOVE: f32 = 30.0
+const STILL: f32 = 10.0
+
+/// One thumb: which finger it is, and the place it is measured from. That place comes along when the thumb goes farther than it needs to, so turning back always answers at once.
+@derive(Copy)
+struct Thumb {
+    id: f32 = -1.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Where it is now, and how high it was a step ago.
+    at_x: f32 = 0.0
+    at_y: f32 = 0.0
+    was_y: f32 = 0.0
+    /// The farthest it has been from where it landed.
+    went: f32 = 0.0
+}
+
+fn Thumb.on(t: Thumb) -> bool { t.id >= 0.0 }
+
+@derive(Copy)
+pub struct Grips {
+    priv left: Thumb
+    priv right: Thumb
+    priv lean: f32
+    priv gas: f32
+    priv brake: f32
+    priv boosting: bool = false
+    priv sliding: bool
+    priv stopped: u32
+    /// The brake has been let go since the bike came to stand.
+    priv eased: bool
+    /// Steps the bike has been standing on its way without a brake that holds it.
+    pub lies: u32
+    /// Steps each part has been used, so that whoever knows it is not told again.
+    pub leaned: u32
+    pub rolled: u32
+    pub braked: u32
+}
+
+pub const OPEN: Grips = Grips { left: Thumb {}, right: Thumb {}, lean: 0.0, gas: 0.0, brake: 0.0, sliding: false, stopped: 0, eased: false, lies: 0, leaned: 0, rolled: 0, braked: 0 }
+
+/// Both thumbs off, hands at rest. What was learned stays.
+pub fn Grips.rest(mut t: Grips) { t = Grips { leaned: t.leaned, rolled: t.rolled, braked: t.braked, ..OPEN } }
+
+/// What the thumbs hold now: the lean from -1 to 1, gas and brake from 0 to 1.
+pub fn Grips.holds(t: Grips) -> (f32, f32, f32) { (t.lean, t.gas, t.brake) }
+
+/// How many thumbs are on the glass.
+pub fn Grips.many(t: Grips) -> u32 { (if t.left.on() { 1 } else { 0 }) + (if t.right.on() { 1 } else { 0 }) }
+
+fn Thumb.land(mut t: Thumb, f: stage.Finger) { t = Thumb { id: f.id, x: f.x, y: f.y, at_x: f.x, at_y: f.y, was_y: f.y, went: 0.0 } }
+
+fn Thumb.follow(mut t: Thumb, f: stage.Fingers) {
+    t.was_y = t.at_y
+    for a in f.all {
+        if a.id == t.id && a.down {
+            if f.turned { t.land(a) }
+            t.at_x = a.x
+            t.at_y = a.y
+            t.went = std.f32.max(t.went, a.gone())
+            return
+        }
+    }
+    t = Thumb {}
+}
+
+/// Takes a finger that is nobody's yet, when there is no thumb here or only the heel of a hand.
+fn Thumb.takes(mut t: Thumb, a: stage.Finger) { if !t.on() || a.age == 0 && t.went < STILL && a.y < t.at_y - ABOVE { t.land(a) } }
+
+fn Grips.find(mut t: Grips, f: stage.Fingers) {
+    if t.left.on() { t.left.follow(f) }
+    if t.right.on() { t.right.follow(f) }
+    for a in f.all {
+        if a.id < 0.0 || !a.down || a.breadth > PALM || a.id == t.left.id || a.id == t.right.id { continue }
+        if a.x < f.wide * 0.5 { t.left.takes(a) } else { t.right.takes(a) }
+    }
+}
+
+/// How much of the way a thumb has gone: nothing while it trembles, fine at first, all of it at the end.
+fn far(d: f32) -> f32 {
+    let much = std.f32.clamp((std.f32.abs(d) - REST) / (REACH - REST), 0.0, 1.0)
+    std.f32.copysign(much * (0.62 + 0.38 * much), d)
+}
+
+/// The way back from that, for whoever knows how much he wants.
+pub fn reached(much: f32) -> f32 {
+    let m = std.f32.clamp(std.f32.abs(much), 0.0, 1.0)
+    if m < 0.01 { return 0.0 }
+    let part = (std.f32.sqrt(0.62 * 0.62 + 4.0 * 0.38 * m) - 0.62) / (2.0 * 0.38)
+    std.f32.copysign(REST + part * (REACH - REST), much)
+}
+
+fn toward(now: f32, goal: f32, up: f32, down: f32) -> f32 { now + std.f32.clamp(goal - now, -down * STEP, up * STEP) }
+
+/// One step. `speed` in meters a second, `rides` is false while everybody waits.
+pub fn Grips.step(mut t: Grips, f: stage.Fingers, speed: f32, rides: bool) -> hands.Meaning {
+    t.find(f)
+    let (lean, gas, brake) = (0.0f32, 0.0f32, 0.0f32)
+    if t.left.on() {
+        t.left.x = std.f32.clamp(t.left.x, t.left.at_x - REACH, t.left.at_x + REACH)
+        lean = far(t.left.at_x - t.left.x)
+    }
+    let boost = false
+    if t.right.on() {
+        t.right.y = std.f32.clamp(t.right.y, t.right.at_y - SLACK - PULL, t.right.at_y + REACH)
+        let up = t.right.y - t.right.at_y
+        // Measure from where the thumb opened the gas. Rolling straight up never spends blood.
+        if up < REACH - REST || t.right.y - t.right.was_y < REACH - REST { t.right.x = t.right.at_x }
+        t.right.x = std.f32.clamp(t.right.x, t.right.at_x, t.right.at_x + INWARD)
+        boost = t.right.x - t.right.at_x >= (if t.boosting { INWARD - EASE_OFF } else { INWARD })
+        gas = if boost { 1.0 } else { std.f32.max(far(up), 0.0) }
+        brake = std.f32.clamp((-up - SLACK) / PULL, 0.0, 1.0)
+    }
+    t.boosting = boost
+    t.sliding = if t.sliding { brake > 0.25 } else { brake > 0.05 && t.right.at_y - t.right.was_y > STAB * STEP && std.f32.abs(t.lean) > STAB_LEAN }
+    // The bike is heavy and a thumb is not: it follows within a tenth of a second, and never in a jerk.
+    t.lean = toward(t.lean, lean, 7.5, 7.5)
+    t.gas = toward(t.gas, gas, 7.0, 14.0)
+    t.brake = toward(t.brake, brake, 6.0, 14.0)
+    if std.f32.abs(t.lean) > 0.25 { t.leaned += 1 }
+    if t.gas > 0.5 { t.rolled += 1 }
+    if t.brake > 0.3 { t.braked += 1 }
+    let stands = rides && speed < 1.5
+    t.eased = stands && (t.eased || t.brake < 0.1)
+    t.stopped = if t.eased && t.brake > 0.7 { t.stopped + 1 } else { 0 }
+    t.lies = if t.eased { t.lies + 1 } else { 0 }
+    let slide: f32 = if t.sliding { 1.0 } else { 0.0 }
+    hands.Meaning {
+        throttle: t.gas * (1.0 - 0.6 * slide), front: t.brake * t.brake * (1.0 - 0.8 * slide), rear: std.f32.min(1.0, t.brake * 1.4), slide, lean: std.f32.clamp(t.lean, -1.0, 1.0),
+        boost, back: t.stopped == ASKS,
+    }
+}

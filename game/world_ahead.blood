@@ -1,0 +1,37 @@
+// What the rider sees of the way ahead past the plate and the timer on his bars. For tests: neither may ever hide it.
+namespace world
+
+/// How much of the bare earth from 6 to 30 m ahead lies behind the plate or the timer, 0 to 1.
+fn hidden(w: World) -> f32 {
+    let .Some(it) = seat(w, 1.0) else { return 0.0 }
+    let (at, turn) = bike.bars(it)
+    let eye = turn.back().apply(at.times(-1.0))
+    let look = from_saddle(w, 1.0)
+    let (all, lost): (f32, f32) = (0.0, 0.0)
+    for i in 0..13 {
+        let s = w.land[0].trail.at(w.near.along + 6.0 + i.to_f32() * 2.0)
+        for k in 0..5 {
+            let side = s.lane + s.bare * (k.to_f32() * 0.5 - 1.0)
+            let (x, z) = (s.x - s.hz * side, s.z + s.hx * side)
+            let to = space.v3(x, ground.Ground.spot(w.land[0], x, z).height, z).minus(look.at)
+            all += 1.0
+            if bike_timer.hides(eye, turn.back().apply(to)) { lost += 1.0 }
+        }
+    }
+    lost / all
+}
+
+/// How far out in the picture the card and the timer reach, sideways or down: 1 is the edge, and more is cut off.
+fn reaches(w: World) -> f32 {
+    let .Some(it) = seat(w, 1.0) else { return 0.0 }
+    let (at, turn) = bike.bars(it)
+    let s = seen(w, 1.0)
+    let up = std.f32.tan(s.high * 0.5)
+    let far: f32 = 0.0
+    for p in bike_timer.corners() {
+        let q = s.look.back().apply(at.plus(turn.apply(p)))
+        far = std.f32.max(far, std.f32.max(std.f32.abs(q.x) / s.across, -q.y) / (-q.z * up))
+    }
+    far
+}
+

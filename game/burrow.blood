@@ -1,0 +1,157 @@
+// Small things that live beside the trail: marmots that whistle and are gone, birds that burst out of the grass, and choughs that ride the wind over the ridge.
+namespace burrow
+
+/// A marmot at its hole.
+@derive(Copy)
+pub struct Marmot {
+    pub at: space.V3
+    pub heading: f32
+    /// 1 sitting up, 0 down its hole.
+    pub up: f32
+    priv seen: bool
+}
+
+/// Birds in the grass. They sit until somebody comes, and then they are in the air.
+@derive(Copy)
+pub struct Covey {
+    pub at: space.V3
+    /// The step in which they flew up, 0 while they sit.
+    pub flew: u32
+    /// Which way they go.
+    pub way: f32
+}
+
+/// How many fly up together.
+pub const EACH: u32 = 9
+pub const ROUND: u32 = 7
+
+/// A marmot whistles when somebody is this close, and is gone when he is that close.
+const WARNS: f32 = 62.0
+const HIDES: f32 = 24.0
+
+/// Where they live in a place: a mark of the course, meters after it, and meters to the right. For the choughs' circles a mark, meters to the right, how high,
+/// and how wide.
+pub struct Homes {
+    pub marmots: Vec<(u64, f32, f32)>
+    pub coveys: Vec<(u64, f32, f32)>
+    pub circles: Vec<(u64, f32, f32, f32)>
+}
+
+pub struct Burrow {
+    priv homes: Homes
+    pub lizards: Vec<Lizard>
+    pub ravens: bool = false
+    pub marmots: Vec<Marmot>
+    pub coveys: Vec<Covey>
+    pub circles: Vec<(space.V3, f32)>
+    /// How loud a marmot whistled in this step, 0 for none, and where.
+    pub whistle: f32
+    pub whistler: space.V3
+}
+
+pub fn none() -> Burrow { Burrow { lizards: [], homes: Homes { marmots: [], coveys: [], circles: [] }, marmots: [], coveys: [], circles: [], whistle: 0.0, whistler: space.ZERO } }
+
+fn spot(l: land.Land, mark: u64, after: f32, side: f32) -> (space.V3, trail.Stretch) {
+    let s = l.trail.at(l.trail.mark(mark) + after)
+    let (x, z) = (s.x - s.hz * side, s.z + s.hx * side)
+    (space.v3(x, ground.Ground.spot(l, x, z).height, z), s)
+}
+
+/// The best grass within a few steps of a place, about as far from the trail as `side` says. Answers how far to the right it is, too.
+fn home(l: land.Land, mark: u64, after: f32, side: f32) -> (space.V3, trail.Stretch, f32) {
+    let along = l.trail.mark(mark) + after
+    let s = grounds.stand(l, along - 12.0, along + 12.0, std.f32.abs(side) - 2.5)
+    (s.at, l.trail.at(s.along), s.side)
+}
+
+/// Everybody who lives there. `settle` puts them in their places.
+pub fn make(move homes: Homes) -> Burrow { Burrow { homes, ..none() } }
+
+pub fn Burrow.settle(mut b: Burrow, l: land.Land) {
+    for a in mut b.lizards { a.ran = 0 }
+    b.marmots.clear()
+    b.coveys.clear()
+    b.circles.clear()
+    for i in 0..b.homes.marmots.len() {
+        let (mark, after, side) = b.homes.marmots[i]
+        let (at, s, _) = home(l, mark, after, side)
+        b.marmots.push(Marmot { at, heading: std.f32.atan2(-s.hx, s.hz), up: 1.0, seen: false })
+    }
+    for i in 0..b.homes.coveys.len() {
+        let (mark, after, side) = b.homes.coveys[i]
+        let (at, s, out) = home(l, mark, after, side)
+        b.coveys.push(Covey { at, flew: 0, way: std.f32.atan2(s.hx, -s.hz) + (if out > 0.0 { 0.8 } else { -0.8 }) })
+    }
+    for i in 0..b.homes.circles.len() {
+        let (mark, side, high, wide) = b.homes.circles[i]
+        let (at, _) = spot(l, mark, 0.0, side)
+        let s = l.trail.at(l.trail.mark(mark))
+        b.circles.push((space.v3(at.x, std.f32.max(at.y, s.y) + high, at.z), wide))
+    }
+}
+
+/// `you` hear the whistle, and everybody startles the birds.
+pub fn Burrow.step(mut b: Burrow, comers: [flock.Comer; 6], you: u64, turn: u32) {
+    b.whistle = 0.0
+    for a in mut b.lizards {
+        if a.ran == 0 && comers[you].here && comers[you].at.minus(a.path[0]).long() < 15.0 { a.ran = turn }
+    }
+    for i in 0..b.marmots.len() {
+        let m = b.marmots[i]
+        let near: f32 = 999.0
+        for c in comers { if c.here { near = std.f32.min(near, c.at.minus(m.at).long()) } }
+        if near > 200.0 { continue }
+        if !m.seen && near < WARNS {
+            m.seen = true
+            let far = comers[you].at.minus(m.at).long()
+            if far < 120.0 {
+                b.whistle = 1.0 / (1.0 + far / 40.0)
+                b.whistler = m.at
+            }
+        }
+        // Down much faster than up again.
+        m.up = if near < HIDES { std.f32.max(0.0, m.up - 5.0 * ride.STEP) } else if near > 70.0 { std.f32.min(1.0, m.up + 0.4 * ride.STEP) } else { m.up }
+        b.marmots[i] = m
+    }
+    for i in 0..b.coveys.len() {
+        if b.coveys[i].flew > 0 { continue }
+        for c in comers { if c.here && c.at.minus(b.coveys[i].at).long() < 21.0 { b.coveys[i].flew = turn } }
+    }
+}
+
+/// A bird in the air.
+@derive(Copy)
+pub struct Bird {
+    pub at: space.V3
+    pub heading: f32
+    /// How far through a beat its wings are, in radians, and how much they beat, 0 to 1.
+    pub beat: f32
+    pub flaps: f32
+}
+
+/// Where bird `n` of a covey is, `time` seconds after it flew up. Each finds its own way.
+pub fn Covey.bird(c: Covey, n: u32, time: f32) -> Bird {
+    let luck = n * 7919 + (c.at.x * 10.0).to_i32().to_u32() % 1000
+    let (a, b, d) = (parts.next(mut luck), parts.next(mut luck), parts.next(mut luck))
+    let t = std.f32.max(0.0, time - a * 0.35)
+    let heading = c.way + (b - 0.5) * 1.6 + std.f32.sin(t * (1.0 + a) + b * 6.0) * 0.25
+    let out = ride.way_of(c.way + (b - 0.5) * 1.6)
+    let start = ride.way_of(d * 6.28).times(a * 2.5)
+    let weave = space.v3(-out.z, 0.0, out.x).times(std.f32.sin(t * 2.2 + d * 6.0) * 0.8)
+    let gone = t * (6.0 + 4.0 * d) * std.f32.min(1.0, 0.4 + t)
+    Bird { at: c.at.plus(start).plus(weave).along(out, gone).along(space.UP, 0.08 + t * (3.6 + 1.6 * a) - 0.18 * t * t), heading, beat: t * 62.0 + d * 6.0, flaps: 1.0 }
+}
+
+/// Seconds until the last of a covey is out of sight.
+pub const GONE: f32 = 9.0
+
+/// Where bird `n` of a circle is: round and round on the wind, a few beats now and then.
+pub fn chough(circle: (space.V3, f32), n: u32, time: f32) -> Bird {
+    let luck = n * 104729 + 77
+    let (a, b, d) = (parts.next(mut luck), parts.next(mut luck), parts.next(mut luck))
+    let wide = circle.1 * (0.55 + 0.6 * a)
+    let round = time * (8.0 + 3.0 * b) / wide + d * std.f32.TAU
+    let (s, c) = std.f32.sin_cos(round)
+    let high = std.f32.sin(time * (0.21 + 0.1 * a) + b * 6.0) * 5.0 + (b - 0.5) * 9.0
+    Bird { at: circle.0.plus(space.v3(c * wide, high, s * wide)), heading: ride.wrapped(std.f32.atan2(-s, -c)), beat: time * 21.0 + d * 6.0, flaps: std.f32.smoothstep(0.35, 0.8, std.f32.sin(time * (0.7 + 0.3 * b) + a * 20.0)) }
+}

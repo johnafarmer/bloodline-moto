@@ -1,0 +1,140 @@
+// The band springs from the east wall into the sun and out onto the west rim.
+namespace utah
+
+const EWE: beasts.Breed = beasts.Breed {
+    wide: 0.187, back: 0.824, belly: 0.447, long: 0.51, root: space.V3 { x: 0.0, y: 0.66, z: -0.36 },
+    poll: space.V3 { x: 0.0, y: 1.06, z: -0.602 }, neck: 0.148, nape: 0.078, head: 1.02, apart: 0.108, legs: 1.22,
+    lock: 0.0, lock_wide: 0.0, grows: 0.0185, horns: false, bell: false, wild: true, spikes: true,
+}
+const RAM: beasts.Breed = beasts.Breed {
+    wide: 0.231, back: 0.935, belly: 0.444, long: 0.565, root: space.V3 { x: 0.0, y: 0.703, z: -0.392 },
+    poll: space.V3 { x: 0.0, y: 1.116, z: -0.673 }, neck: 0.213, nape: 0.117, head: 1.18, apart: 0.122, legs: 1.55,
+    horns: true, spikes: false, ..EWE
+}
+pub const BIGHORN: [beasts.Breed; 4] = [
+    EWE, beasts.Breed { wide: 0.18, neck: 0.138, head: 0.99, back: 0.79, ..EWE }
+    beasts.Breed { wide: 0.165, long: 0.425, root: space.V3 { x: 0.0, y: 0.665, z: -0.275 }, poll: space.V3 { x: 0.0, y: 1.015, z: -0.51 }, head: 1.23, neck: 0.127, spikes: false, ..EWE }
+    RAM
+]
+
+pub fn lives() -> place.Lives {
+    place.Lives {
+        lines: [], parties: [], birds: 0.0,
+        homes: burrow.Homes { marmots: [], coveys: [], circles: [(26, -28.0, 13.0, 17.0), (45, -42.0, 20.0, 26.0), (69, -25.0, 11.0, 18.0)] }
+    }
+}
+
+const CROSSING: f32 = 2840.0
+// Meters along the trail, meters to the right, height above the middle, width and length from the center to the edge.
+// A split bed by the juniper, three steps up the face, two onlookers under the arch and a seat above the rim.
+const BEDS: [[f32; 5]; 8] = [
+    [1689.0, 4.65, 2.98, 1.37, 2.9], [1692.6, 5.85, 4.62, 1.56, 1.7],
+    [1884.0, 3.92, 1.72, 0.96, 1.55], [1886.1, 5.61, 3.63, 1.04, 1.33], [1888.7, 7.72, 5.62, 1.21, 1.8],
+    [901.0, -4.62, 2.04, 1.47, 2.18], [2083.0, 4.63, 2.42, 1.22, 2.5], [2779.0, 2.65, 9.65, 0.94, 1.42]
+]
+
+// Meters along from the crossing, side and height of the outcrop, seconds of warning at the pace of the bike, build and size.
+// The leaders leap from a spur above the other riders. The lamb stands at the lip until the rest are across.
+const BAND: [[f32; 6]; 13] = [
+    [-9.6, 6.4, 5.34, 3.44, 0.0, 1.10], [-7.8, 7.3, 6.00, 3.29, 1.0, 1.14],
+    [-6.0, 6.2, 5.40, 3.23, 0.0, 1.08], [-4.3, 7.8, 6.82, 3.15, 3.0, 1.20],
+    [-2.4, 6.5, 5.54, 2.95, 0.0, 1.05], [-0.6, 6.0, 4.96, 3.05, 2.0, 0.90],
+    [1.2, 7.3, 6.22, 2.70, 1.0, 1.15], [2.9, 6.6, 5.83, 2.60, 3.0, 1.21],
+    [4.5, 6.9, 5.54, 2.56, 0.0, 1.13], [6.2, 7.3, 6.27, 2.51, 1.0, 1.11],
+    [8.0, 6.4, 4.97, 2.49, 3.0, 1.19], [9.7, 7.0, 5.29, 2.44, 0.0, 1.08],
+    [12.3, 6.3, 4.66, 2.63, 2.0, 0.87]
+]
+
+fn bed(t: trail.Trail, b: [f32; 5]) -> space.V3 { here(t.at(b[0]), b[1], b[2]) }
+
+fn high(b: [f32; 6]) -> [f32; 5] { [CROSSING + b[0] - 1.5, b[1], b[2], 1.08, 0.90] }
+
+// Even on the falling side of the bend, clear the whole riding surface before coming down.
+fn catch_rock(b: [f32; 6]) -> [f32; 5] {
+    [CROSSING + b[0] + 1.7, -5.6 - 0.58 * (b[1] - 6.0), 0.49 + 0.21 * (b[2] - 4.6), 1.18, 0.96]
+}
+
+fn low(b: [f32; 6]) -> [f32; 5] { [CROSSING + b[0] + 6.0, -11.2, -1.6, 1.15, 0.91] }
+
+fn launch(b: [f32; 6]) -> [f32; 5] {
+    [CROSSING + b[0], 3.85, if b[4] == 3.0 { 3.12 } else { 1.78 + 0.41 * (b[2] - 4.6) }, 0.95, 0.90]
+}
+
+/// The same stone for the eye and the feet. Its cap stays level between the cracks.
+fn bench(mut m: body.Bodies, t: trail.Trail, b: [f32; 5]) {
+    let a = m.next()
+    let p = t.at(b[0])
+    let center = bed(t, b)
+    let seed = b[0].to_u32()
+    for (down, width) in [(-7.0f32, 1.37f32), (-1.1, 1.09), (-0.65, 0.96), (-0.51, 1.11), (-0.16, 1.05), (0.0, 0.92), (0.0, 0.54)] {
+        let start = m.next()
+        for i in 0..24u32 {
+            let (sn, cs) = (i.to_f32() * std.f32.TAU / 24.0).sin_cos()
+            let r = width * (1.0 + 0.17 * grain.at(cs * 2.0, sn * 2.0 + down, seed))
+            // The watch ram stands on a projecting cornice. Its foot is set well back in the wall.
+            let u = (1.3 - 0.3 * cs * cs) * cs * b[3] * r
+            let v = (1.3 - 0.3 * sn * sn) * sn * b[4] * r
+            if b[2] > 9.0 {
+                u += u.max(0.0) * 5.0 - down * 0.56
+                v *= 1.46 - down * 0.088
+            }
+            let up = down * (1.0 + 0.24 * grain.at(u, v, seed + 3))
+            m.put(center.plus(space.v3(-p.hz * u - p.hx * v, up, p.hx * u - p.hz * v)), FIN, 2.1 + up)
+        }
+        if start > a { m.join(start - 24, 24, true) }
+    }
+    m.smooth(a, 24, true)
+    m.cap(m.next() - 24, 24)
+    m.part(center, if b[2] > 9.0 { 16.0 } else { 12.0 }, false)
+}
+
+fn shelves(mut m: body.Bodies, t: trail.Trail) {
+    for b in BEDS { bench(mut m, t, b) }
+    for b in BAND {
+        bench(mut m, t, high(b))
+        bench(mut m, t, launch(b))
+        bench(mut m, t, catch_rock(b))
+        bench(mut m, t, low(b))
+    }
+}
+
+fn still(at: space.V3) -> flock.Route { flock.Route { stops: [flock.Footing { at }] } }
+
+pub fn inhabitants(l: land.Land, mut f: flock.Flock, mut c: people.Crowd, mut u: burrow.Burrow) {
+    u.ravens = true
+    for (s, side) in [(216.0f32, -1.42f32), (670.0, 1.39), (1452.5, 1.32), (1991.0, 1.44), (3714.0, 1.23)] { u.bask(l, s, side) }
+    let t = l.trail
+    let row = TOWERS[1]
+    let top = here(t.at(row[0]), row[1], row[2]).plus(space.v3(-0.41, 0.0, 0.72))
+    f.perch(still(top), 2.83, 3, 1.19)
+    f.perch(still(bed(t, BEDS[0])), -1.69, 3, 1.12)
+    f.perch(still(bed(t, BEDS[1])), -2.37, 0, 1.10)
+    f.perch(flock.Route { watches: .Some(rivals.YOU), stops: [
+        flock.Footing { at: bed(t, BEDS[2]) }, flock.Footing { at: bed(t, BEDS[3]), flight: 0.65 },
+        flock.Footing { at: bed(t, BEDS[4]), flight: 0.75 }
+    ] }, 1.15, 1, 1.13)
+    f.great = CROSSING
+    for b in BAND {
+        let a = bed(t, launch(b))
+        let z = bed(t, catch_rock(b))
+        let foot = bed(t, high(b))
+        let last = b[0] > 11.0
+        let flight: f32 = if b[4] == 3.0 { 1.38 } else if b[4] == 2.0 { 1.09 } else { 1.14 }
+        f.perch(flock.Route { stops: [
+            flock.Footing { at: foot }, flock.Footing { at: a, flight: 0.94 + 0.04 * (b[2] - 5.0) },
+            flock.Footing { at: z, flight }, flock.Footing { at: bed(t, low(b)), flight: 0.86 }
+        ], across: 2, watches: .Some(rivals.YOU), lead: b[3], hesitate: if last { 0.87 } else { 0.0 } },
+            ride.heading_of(a.minus(foot)), b[4].to_u32(), b[5])
+    }
+    f.perch(still(bed(t, BEDS[7])), -1.94, 3, 1.32)
+    let arch = bed(t, BEDS[5])
+    c.on_rock(arch.plus(space.v3(0.58, 0.0, -0.25)), 2.63, 402, false)
+    c.on_rock(arch.plus(space.v3(-0.60, 0.0, 0.35)), 2.18, 845, false)
+    let p = t.at(BEDS[6][0])
+    c.on_rock(bed(t, BEDS[6]).plus(space.v3(p.hz, 0.0, -p.hx)).along(space.UP, -0.74), ride.heading_of(space.v3(p.hz, 0.0, -p.hx)), 352, true)
+}
+
+pub fn calls(along: f32, mut h: ears.Heard) {
+    h.wren = 0.86 * (1.0 - grain.step(765.0, 894.0, along))
+    h.wind = grain.step(868.0, 952.0, along) * (0.74 + 0.24 * (along / 37.0).sin())
+}

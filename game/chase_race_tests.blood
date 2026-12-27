@@ -1,0 +1,182 @@
+namespace world
+
+/// Read the floor and the actual solids afresh at the eye, independently of the path taken to get there.
+fn safe(l: land.Land, p: space.V3, along: f32) {
+    let g = ground.Ground.spot(l, p.x, p.z)
+    assert (p.y - g.height) * g.ny >= 0.5
+    assert l.walls.clear_for_eye(p, p, 0.5).minus(p).long() < 0.001
+    let ball = ride.Solid.post(p.x, p.z, 0.5, p.y - 0.5, p.y + 0.5, 0.0)
+    if place.turf(l.place()) {
+        let (x, z) = life.square(p.x, p.z)
+        for i in x - 1..=x + 1 {
+            for j in z - 1..=z + 1 {
+                let .Some(tree) = life.standing(l, i, j) else { continue }
+                if solid.of(tree) is .Some(post) { assert ball.meets(post).is_none() }
+            }
+        }
+    }
+    let end = l.trail.length()
+    if (along - end).abs() > 25.0 { return }
+    let s = l.trail.at(end)
+    let off = (p.x - s.x) * -s.hz + (p.z - s.z) * s.hx
+    let way = (p.x - s.x) * s.hx + (p.z - s.z) * s.hz
+    if way.abs() < 0.57 {
+        let edge = s.wide * 0.5 + 0.7
+        assert (off.abs() - edge).abs() >= 0.55
+        if off.abs() < edge { assert p.y < ground.Ground.spot(l, s.x, s.z).height + 3.1 }
+    }
+}
+
+fn ride_both(where_: place.Name, flags: u32) {
+    let w = new(3, BLIND | AUTO | flags, where_)
+    w.set.view = .Far
+    while rise(mut w) < 1.0 {}
+    let near = chase.Camera {}
+    for _ in 0..44000 {
+        step(mut w)
+        near.step(w.land[0], w.near.along, w.pose, w.view.fall, w.head.look, bend(w), .Chase)
+        for c in [near, w.view.camera] {
+            let at = c.now.at
+            safe(w.land[0], at, w.near.along)
+            assert at.minus(c.was.at).long() < 0.42
+            let turn = c.now.turn.after(c.was.turn.back())
+            assert 2.0 * space.v3(turn.x, turn.y, turn.z).long() < 0.03
+        }
+        if w.race.phase is .Done && w.race.clock > 360 { break }
+    }
+    assert w.race.phase is .Done
+}
+
+@tag("native")
+test "both eyes clear the Dolomites at every step of a good ride" { ride_both(.Dolomites, 0) }
+
+@tag("native")
+test "both eyes clear the Dolomites at every step of a crude ride" { ride_both(.Dolomites, CRUDE | HELPED) }
+
+@tag("native")
+test "both eyes clear Utah at every step of a good ride" { ride_both(.Utah, 0) }
+
+@tag("native")
+test "both eyes clear Utah at every step of a crude ride" { ride_both(.Utah, CRUDE | HELPED) }
+
+fn ready_to_ride(view: settings.View) -> World {
+    let w = new(7, BLIND | AUTO, .Slope)
+    w.width = 1280
+    w.height = 720
+    w.set.view = view
+    while rise(mut w) < 1.0 {}
+    w
+}
+
+@tag("native")
+test "same race in all three views, to the last step" {
+    let a = ready_to_ride(.Saddle)
+    let b = ready_to_ride(.Chase)
+    let c = ready_to_ride(.Far)
+    for _ in 0..9000 {
+        step(mut a)
+        step(mut b)
+        step(mut c)
+        let race = print(a)
+        assert print(b) == race && print(c) == race
+        if a.race.phase is .Done { break }
+    }
+    assert a.race.phase is .Done && b.race.phase is .Done && c.race.phase is .Done
+    assert a.race.best.time == b.race.best.time && a.race.best.time == c.race.best.time
+    let at = seen(a, 1.0).eye
+    assert seen(b, 1.0).eye.minus(at).long() > 3.0
+    assert seen(c, 1.0).eye.minus(at).long() > 5.0
+}
+
+@budget(max_heap_allocs: 0)
+fn moving_view(mut w: World, steps: u32) {
+    for _ in 0..steps {
+        let before = seen(w, 1.0)
+        step(mut w)
+        let s = seen(w, 1.0)
+        if w.pose.said & ride.SAID_BACK != 0 {
+            // The eye may cross the gap only while the rider still sees the picture from before the fall ended.
+            assert w.wipe.holds() && s.eye.minus(w.pose.at).long() < 6.0
+        } else {
+            assert s.eye.minus(before.eye).long() < 0.65
+            let q = s.look.after(before.look.back())
+            assert 2.0 * space.v3(q.x, q.y, q.z).long() < 0.07
+        }
+        muster(mut w, 1.0)
+        let _ = write(mut w, 1.0, s)
+    }
+}
+
+@tag("native")
+test "V and the top button take one view per press, through the countdown, the ride and the finish" {
+    let w = ready_to_ride(.Saddle)
+    w.ink.load()
+    step(mut w)
+    assert w.race.phase is .Counting
+    w.hands.key("KeyV", true)
+    moving_view(mut w, 50)
+    assert w.set.view == .Chase && w.settles && seat(w, 1.0).is_none()
+    assert w.crew.all[0].livery == 0 && w.crew.all[0].rider
+    w.settles = false
+    w.hands.key("KeyV", false)
+    for _ in 0..400 { step(mut w) }
+    assert w.race.phase is .Riding && !w.settles
+    w.width = 390
+    w.height = 844
+    w.hands.pad[stage.PAD_Y] = 1.0
+    moving_view(mut w, 60)
+    assert w.set.view == .Far && w.settles && w.ink.plates.len() == 1
+    assert w.ink.set_on_bike().len() == 0
+    w.settles = false
+    w.hands.pad[stage.PAD_Y] = 0.0
+    for _ in 0..9000 {
+        step(mut w)
+        if w.race.phase is .Done { break }
+    }
+    assert w.race.phase is .Done && !w.settles
+    w.hands.key("KeyV", true)
+    moving_view(mut w, 50)
+    assert w.set.view == .Saddle && w.settles && seat(w, 1.0).is_some()
+    assert w.ink.set_on_bike().len() > 0
+}
+
+@tag("native")
+test "View behind the settings plates moves only the eye and ignores a button held through Resume" {
+    let w = ready_to_ride(.Saddle)
+    for _ in 0..650 { step(mut w) }
+    let race = print(w)
+    let time = w.steps
+    let at = seen(w, 1.0).eye
+    for key in ["Escape", "ArrowDown", "ArrowDown", "Enter", "ArrowDown", "ArrowDown", "ArrowLeft"] {
+        w.hands.key(key, true)
+        step(mut w)
+        w.hands.key(key, false)
+    }
+    assert w.halt.on && w.set.view == .Far && w.settles
+    assert seen(w, 1.0).eye.minus(at).long() < 0.1
+    for _ in 0..50 { step(mut w) }
+    assert seen(w, 1.0).eye.minus(at).long() > 5.0
+    assert print(w) == race && w.steps == time
+    w.hands.pad[stage.PAD_Y] = 1.0
+    for _ in 0..2 {
+        w.hands.key("Escape", true)
+        step(mut w)
+        w.hands.key("Escape", false)
+    }
+    step(mut w)
+    assert !w.halt.on && w.set.view == .Far
+}
+
+@tag("native")
+test "the chase eye stays with a fallen rider, then returns to the bike" {
+    let w = ready_to_ride(.Chase)
+    w.ink.load()
+    for _ in 0..650 { step(mut w) }
+    w.ride.fall()
+    moving_view(mut w, 80)
+    assert w.view.fall.off && w.crew.all[0].thrown.is_some()
+    assert seen(w, 1.0).eye.minus(w.view.fall.middle()).long() < 6.0
+    moving_view(mut w, 180)
+    assert !w.view.fall.off && w.crew.all[0].thrown.is_none()
+    assert seen(w, 1.0).eye.minus(w.pose.at).long() < 6.0
+}

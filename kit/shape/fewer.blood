@@ -1,0 +1,36 @@
+// Fewer faces over the corners that are there, for a card that is slow with corners. Corners close together that look the same way become one, and a face that has lost one of its three is left
+// out. Nothing new is stored but the faces.
+namespace shape
+
+/// Which small room a corner lies in: rooms are `size` wide, and corners that look another way or are of another `kind` have a room of their own.
+pub fn room(p: space.V3, n: space.V3, size: f32, kind: u32) -> u64 {
+    let way = (if n.x < 0.0 { 1u64 } else { 0u64 }) | (if n.y < 0.0 { 2u64 } else { 0u64 }) | (if n.z < 0.0 { 4u64 } else { 0u64 })
+    cell(p.x, size) | cell(p.y, size) << 10 | cell(p.z, size) << 20 | way << 30 | kind.to_u64() << 33
+}
+
+/// Up to 512 rooms to each side of the middle.
+fn cell(x: f32, size: f32) -> u64 { std.f32.clamp(std.f32.floor(x / size) + 512.0, 0.0, 1023.0).to_u64() }
+
+/// The faces that are left when all corners in one room are the first of them. `rooms` has the room of every corner.
+@overflow(wrap)
+pub fn fewer(faces: [u32], rooms: [u64]) -> Vec<u32> {
+    let wide: u64 = 16
+    while wide < rooms.len() * 2 { wide *= 2 }
+    // Who was first in a room, plus one, found by the room's number.
+    let first: Vec<u32> = [0 for _ in 0..wide]
+    let now: Vec<u32> = Vec.with_capacity<u32>(rooms.len())
+    for i in 0..rooms.len() {
+        let at = (rooms[i] * 11400714819323198485 >> 20) & (wide - 1)
+        while first[at] != 0 && rooms[(first[at] - 1).to_u64()] != rooms[i] { at = at + 1 & (wide - 1) }
+        if first[at] == 0 { first[at] = i.to_u32() + 1 }
+        now.push(first[at] - 1)
+    }
+    let left: Vec<u32> = []
+    let i: u64 = 0
+    while i < faces.len() {
+        let (a, b, c) = (now[faces[i].to_u64()], now[faces[i + 1].to_u64()], now[faces[i + 2].to_u64()])
+        if a != b && b != c && a != c { for v in [a, b, c] { left.push(v) } }
+        i += 3
+    }
+    left
+}

@@ -1,0 +1,216 @@
+// What a wheel feels on the trail: a ribbon of bare earth with a rut in it, worn turf beside it, berms, waves beaten in by brakes, gravel and loose stones.
+// Everything here is measured along the trail and across it.
+namespace surface
+
+/// The trail's own ground at one place, and how much of it there is: 1 on the trail, 0 out on the mountain, and between where one becomes the other.
+@derive(Copy)
+pub struct Cut {
+    pub high: f32
+    pub much: f32
+    pub kind: u32
+}
+
+/// How far from its edge the trail still shapes the ground.
+pub const REACH: f32 = 3.4
+
+/// Outside of the bend at `course.stand` the ground stays level for a few meters before it falls away. How wide that shelf is on the left of the trail,
+/// `after` meters past the mark.
+pub fn shelf(after: f32) -> f32 { if after < -26.0 || after > 34.0 { 0.0 } else { 3.4 * grain.step(-26.0, -14.0, after) * (1.0 - grain.step(20.0, 34.0, after)) } }
+
+/// A bump one wide each way and one high, for a distance from its middle.
+priv fn mound(d: f32) -> f32 {
+    let t = 1.0 - d * d
+    if t > 0.0 { t * t } else { 0.0 }
+}
+
+/// How far outside the bare earth a place is, in meters, and less than nothing on it.
+@derive(Copy)
+pub struct Wear {
+    pub out: f32
+    /// How far right of the middle of the earth.
+    pub off: f32
+}
+
+pub fn wear(p: trail.Stretch, along: f32, side: f32) -> Wear {
+    let off = side - p.lane - 0.09 * grain.at(along * 0.21, 0.5, 81)
+    let way: f32 = if off > 0.0 { 3.5 } else { 7.5 }
+    // Each edge is torn by itself, and grass has grown back into it here and there.
+    let torn = (0.02 + 0.10 * p.bare) * grain.at(along * 1.7, way, 83) + 0.03 * grain.at(along * 5.3, side * 3.0, 84)
+    let bite = (0.02 + 0.24 * p.bare) * grain.step(0.1, 0.6, grain.at(along * 0.9, way, 76))
+    Wear { out: off.abs() - p.bare * (1.0 + 0.22 * grain.at(along * 0.37, 0.5, 82)) - torn + bite, off }
+}
+
+/// How the ground steps down from the turf onto the earth, in meters. Hardly at all: wheels cross this edge all the time, and a real step would throw them off
+/// their line. What the eye sees of it is in the small relief of `land_paint.blood`, which only shapes light.
+pub fn step_down(out: f32) -> f32 { -0.008 * (1.0 - grain.step(-0.09, 0.04, out)) }
+
+/// How far outside the middle the rim of a bend begins: past the bare earth, and past where riders go.
+pub fn rim_from(p: trail.Stretch, along: f32) -> f32 {
+    let way: f32 = if p.bend > 0.0 { -1.0 } else { 1.0 }
+    (p.wide * 0.35).max(p.lane * way + p.bare + 0.12) + 0.10 * grain.at(along * 0.35, 0.5, 57)
+}
+
+/// The earth that wheels have thrown up outside of a bend: how high it stands. Steep toward the trail, crumbled on top, broken here and there, and running out
+/// into the grass behind.
+pub fn rim(p: trail.Stretch, along: f32, side: f32) -> f32 {
+    if p.rim < 0.01 { return 0.0 }
+    // On a narrow trail it is narrower too.
+    let x = ((if p.bend > 0.0 { -side } else { side }) - rim_from(p, along)) / (p.wide / 2.6).clamp(0.55, 1.0)
+    if x <= 0.0 || x >= 1.30 { return 0.0 }
+    let top = 0.86 + 0.22 * grain.at(along * 0.9, 0.5, 56) + 0.12 * grain.at(along * 2.7, x * 2.0, 55)
+    let whole = 0.35 + 0.65 * grain.step(-0.60, -0.25, grain.at(along * 0.22, 0.5, 54))
+    p.rim * top * whole * grain.step(0.0, 0.30, x) * (1.0 - grain.step(0.42, 1.30, x))
+}
+
+/// The two ends of a broken edge stand up a little in lumps, beside the way that wheels take. `v` is how far behind the edge a place is.
+pub fn lumps(p: trail.Stretch, v: f32, side: f32) -> f32 {
+    let x = side.abs() - (p.wide * 0.5 - 0.30).max(0.95)
+    if x <= 0.0 || x >= 1.5 || v.abs() > 1.3 { return 0.0 }
+    0.26 * mound((v + 0.45) / 0.85) * grain.step(0.0, 0.22, x) * (1.0 - grain.step(0.55, 1.5, x)) * (0.65 + 0.55 * grain.at(side * 2.1, v * 1.7, 53))
+}
+
+/// A loose stone lying on the trail: where its middle is, how far it reaches and how high it stands, all in meters, and a number of its own.
+@derive(Copy)
+pub struct Stone {
+    pub along: f32
+    pub side: f32
+    pub wide: f32
+    pub high: f32
+    pub seed: u32
+}
+
+/// Stones lie in two nets: small ones along the rim of the earth, big ones in the rock gardens. `i` and `j` are a square of the net, along and across.
+pub const SMALL: f32 = 0.5
+pub const BIG: f32 = 1.25
+
+pub fn stone_in(t: trail.Trail, p: trail.Stretch, i: i32, j: i32, big: bool) -> Option<Stone> {
+    let h = grain.hash(i, j, if big { 93 } else { 91 })
+    let net = if big { BIG } else { SMALL }
+    let luck = grain.unit(h, 0)
+    // Most squares are empty, whatever lies around them.
+    if luck > 0.5 { return .None }
+    let size = 0.20 + 0.22 * grain.unit(h, 1)
+    let along = (i.to_f32() + 0.5 + (0.5 - size) * (grain.unit(h, 2) * 2.0 - 1.0)) * net
+    let side = (j.to_f32() + 0.5 + (0.5 - size) * (grain.unit(h, 3) * 2.0 - 1.0)) * net
+    let small = 0.42 + 0.58 * grain.unit(h, 3) * grain.unit(h, 3)
+    // Under the ledges lies what has fallen from them.
+    let past = -side - p.wide * 0.5
+    let fallen = if past > 0.0 && past < 3.2 { rubble(along, t.wall.0 - along, past) } else { 0.0 }
+    if fallen <= 0.0 && side.abs() > p.wide * 0.5 + 0.5 + 1.2 * p.stony { return .None }
+    let out = (side - p.lane).abs() - p.bare
+    // They lie in heaps, not one by one.
+    let heap = grain.step(-0.15, 0.45, grain.at(along / 2.3, side / 1.7, 75))
+    let many = if big { if out > 0.30 { p.stony * heap * 0.08 } else { 0.0 } } else { 0.002 + mound((out - 0.10) / 0.6) * 0.01 + p.stony * heap * if out > 0.0 { 0.40 } else { 0.03 } }
+    many = many.max(fallen * if big { 0.46 } else { 0.48 })
+    // Nobody leaves a stone on a jump.
+    if luck >= many || t.lift(along, side) > 0.05 { return .None }
+    // What fell from the bank lies in blocks.
+    if big && fallen > 0.0 { return .Some(Stone { along, side, wide: size * net * (0.45 + 0.75 * small), high: (0.12 + 0.34 * grain.unit(h, 1)) * small, seed: h }) }
+    .Some(Stone { along, side, wide: size * net * small * if big { 0.62 } else { 0.74 }, high: if big { small * (0.10 + 0.14 * grain.unit(h, 1)) } else { 0.02 + 0.05 * small }, seed: h })
+}
+
+/// How high the ground stands because of a loose stone.
+priv fn stones(t: trail.Trail, p: trail.Stretch, along: f32, side: f32, big: bool) -> f32 {
+    let net = if big { BIG } else { SMALL }
+    let .Some(s) = stone_in(t, p, (along / net).floor().to_i32(), (side / net).floor().to_i32(), big) else { return 0.0 }
+    let d = ((along - s.along) * (along - s.along) + (side - s.side) * (side - s.side)) / (s.wide * s.wide)
+    if d >= 1.0 { 0.0 } else { s.high * ((1.0 - d) * 2.2).min(1.0) }
+}
+
+/// The trail at `along`, `side` meters right of the middle. `p` is the trail there and `y` the height of its middle.
+pub fn cut(t: trail.Trail, p: trail.Stretch, y: f32, chop: f32, along: f32, side: f32) -> Cut {
+    let half = p.wide * 0.5
+    let past = side.abs() - half
+    let far = REACH + if side < 0.0 { shelf(along - t.stand) } else { 0.0 }
+    if past > far { return Cut { high: y, much: 0.0, kind: ground.GRASS } }
+    let on = 1.0 - grain.step(-0.05, 0.35, past)
+    // The tilt goes on a little past the edge and then levels off.
+    let high = y - p.bank * side.clamp(-half - 0.6, half + 0.6) + t.lift(along, side) * (1.0 - grain.step(0.0, 2.6, past))
+    // Outside of a turn the ground is thrown up into a berm.
+    let outer = if p.bank > 0.0 { -side } else { side }
+    let up = ((outer - half * 0.25) / (half * 0.75 + 0.35)).clamp(0.0, 1.0)
+    high += p.bank.abs() * 1.9 * up * up
+    let inside = ((0.3 * half - outer) / half).clamp(0.0, 1.0) * grain.step(0.012, 0.045, p.bend.abs())
+    let rough = (p.rough + inside * 0.55).min(1.0)
+    // The earth lies a little lower than the turf, and wheels have pressed a rut into it.
+    let w = wear(p, along, side)
+    let split = along - t.fork
+    if split > -52.0 && split < 82.0 {
+        // Two low steps of bedrock on the direct line. A second rut arcs around them, clear of the fin.
+        let out = side - t.outside(along)
+        if out.abs() < w.off.abs() { w = Wear { off: out, out: out.abs() - 0.85 } }
+        high += (1.0 - grain.step(0.9, 3.9, side)) * (0.32 * mound((split + 9.0) / 7.0) + 0.28 * mound((split - 5.0) / 6.5))
+    }
+    let rut = w.off.abs() / 0.34
+    high += on * (0.030 * (1.0 - 0.7 * p.rough) + 0.05 * inside) * (0.35 * mound(rut / 1.9) - 1.35 * mound(rut)) + step_down(w.out)
+    if chop > 0.02 { high += on * chop * 0.036 * grain.wave(along / 1.85 + 0.25 * grain.at(along * 0.2, side, 80)) }
+    let thrown = rim(p, along, side)
+    let v = t.behind(along)
+    if v < 9.0 { thrown += lumps(p, v, side) }
+    high += thrown
+    let small = 0.02 * grain.at(along * 1.15, side * 1.3, 85) + 0.008 * grain.at(along * 3.1, side * 3.4, 87)
+    high += on * small * (0.7 + 0.9 * rough)
+    let kind = if past > 0.25 { ground.GRASS } else { ground.WORN }
+    if thrown > 0.05 { kind = ground.DIRT }
+    if w.out < 0.0 { kind = if grain.at(along * 0.11, side * 0.7, 2372314) + 0.35 * inside + 0.3 * chop > 0.42 { ground.GRAVEL } else { ground.DIRT } }
+    let stone = stones(t, p, along, side, false)
+    if p.stony > 0.05 || side < -half { stone = stone.max(stones(t, p, along, side, true)) }
+    if stone > 0.015 { kind = ground.ROCK }
+    Cut { high: high + stone, much: 1.0 - grain.step(far - REACH + 0.25, far, past), kind }
+}
+
+/// How long the green bank before the pale wall is, along the trail, in meters.
+pub const BANK: f32 = 190.0
+
+/// How much rock breaks out at the foot of that bank, 0 to 1, `ahead` meters before the pale wall: here a ledge, there only grass.
+pub fn foot(along: f32, ahead: f32) -> f32 {
+    if ahead <= -4.0 || ahead >= BANK { return 0.0 }
+    grain.step(-4.0, 10.0, ahead) * (1.0 - grain.step(BANK - 30.0, BANK, ahead)) * grain.step(-0.22, 0.10, grain.at(along / 7.0, 0.5, 14306631))
+}
+
+/// Rubble at the foot of the whole bank, over two to three meters: 1 in the middle of it, `past` meters left of the trail's edge.
+pub fn rubble(along: f32, ahead: f32, past: f32) -> f32 {
+    if ahead <= -4.0 || ahead >= BANK || past < 0.0 || past > 4.4 { return 0.0 }
+    // Slides have come down here and there and lie in tongues, some as far as the trail. Between 40 and 130 meters before the wall riders use the last of the
+    // trail's width, so there they end short of it.
+    let slid = grain.step(-0.40, 0.25, grain.at(along * 0.115, 4.5, 172357122) + 0.35 * grain.at(along * 0.37, 4.5, 58))
+    let clear = grain.step(28.0, 42.0, ahead) * (1.0 - grain.step(128.0, 142.0, ahead))
+    let toe = 1.5 - slid * (1.5 - 0.65 * clear)
+    grain.step(-4.0, 10.0, ahead) * (1.0 - grain.step(BANK - 30.0, BANK, ahead)) * grain.step(toe - 0.15, toe + 0.55, past) * (1.0 - grain.step(2.6, 4.4, past)) * (0.45 + 0.55 * slid)
+}
+
+/// How high the broken rock of those slides is heaped.
+pub fn pile(along: f32, past: f32, much: f32) -> f32 {
+    if much <= 0.0 { return 0.0 }
+    0.55 * much * grain.step(0.35, 1.3, past) * grain.step(-0.25, 0.55, grain.at(along * 0.8, past * 0.9, 52) + 0.4 * grain.at(along * 2.1, past * 2.3, 51))
+}
+
+/// How high those ledges stand over the land, `out` meters left of the trail's edge: two broken steps, cut into blocks. The trail draws the land down to itself,
+/// so they are lower to the eye than these numbers say.
+pub fn ledge(along: f32, out: f32, much: f32) -> f32 {
+    if much <= 0.0 || out < 0.8 || out > 5.5 { return 0.0 }
+    let face = out - 1.75 - 0.80 * grain.at(along * 0.17, 0.5, 81449227) - 0.32 * grain.at(along * 0.8, 0.5, 68)
+    let joint = 1.0 - 0.6 * mound(grain.at(along * 0.55, 2.5, 65) * 5.0)
+    let up = (face / 0.14).clamp(0.0, 1.0) * (0.72 + 0.30 * grain.at(along * 0.4, 1.5, 64)) + ((face - 0.80) / 0.16).clamp(0.0, 1.0) * 0.45
+    much * joint * up * (1.0 - grain.step(1.2, 2.8, face))
+}
+
+/// The pale wall beside the rock garden: how high it stands over the land, `out` meters left of the trail's edge, `t` of the way through its part.
+pub fn wall(along: f32, out: f32, t: f32) -> f32 {
+    if t <= 0.0 || t >= 1.0 || out < 0.5 || out > 34.0 { return 0.0 }
+    let ends = grain.step(0.0, 0.14, t) * (1.0 - grain.step(0.82, 1.0, t))
+    // It bulges and draws back, and notches cut it into blocks.
+    let face = out - 0.8 - 0.7 * grain.at(along * 0.09, 0.5, 137663987) - 0.35 * grain.at(along * 0.5, 0.5, 96)
+    let notch = 1.0 - 0.55 * mound(grain.at(along * 0.07, 7.5, 56221955) * 6.0)
+    let bands: f32 = 4.0
+    let s = (face / 0.75).clamp(0.0, bands)
+    let i = s.floor()
+    let up = (i + ((s - i) * 2.6).min(1.0)) / bands
+    8.5 * ends * notch * up * (0.86 + 0.14 * grain.at(along * 0.21, 3.5, 70785212)) * (1.0 - grain.step(5.0, 34.0, out))
+}
+
+/// How far out from the trail's edge the face of the pale wall begins to rise.
+pub fn face_from(along: f32) -> f32 { 1.15 + 0.7 * grain.at(along * 0.09, 0.5, 137663987) + 0.35 * grain.at(along * 0.5, 0.5, 96) }
+
+/// How far from its face what has fallen off the pale wall lies, in meters: in heaps and tongues, some as far as the trail. For the eye alone, no wheel feels it.
+pub fn strewn(along: f32) -> f32 { 0.40 + 1.55 * grain.step(-0.25, 0.55, grain.at(along / 7.3, 0.5, 78065322) + 0.5 * grain.at(along / 2.6, 0.5, 41)) }

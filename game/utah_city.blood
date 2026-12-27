@@ -1,0 +1,139 @@
+// The high street runs out of the pillar behind the arch. The crossing is lower, just over the bikes.
+namespace utah
+
+const EAST: space.V3 = space.V3 { x: 0.8660254, y: 0.0, z: 0.5 }
+const NORTH: space.V3 = space.V3 { x: 0.5, y: 0.0, z: -0.8660254 }
+
+fn point(u: f32, v: f32, y: f32) -> space.V3 { space.v3(-512.0, y, -2776.0).along(EAST, u).along(NORTH, v) }
+
+fn street(u: f32, v: f32, end: f32, across: bool, top: f32, high: f32, wide: f32) -> city_plan.Solid {
+    let a = point(u, v, top - high * 0.5)
+    let way = if across { EAST } else { NORTH }
+    let half = (end - (if across { u } else { v })) * 0.5
+    city_plan.Solid {
+        at: a.along(way, half), along: way, half: space.v3(half + wide * 0.5, high * 0.5, wide * 0.5)
+        close: false, unit: 1.0, stands: false, low: true
+    }
+}
+
+fn roof() -> city_plan.Solid {
+    city_plan.Solid { close: true, low: false, shallow: true, ..street(190.0, -298.0, 1920.0, true, 2255.0, 84.0, 96.0) }
+}
+
+fn block(mut m: body.Bodies, b: city_plan.Solid) {
+    let a = m.next()
+    for y in [-b.half.y, b.half.y] {
+        for (u, v) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            m.put(b.at.along(space.UP, y).along(b.along, u * b.half.x).along(b.along.cross(space.UP), v * b.half.z), TOWN, 0.0)
+        }
+    }
+    m.join(a, 4, true)
+    m.quad(a, a + 1, a + 2, a + 3)
+    m.quad(a + 4, a + 5, a + 6, a + 7)
+}
+
+fn pier(u: f32, v: f32, high: f32, wide: f32) -> city_plan.Solid {
+    city_plan.Solid {
+        at: point(u, v, high * 0.5), along: EAST, half: space.v3(wide * 0.5, high * 0.5, wide * 0.5)
+        stands: true, low: true, close: false, unit: 1.0
+    }
+}
+
+/// A quarter of a circle from the pillar's face to the underside. Each strip runs right across the street.
+fn curve(mut m: body.Bodies, foot: space.V3, way: space.V3, half: f32, reach: f32) {
+    let across = way.cross(space.UP)
+    for i in 0..=16u32 {
+        let (sn, cs) = (i.to_f32() * std.f32.HALF_PI / 16.0).sin_cos()
+        let at = foot.along(way, reach * (1.0 - cs))
+        let a = m.next()
+        for p in [at, at.along(space.UP, reach * (sn - 1.0))] {
+            for side in [-half, half] { m.put(p.along(across, side), TOWN, 0.0) }
+        }
+        if i > 0 {
+            m.quad(a - 4, a - 2, a + 2, a)
+            m.quad(a - 3, a - 1, a + 3, a + 1)
+            m.quad(a - 2, a - 1, a + 3, a + 2)
+        }
+    }
+}
+
+/// Each beam and the reach of the stone curve under its ends. The crossing has a middle pier.
+fn streets() -> Vec<(city_plan.Solid, f32)> {
+    [
+        (roof(), 0.0f32),
+        (street(0.0, 0.0, 4130.0, false, 2585.0, 140.0, 350.0), 408.0),
+        (street(0.0, -3640.0, -1410.0, false, 2176.0, 136.0, 350.0), 326.0),
+        (street(0.0, -1410.0, 0.0, false, 2176.0, 136.0, 350.0), 325.0),
+        (street(-2630.0, -1410.0, 0.0, true, 2176.0, 136.0, 350.0), 395.0),
+        (street(0.0, -3640.0, -1410.0, false, 1270.0, 122.0, 350.0), 342.0),
+        (street(0.0, -1410.0, 0.0, false, 1270.0, 122.0, 350.0), 217.0),
+        (street(0.0, 0.0, 4130.0, false, 1428.0, 143.0, 350.0), 370.0),
+        (street(0.0, -1410.0, 1335.0, true, 2176.0, 136.0, 350.0), 314.0),
+        (street(-1740.0, -3050.0, 5320.0, false, 2720.0, 150.0, 428.0), 408.0),
+        (street(-4170.0, -1840.0, 5320.0, false, 1570.0, 130.0, 380.0), 540.0),
+        (street(-4170.0, 5320.0, -1740.0, true, 1570.0, 130.0, 380.0), 435.0),
+        (street(-2630.0, -1410.0, 3140.0, false, 1270.0, 135.0, 350.0), 408.0),
+        (street(-2630.0, 3140.0, 2300.0, true, 1270.0, 135.0, 350.0), 408.0),
+        (street(2300.0, 3140.0, 6520.0, false, 1060.0, 148.0, 350.0), 420.0),
+        (street(-4600.0, 6520.0, 2300.0, true, 1060.0, 148.0, 350.0), 458.0),
+    ]
+}
+
+fn pillars() -> Vec<city_plan.Solid> {
+    [
+        pier(190.0, -298.0, 2255.0, 96.0), pier(1570.0, -298.0, 2255.0, 96.0), pier(1920.0, -298.0, 2255.0, 96.0),
+        pier(0.0, 0.0, 3890.0, 350.0),
+        pier(0.0, 4130.0, 2585.0, 350.0),
+        pier(0.0, -1410.0, 2176.0, 350.0),
+        pier(0.0, -3640.0, 2176.0, 350.0),
+        pier(-2630.0, -1410.0, 2176.0, 350.0),
+        pier(1335.0, -1410.0, 2176.0, 350.0),
+        pier(-1740.0, -3050.0, 2720.0, 428.0),
+        pier(-1740.0, 5320.0, 2720.0, 428.0),
+        pier(-4170.0, -1840.0, 1570.0, 380.0),
+        pier(-4170.0, 5320.0, 1570.0, 380.0),
+        pier(-2630.0, 3140.0, 1270.0, 350.0),
+        pier(2300.0, 3140.0, 1270.0, 350.0),
+        pier(2300.0, 6520.0, 1060.0, 350.0),
+        pier(-4600.0, 6520.0, 1060.0, 350.0),
+    ]
+}
+
+pub fn city() -> Vec<city_plan.Solid> {
+    let all: Vec<city_plan.Solid> = []
+    for (b, _) in streets() { all.push(b) }
+    for p in pillars() { all.push(p) }
+    all
+}
+
+/// The stone and its streets share these quarter circles.
+@derive(Copy)
+struct Bend {
+    foot: space.V3
+    way: space.V3
+    half: f32
+    reach: f32
+}
+
+fn bends() -> Vec<Bend> {
+    let all: Vec<Bend> = []
+    for (b, reach) in streets() {
+        if reach == 0.0 { continue }
+        for side in [-1.0f32, 1.0] {
+            let way = b.along.times(side)
+            let foot = b.at.along(way, b.half.z * 2.0 - b.half.x).along(space.UP, -b.half.y)
+            all.push(Bend { foot, way, half: b.half.z, reach })
+        }
+    }
+    for (u, side, reach) in [(238.0f32, 1.0f32, 350.0f32), (1522.0, -1.0, 290.0), (1618.0, 1.0, 86.0), (1872.0, -1.0, 86.0)] {
+        all.push(Bend { foot: point(u, -298.0, 2171.0), way: EAST.times(side), half: 48.0, reach })
+    }
+    all
+}
+
+/// The stone inside the towns closes the odd corners where unequal streets meet.
+fn town(mut m: body.Bodies) {
+    for b in city() { block(mut m, b) }
+    for b in bends() { curve(mut m, b.foot, b.way, b.half, b.reach) }
+    m.part(point(0.0, 0.0, 1300.0), 9500.0, false)
+}

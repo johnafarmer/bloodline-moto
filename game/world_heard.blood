@@ -1,0 +1,89 @@
+// What there is to hear, from what the bike does and where it is.
+namespace world
+
+/// As the list the ears read. What happened since the last list is told once.
+pub fn heard(mut w: World) -> [f32; 70] {
+    let numbers = ears.SILENCE
+    let p = w.pose
+    let rub = std.f32.max(if p.front.touching { std.f32.abs(p.front.rub_side) } else { 0.0 }, if p.rear.touching { std.f32.abs(p.rear.rub_side) } else { 0.0 })
+    let (sn, cs) = std.f32.sin_cos(p.heading)
+    let h = ears.Heard {
+        loud: if w.halt.on { 0.0 } else { w.set.sound.to_f32() / settings.LOUDEST.to_f32() },
+        revs: p.revs * w.fun.pitch(), throttle: p.throttle, gear: p.gear, shifting: p.shifting, limiter: p.limited, spin: std.f32.clamp(p.wheelspin / 12.0, 0.0, 1.0), speed: p.speed,
+        slide: rub, ground: p.rear.kind, air: p.airborne, landed: w.landed, crashed: w.crashed, fork: std.f32.abs(p.front.travel - w.posed.front.travel) / STEP,
+        left: wall(w, -cs, -sn), right: wall(w, cs, sn), birds: w.birds,
+    }
+    let (up, under) = city_plan.above(w.roofs, p.at)
+    h.roof = up
+    h.under = under
+    if w.land.len() > 0 {
+        shut_in(w, mut h, space.v3(cs, 0.0, sn))
+        place.calls(w.land[0].place(), w.near.along, mut h)
+    }
+    let (far, where_) = w.flock.nearest(p.at)
+    h.sheep = far
+    h.sheep_side = side_of(w, where_)
+    h.whistle = w.whistle
+    h.whistle_side = side_of(w, w.whistler)
+    w.whistle = 0.0
+    h.stones = w.stones
+    h.hooves = w.hooves
+    h.bleat = w.bleat
+    w.stones = 0.0
+    w.hooves = 0.0
+    w.bleat = 0.0
+    h.card = w.clapped
+    h.beat = w.beaten
+    h.boost = w.ride.boost.on
+    h.cough = w.pulse.cough
+    w.pulse.cough = false
+    w.beaten = 0.0
+    w.clapped = false
+    if !(w.race.phase is .Waiting) {
+        for i in 0..w.pack.all.len() {
+            let r = w.pack.all[i].pose
+            h.riders[i] = afar(w, r.at, r.revs, r.throttle)
+        }
+        if shade_of(w, 1.0) is .Some(g) { h.riders[ears.GHOST] = afar(w, g.at, g.revs, g.throttle) }
+    }
+    w.landed = 0.0
+    w.crashed = 0.0
+    w.wipe.tell(mut h)
+    h.tell(mut numbers)
+    numbers
+}
+
+/// The solids of the place's own give sound back as well: whichever wall is nearer, whatever hangs lower, and the hollow between two walls.
+fn shut_in(w: World, mut h: ears.Heard, right: space.V3) {
+    let walls = w.land[0].walls
+    let (a, b) = (walls.toward(w.pose.at, -right.x, -right.z), walls.toward(w.pose.at, right.x, right.z))
+    if a > 0.0 && (h.left <= 0.0 || a < h.left) { h.left = a }
+    if b > 0.0 && (h.right <= 0.0 || b < h.right) { h.right = b }
+    let (up, under) = walls.above(w.pose.at)
+    if up > 0.0 && (h.roof <= 0.0 || up < h.roof) { h.roof = up }
+    h.under = std.f32.max(h.under, std.f32.max(under, body.shut(a, b)))
+}
+
+/// Meters to a steep wall this way, 0 for none: a few looks across the mountain.
+fn wall(w: World, x: f32, z: f32) -> f32 {
+    if w.land.len() == 0 { return 0.0 }
+    for far in [10.0f32, 22.0f32, 45.0f32, 80.0f32, 130.0f32, 200.0f32, 300.0f32, 400.0f32] {
+        if w.land[0].wide(w.pose.at.x + x * far, w.pose.at.z + z * far) > w.pose.at.y + 3.0 + far * 0.75 { return far }
+    }
+    0.0
+}
+
+/// Another rider as he is heard from here: how far, on which side, and how much of the mountain is in the way.
+fn afar(w: World, at: space.V3, revs: f32, throttle: f32) -> ears.Rider {
+    let to = at.minus(w.pose.at)
+    let far = std.f32.max(to.long(), 0.5)
+    let (sn, cs) = std.f32.sin_cos(w.pose.heading)
+    let hidden: f32 = 0.0
+    if far > 12.0 && far < 330.0 {
+        for t in [0.2f32, 0.4f32, 0.6f32, 0.8f32] {
+            let p = w.pose.at.along(to, t)
+            hidden = std.f32.max(hidden, std.f32.clamp((w.land[0].wide(p.x, p.z) - p.y - 0.5) / 4.0, 0.0, 1.0))
+        }
+    }
+    ears.Rider { far, side: std.f32.clamp((to.x * cs + to.z * sn) / far, -1.0, 1.0), ahead: std.f32.clamp((to.x * sn - to.z * cs) / far, -1.0, 1.0), revs, throttle, hidden }
+}

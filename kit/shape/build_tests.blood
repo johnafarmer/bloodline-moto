@@ -1,0 +1,66 @@
+namespace shape
+
+/// Checks that every face is seen from the side its corners look to, and answers how much the skin holds.
+fn check_sound(s: Skin) -> f32 {
+    let volume: f32 = 0.0
+    assert s.faces.len() % 3 == 0
+    for i in 0..s.faces.len() / 3 {
+        let (i, j, k) = (s.faces[i * 3].to_u64(), s.faces[i * 3 + 1].to_u64(), s.faces[i * 3 + 2].to_u64())
+        let (a, b, c) = (s.places[i], s.places[j], s.places[k])
+        assert b.minus(a).cross(c.minus(a)).dot(s.ways[i].plus(s.ways[j]).plus(s.ways[k])) > -0.0000001
+        volume += a.dot(b.cross(c)) / 6.0
+    }
+    for i in 0..s.ways.len() { assert std.f32.abs(s.ways[i].long() - 1.0) < 0.001 }
+    volume
+}
+
+test "a turned thing holds what it should and keeps its edges" {
+    let s = Skin.new()
+    turned(mut s, space.v3(0.2, 0.0, 0.0), space.RIGHT, [[0.0, 0.0], [0.0, 0.5], [2.0, 0.5], [2.0, 0.0]], 48)
+    assert std.f32.abs(check_sound(s) - 1.5708) < 0.01
+    for i in 0..s.ways.len() { assert std.f32.abs(s.ways[i].x) > 0.99 || std.f32.abs(s.ways[i].x) < 0.01 }
+}
+
+test "tubes, bricks and sheets are closed" {
+    let s = Skin.new()
+    tube(mut s, line([space.v3(0.0, 0.0, 0.0), space.v3(0.0, 1.0, 0.0), space.v3(1.0, 2.0, 0.0)], 12), 0.1, 0.1, 24)
+    let v = check_sound(s)
+    assert v > 0.07 && v < 0.085
+    let b = Skin.new()
+    brick(mut b, space.v3(1.0, 2.0, 3.0), space.turn(space.UP, 0.4), space.v3(0.5, 0.25, 1.0), 0.01, 1.0)
+    let w = check_sound(b)
+    assert w > 0.98 && w < 1.0
+    let c = Skin.new()
+    sheet(mut c, 8, 8, 0.1, { u, v => space.v3(u, 0.1 * std.f32.sin(u * 3.0), -v) })
+    let x = check_sound(c)
+    assert x > 0.09 && x < 0.13
+}
+
+test "what is mirrored is still seen from outside" {
+    let s = Skin.new()
+    brick(mut s, space.v3(1.0, 0.0, 0.0), space.STILL, space.v3(0.25, 0.25, 0.25), 0.01, 0.8)
+    let one = check_sound(s)
+    s.mirror_from(0, 0)
+    assert std.f32.abs(check_sound(s) - one * 2.0) < 0.0001
+}
+
+test "an outline knows inside from outside, and its corners become round" {
+    let square = [[-1.0f32, -1.0f32], [1.0f32, -1.0f32], [1.0f32, 1.0f32], [-1.0f32, 1.0f32]]
+    assert std.f32.abs(outline(0.0, 0.0, square) + 1.0) < 0.0001
+    assert std.f32.abs(outline(3.0, 0.0, square) - 2.0) < 0.0001
+    assert rounded(0.99, 0.99, square, 0.3) > 0.05
+    assert std.f32.abs(rounded(0.9, 0.0, square, 0.3) + 0.1) < 0.0001
+}
+
+test "a corner is darker than a floor, and light comes from where it is open" {
+    let s = Skin.new()
+    brick(mut s, space.v3(0.0, -0.1, 0.0), space.STILL, space.v3(1.0, 0.1, 1.0), 0.0, 1.0)
+    brick(mut s, space.v3(-0.1, 0.5, 0.0), space.STILL, space.v3(0.1, 0.5, 1.0), 0.0, 1.0)
+    let d = Dark.new(space.v3(-1.2, -0.4, -1.2), space.v3(1.2, 1.2, 1.2), 0.04)
+    d.add(s, 0)
+    let (_, free) = d.look(space.v3(0.8, 0.0, 0.0), space.UP, 0.4)
+    let (way, close) = d.look(space.v3(0.04, 0.0, 0.0), space.UP, 0.4)
+    assert free > 0.98
+    assert close < 0.75
+    assert way.x > 0.2
+}

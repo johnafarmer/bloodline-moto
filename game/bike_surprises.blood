@@ -1,0 +1,67 @@
+// A little mischief, kept on the bike. Only the picture and the sound read it.
+namespace bike_heart
+
+@derive(Copy, Eq)
+pub enum Trick {
+    Still
+    Gulp
+    Slap
+    Wink
+}
+
+/// At least twenty seconds apart, including a restart. Nothing lasts past a second and a half.
+const REST: u32 = 2400
+const LAST: u32 = 180
+
+@derive(Copy)
+pub struct Mischief {
+    pub less: bool = false
+    which: Trick = .Still
+    age: u32 = REST
+    first: Trick = .Still
+    second: bool = false
+}
+
+pub fn Mischief.restart(mut m: Mischief) {
+    m.which = .Still
+    m.first = .Still
+    m.second = false
+}
+
+pub fn Mischief.since(m: Mischief, what: Trick) -> f32 {
+    if !m.less && m.which == what && m.age < LAST { m.age.to_f32() * ride.STEP } else { 10.0 }
+}
+
+fn Mischief.play(mut m: Mischief, what: Trick) {
+    m.which = what
+    m.age = 0
+}
+
+/// Once each half of the trail at most, a different trick each time. The seed chooses whether the first stretch waits for a landing alone.
+/// A fall gets first say, when the bars come back into view.
+pub fn Mischief.step(mut m: Mischief, r: race.Race, seed: u32, p: ride.Pose, up_again: bool, along: f32, long: f32) {
+    m.age = std.num.min(m.age + 1, REST)
+    if m.less || m.age < REST || m.second || !(r.phase is .Riding) || p.phase is .Falling { return }
+    let late = along > long * 0.5
+    if !late && m.first != .Still { return }
+    let rare = (seed % 10 + r.begun % 10) % 10 == 0
+    let turns = late || r.time > 5400 || (seed % 2 + r.begun % 2) % 2 == 1
+    let what = if up_again { Trick.Slap }
+        else if r.time < 720 { return }
+        else if rare && !late {
+            if r.time < 1440 || std.f32.abs(p.lean) > 0.20 || p.airborne { return }
+            Trick.Wink
+        } else if p.said & ride.SAID_LAND != 0 && p.landing > 3.5 { Trick.Gulp }
+        else if turns && std.f32.abs(p.lean) > 0.67 && p.speed > 12.0 && !p.airborne { Trick.Slap }
+        else { return }
+    if what == m.first { return }
+    if late { m.second = true } else { m.first = what }
+    m.play(what)
+}
+
+/// A rubbery dip in pitch as the swelling reaches the engine. The motor itself keeps turning at the same speed.
+pub fn Mischief.pitch(m: Mischief) -> f32 {
+    let t = m.since(.Gulp)
+    if t >= 0.92 { return 1.0 }
+    1.0 - 0.22 * std.f32.smoothstep(0.55, 0.63, t) + 0.32 * std.f32.smoothstep(0.65, 0.76, t) - 0.10 * std.f32.smoothstep(0.76, 0.92, t)
+}

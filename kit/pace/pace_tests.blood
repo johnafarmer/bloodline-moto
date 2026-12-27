@@ -1,0 +1,239 @@
+namespace pace
+
+/// A machine with a screen of `screen` pictures a second, on which a picture with all of its points takes `whole` seconds. A picture is seen at the next turn of the
+/// screen after it is done, and the next one is begun right away.
+@derive(Copy)
+struct Machine {
+    screen: f32
+    whole: f32
+    /// Seconds a picture takes however few its points are.
+    least: f32
+    /// How far the card is into the turn of the screen.
+    over: f32
+}
+
+/// Seconds from one picture to the next.
+fn Machine.draw(mut m: Machine, share: f32) -> f32 {
+    let turn = 1.0 / m.screen
+    let ends = m.over + std.f32.max(m.whole * share * share, m.least)
+    let turns = std.f32.max(std.f32.floor(ends / turn), 1.0)
+    m.over = std.f32.max(ends - turns * turn, 0.0)
+    turns * turn
+}
+
+fn machine(screen: f32, whole: f32) -> Machine { Machine { screen, whole, least: 0.0, over: 0.0 } }
+
+/// Goes on for so many seconds. Answers how often something was given up, and checks that the share only ever goes down.
+fn check_down(mut p: Pace, mut m: Machine, seconds: f32) -> u32 {
+    let gone: f32 = 0.0
+    let changes: u32 = 0
+    while gone < seconds {
+        let was = p.share()
+        let took = m.draw(was)
+        gone += took
+        if p.took(took) {
+            changes += 1
+            assert p.share() < was || p.plain() > 0
+        } else { assert p.share() == was }
+    }
+    changes
+}
+
+/// How many of the pictures in the next ten seconds are late.
+fn late(p: Pace, mut m: Machine) -> u32 {
+    let many: u32 = 0
+    for _ in 0..600 { if m.draw(p.share()) > DUE * LATE { many += 1 } }
+    many
+}
+
+@tag("native")
+test "a machine that keeps up keeps all of its points" {
+    for screen in [50.0f32, 60.0f32, 120.0f32, 144.0f32] {
+        let p = new()
+        assert check_down(mut p, mut machine(screen, 0.011), 200.0) == 0
+        assert p.share() == 1.0
+    }
+}
+
+test "a machine that falls behind gives up what it must and no more" {
+    for (whole, share) in [(0.019f32, 0.9f32), (0.024f32, 0.8f32), (0.030f32, 0.7f32), (0.040f32, 0.6f32)] {
+        let p = new()
+        let m = machine(60.0, whole)
+        let _ = check_down(mut p, mut m, 12.0)
+        assert std.f32.abs(p.share() - share) < 0.001
+        assert late(p, mut m) < 24
+    }
+}
+
+test "it is quick: far behind, all is given up within three seconds" {
+    let p = new()
+    let _ = check_down(mut p, mut machine(60.0, 0.045), RESTS + 3.0)
+    assert std.f32.abs(p.share() - 0.6) < 0.001
+}
+
+test "a hitch, a pause and no time at all change nothing" {
+    let p = new()
+    for i in 0u32..20000u32 {
+        // A stumble of four pictures now and then, somebody who goes away, a picture drawn twice, and nonsense.
+        let took: f32 = if i % 1500 < 4 { 0.034 } else if i % 700 == 0 { 0.12 } else if i % 5000 == 0 { 30.0 } else { DUE }
+        assert !p.took(took)
+        assert !p.took(0.0)
+        if i % 100 == 0 { assert !p.took(-1.0) && !p.took(std.f32.NAN) }
+    }
+    assert p.share() == 1.0
+}
+
+test "the first moments and those after a change of the window do not count" {
+    let p = new()
+    for _ in 0..14 { assert !p.took(0.05) }
+    for _ in 0..100 { assert !p.took(DUE) }
+    p.quiet()
+    for _ in 0..14 { assert !p.took(0.05) }
+    assert p.share() == 1.0
+}
+
+test "a machine that is always very slow is slow and not away" {
+    let p = new()
+    let _ = check_down(mut p, mut machine(60.0, 0.7), 40.0)
+    assert std.f32.abs(p.share() - LEAST) < 0.001
+}
+
+test "a machine so slow that every other picture seems a pause is slow too" {
+    let p = new()
+    for i in 0..60 { let _ = p.took(if i % 2 == 0 { 0.35 } else { 0.15 }) }
+    assert p.plain() == PLAINER
+}
+
+test "when all points it may give up are gone, other things go, and half the size near the end" {
+    let p = new()
+    let steps: Vec<(f32, u32)> = []
+    for _ in 0..400 { if p.took(0.045) { steps.push((std.f32.round(p.share() * 100.0), p.plain())) } }
+    assert steps == [(90.0, 0), (80.0, 0), (70.0, 0), (60.0, 0), (60.0, 1), (60.0, 2), (60.0, 3), (50.0, 4), (45.0, 5)]
+}
+
+/// Turns of a screen for so many seconds, on a machine that is told when to draw. Answers the shortest and the longest time between two pictures at the end.
+fn rhythm(mut p: Pace, mut m: Machine, seconds: f32) -> (f32, f32) {
+    let (gone, busy, last): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let (short, long): (f32, f32) = (9.0, 0.0)
+    let turn = 1.0 / m.screen
+    while gone < seconds {
+        gone += turn
+        last += turn
+        // The page is only asked again when the card has room for one more picture.
+        busy = std.f32.max(busy - turn, 0.0)
+        if busy > turn { continue }
+        let .Some(since) = p.turn(last) else {
+            last = 0.0
+            continue
+        }
+        last = 0.0
+        busy += m.whole * p.share() * p.share()
+        if p.took(since) { continue }
+        if gone > seconds - 3.0 {
+            short = std.f32.min(short, since)
+            long = std.f32.max(long, since)
+        }
+    }
+    (short, long)
+}
+
+test "a machine that cannot keep sixty with everything gone keeps thirty, evenly" {
+    for (whole, beat) in [(0.120f32, 1.0f32 / 30.0), (0.210f32, 1.0f32 / 20.0)] {
+        let p = new()
+        // Late enough that the quicker one is tried ever more seldom.
+        let (short, long) = rhythm(mut p, mut machine(60.0, whole), 45.0)
+        assert std.f32.abs(short - beat) < 0.002 && std.f32.abs(long - beat) < 0.002
+    }
+}
+
+test "one hard view does not slow down the rest of the way" {
+    let p = new()
+    let (short, _) = rhythm(mut p, mut machine(60.0, 0.190), 20.0)
+    assert std.f32.abs(short - 1.0 / 20.0) < 0.002
+    let (_, long) = rhythm(mut p, mut machine(60.0, 0.110), 40.0)
+    assert std.f32.abs(long - 1.0 / 30.0) < 0.002
+}
+
+test "what is held in the hand never draws more than sixty a second, and the rest as often as the screen turns" {
+    for (p, screen, many) in [(gentle(), 120.0f32, 60u32), (gentle(), 60.0f32, 60u32), (new(), 120.0f32, 120u32)] {
+        let drawn: u32 = 0
+        let q = p
+        for _ in 0..screen.to_u32() { if q.turn(1.0 / screen).is_some() { drawn += 1 } }
+        assert drawn >= many - 1 && drawn <= many
+    }
+}
+
+test "far behind, three steps go at once" {
+    let p = new()
+    for _ in 0..40 { if p.took(0.140) { break } }
+    assert std.f32.abs(p.share() - 0.7) < 0.001
+}
+
+test "a picture that takes no time is always drawn" {
+    let p = gentle()
+    for _ in 0..5 { assert p.turn(0.0) == .Some(0.0) }
+}
+
+test "a machine that is quick enough with fewer points gives up nothing else" {
+    let p = new()
+    let _ = check_down(mut p, mut machine(60.0, 0.044), 200.0)
+    assert p.plain() == 0 && p.share() < 0.65
+}
+
+test "points come back one step at a beginning, after a while without trouble, and never in between" {
+    let p = new()
+    let _ = check_down(mut p, mut machine(60.0, 0.030), 200.0)
+    assert std.f32.abs(p.share() - 0.7) < 0.001
+    // It had to give up something since the last beginning, so nothing is tried yet.
+    assert !p.again()
+    // Plugged in again.
+    let m = machine(60.0, 0.008)
+    for share in [0.8f32, 0.9f32, 1.0f32] {
+        assert check_down(mut p, mut m, 60.0) == 0
+        assert p.again()
+        assert std.f32.abs(p.share() - share) < 0.001
+        // Beginning again at once is no reason to go on.
+        assert !p.again()
+    }
+    assert check_down(mut p, mut m, 60.0) == 0
+    assert !p.again()
+}
+
+test "one step too many is given back at once" {
+    let p = new()
+    let m = machine(60.0, 0.024)
+    let _ = check_down(mut p, mut m, 60.0)
+    let _ = p.again()
+    let _ = check_down(mut p, mut m, 60.0)
+    let settled = p.share()
+    assert p.again()
+    assert check_down(mut p, mut m, 6.0) == 1
+    assert p.share() == settled
+}
+
+test "where fewer points are no use all of them come back" {
+    // A browser that saves power shows thirty a second, whatever is drawn.
+    let p = new()
+    let m = machine(30.0, 0.010)
+    let _ = check_down(mut p, mut m, 60.0)
+    assert p.again()
+    assert p.share() == 1.0
+    assert check_down(mut p, mut m, 300.0) == 0
+    // And the hands of a slow machine are not faster either.
+    let q = new()
+    let n = Machine { least: 0.050, ..machine(60.0, 0.020) }
+    let _ = check_down(mut q, mut n, 60.0)
+    assert q.again()
+    assert check_down(mut q, mut n, 300.0) == 0
+    assert q.share() == 1.0
+}
+
+@budget(max_heap_allocs: 0)
+fn check_light(mut p: Pace) { for _ in 0..200 { let _ = p.took(0.034) } }
+
+test "it asks for no memory" {
+    let p = new()
+    check_light(mut p)
+    assert p.of(1920) == 864
+    assert p.of(1) == 1
+}

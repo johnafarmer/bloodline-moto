@@ -1,0 +1,241 @@
+// Whole bikes with their riders: the rivals, the ghost, and the bike on its stand. Made once, in three sizes of detail, and placed for every picture.
+namespace bike_whole
+
+const SOLID: u32 = 420
+const DARK: u32 = 421
+const GHOST: u32 = 422
+/// Three machines, three riders and a stand.
+const MESH: u32 = 420
+const RIDER: u32 = 423
+const STAND: u32 = 426
+const BUFFERS: u32 = 4100
+const PLACED: u32 = 4120
+
+const PARTS: u64 = 28
+/// Farther than this and the next plainer size does.
+const REACH: [f32; 2] = [4.6, 15.0]
+const FARTHEST: f32 = 700.0
+
+/// The colors of a machine and its rider.
+pub struct Livery {
+    pub body: [f32; 3]
+    pub trim: [f32; 3]
+    pub jacket: [f32; 3]
+    pub trousers: [f32; 3]
+    pub pack: [f32; 3]
+    pub helmet: [f32; 3]
+    pub bands: [f32; 3]
+}
+
+/// First the one that is yours, then the five you hunt.
+pub const LIVERIES: [Livery; 6] = [
+    // Bone white, for the one who rides in denim.
+    Livery { body: [0.570, 0.515, 0.445], trim: [0.570, 0.515, 0.445], jacket: [0.10, 0.155, 0.225], trousers: [0.075, 0.115, 0.170], pack: [0.20, 0.13, 0.07], helmet: [0.66, 0.61, 0.52], bands: [0.42, 0.030, 0.022] },
+    // Yellow and black, as in the painting: a teal jacket, a mustard pack, a white helmet with red bands.
+    Livery { body: [0.80, 0.375, 0.012], trim: [0.018, 0.018, 0.018], jacket: [0.020, 0.150, 0.225], trousers: [0.034, 0.031, 0.033], pack: [0.50, 0.225, 0.028], helmet: [0.72, 0.68, 0.62], bands: [0.55, 0.045, 0.022] },
+    // Red.
+    Livery { body: [0.50, 0.026, 0.016], trim: [0.55, 0.52, 0.46], jacket: [0.36, 0.32, 0.26], trousers: [0.050, 0.044, 0.042], pack: [0.060, 0.085, 0.055], helmet: [0.030, 0.030, 0.032], bands: [0.62, 0.050, 0.024] },
+    // Teal.
+    Livery { body: [0.018, 0.215, 0.215], trim: [0.62, 0.56, 0.46], jacket: [0.46, 0.150, 0.030], trousers: [0.090, 0.078, 0.062], pack: [0.055, 0.062, 0.080], helmet: [0.66, 0.62, 0.55], bands: [0.016, 0.200, 0.205] },
+    // White and blue.
+    Livery { body: [0.70, 0.70, 0.68], trim: [0.022, 0.075, 0.330], jacket: [0.026, 0.060, 0.215], trousers: [0.150, 0.140, 0.125], pack: [0.33, 0.045, 0.030], helmet: [0.70, 0.69, 0.66], bands: [0.020, 0.080, 0.360] },
+    // Orange.
+    Livery { body: [0.72, 0.165, 0.012], trim: [0.020, 0.020, 0.021], jacket: [0.060, 0.064, 0.060], trousers: [0.060, 0.068, 0.045], pack: [0.36, 0.30, 0.21], helmet: [0.66, 0.155, 0.014], bands: [0.70, 0.66, 0.58] },
+]
+
+pub struct Crew {
+    /// Everybody there is to see. The race fills this for every picture.
+    pub all: Vec<bike_whole_move.Stance>
+    /// From behind, your own machine is first, with the others between it and the eye at times.
+    pub chasing: bool = false
+    /// How dirty they are, 0 to 1.
+    pub dirt: f32
+    faces: Vec<u32>
+    made: Vec<bike_whole_move.Bone>
+    bones: Vec<bike_whole_move.Bone>
+    rows: Vec<f32>
+}
+
+pub fn blank() -> Crew { Crew { all: [], dirt: 0.7, faces: [0 for _ in 0..7], made: [], bones: [], rows: [] } }
+
+/// What is still on the bench between two pieces of the making.
+pub struct Making {
+    m: bike_whole_build.Maker
+    dark: shape.Dark
+}
+
+pub fn start() -> Making { Making { m: bike_whole_build.Maker.new(0), dark: shape.Dark.new(space.ZERO, space.ZERO, 1.0) } }
+
+/// Eight pieces for each size of detail.
+pub const PIECES: u32 = 24
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } { bike_whole_look.make(mut book, SOLID) }
+
+/// What `warm` needs, before anything is made.
+pub fn begin() needs { stage.Card } {
+    stage.Card.room(PLACED, stage.BLOCK, bike_whole_look.MOST * bike_whole_look.PARTS * 48)
+    bike_whole_build.lay_out(MESH, BUFFERS)
+}
+
+fn grid(plain: u32) -> shape.Dark { shape.Dark.new(space.v3(-0.60, -0.02, -1.12), space.v3(0.60, 1.86, 1.12), if plain == 0 { 0.0160 } else { 0.0260 }) }
+
+pub fn make(mut c: Crew, mut k: Making, piece: u32) needs { stage.Card } {
+    if piece == 0 {
+        c.made = rider.rest()
+        c.bones = Vec.with_capacity<bike_whole_move.Bone>(PARTS)
+        c.rows = Vec.with_capacity<f32>(PARTS * 12)
+    }
+    let plain = piece / 8
+    match piece % 8 {
+        0 => {
+            k.m = bike_whole_build.Maker.new(plain)
+            k.dark = grid(plain)
+            bike_whole_body.skins(mut k.m, 0)
+        },
+        1 => bike_whole_body.skins(mut k.m, 1),
+        2 => {
+            bike_whole_body.skins(mut k.m, 2)
+            bike_whole_engine.skins(mut k.m)
+            bike_whole_engine.parts(mut k.m)
+            bike_whole_body.frame(mut k.m)
+        },
+        3 => {
+            bike_whole_front.high(mut k.m)
+            bike_whole_front.low(mut k.m)
+            bike_whole_bars.make(mut k.m)
+            bike_whole_body.swing(mut k.m)
+            bike_whole_body.shock(mut k.m)
+        },
+        4 => {
+            k.dark.add(k.m.s, 0)
+            k.m.shade(k.dark, 0.26, 0)
+            wheels(mut k.m)
+            c.faces[plain.to_u64()] = k.m.send(MESH + plain, BUFFERS + plain * 2)
+            if plain == 0 {
+                let m = bike_whole_build.Maker.new(0)
+                bike_whole_body.stand(mut m)
+                m.shade(k.dark, 0.26, 0)
+                c.faces[6] = m.send(STAND, BUFFERS + 12)
+            }
+            k.m = bike_whole_build.Maker.new(plain)
+        },
+        5 | 6 => rider_build.make(mut k.m, piece % 8 - 5),
+        _ => {
+            rider_build.make(mut k.m, 2)
+            k.dark.add(k.m.s, 0)
+            k.m.shade(k.dark, 0.26, 0)
+            c.faces[(3 + plain).to_u64()] = k.m.send(RIDER + plain, BUFFERS + 6 + plain * 2)
+            if plain == 2 { k = start() }
+        },
+    }
+}
+
+/// The wheels stand by themselves while they are made, and are dark only between their own knobs and spokes.
+fn wheels(mut m: bike_whole_build.Maker) {
+    for i in 0..2 {
+        let (corner, face) = (m.s.places.len(), m.s.faces.len())
+        if i == 0 { bike_whole_wheels.front(mut m) } else { bike_whole_wheels.rear(mut m) }
+        let d = shape.Dark.new(space.v3(-0.12, -0.38, -0.38), space.v3(0.12, 0.38, 0.38), if m.plain == 0 { 0.0090 } else { 0.0150 })
+        d.add(m.s, face)
+        m.shade(d, 0.10, corner)
+    }
+}
+
+fn size_for(far: f32) -> u32 { if far < REACH[0] { 0 } else if far < REACH[1] { 1 } else { 2 } }
+
+/// Places everybody, then draws them in a pass. The first pass of a picture is `light.SUN_NEAR`. Who is made of glass is left out.
+pub fn draw(mut c: Crew, mut l: stage.List, pass: u32, s: light.Seen) {
+    if pass == light.SUN_NEAR { for i in 0..std.num.min(c.all.len(), bike_whole_look.MOST.to_u64()) { place(mut c, mut l, i, s.eye) } }
+    those(c, mut l, pass, s, false)
+}
+
+/// The ghost, through which everything else is seen: drawn after all of that.
+pub fn draw_glass(c: Crew, mut l: stage.List, pass: u32, s: light.Seen) { those(c, mut l, pass, s, true) }
+
+fn those(c: Crew, mut l: stage.List, pass: u32, s: light.Seen, glass: bool) {
+    if pass == light.SUN_WORLD || pass == light.COCKPIT { return }
+    for i in 0..std.num.min(c.all.len(), bike_whole_look.MOST.to_u64()) {
+        if c.all[i].ghost != glass || c.all[i].unseen && pass > light.SUN_MID { continue }
+        let far = c.all[i].at.minus(s.eye).long()
+        if far > FARTHEST { continue }
+        match pass {
+            light.SUN_NEAR => if far > light.NEAR_WIDE * 1.7 { continue },
+            light.NEAR => if far > light.NEAR_ENDS { continue },
+            light.FAR => if far < light.FAR_BEGINS { continue },
+            _ => if far < light.NEAR_WIDE * 0.7 || far > light.MID_WIDE * 1.6 { continue },
+        }
+        if pass >= light.FAR && c.all[i].at.minus(s.eye).dot(s.look.apply(space.AHEAD)) < -1.5 { continue }
+        l.tie(1, PLACED)
+        l.bind(0, SOLID)
+        // The wider shade shows less than the thing that throws it.
+        one(c, mut l, i.to_u32(), pass, if pass == light.SUN_MID { 2 } else { size_for(far * s.high) }, s)
+    }
+}
+
+fn place(mut c: Crew, mut l: stage.List, i: u64, eye: space.V3) {
+    let s = c.all[i]
+    c.bones.clear()
+    c.rows.clear()
+    bike_whole_move.parts(s, mut c.bones)
+    let machine = c.bones.len()
+    let off = s.thrown is .Some(_)
+    if s.thrown is .Some(b) { rider.parts_of(b, eye, c.made, mut c.bones) } else if s.rider { rider.parts(s, c.made, mut c.bones) }
+    let whole = bike_whole_move.placed(s.turn, s.at.minus(eye))
+    for k in 0..c.bones.len() {
+        // Who has come off is not moved by the bike any more.
+        let b = if off && k >= machine { c.bones[k] } else { whole.after(c.bones[k]) }
+        for x in [b.x.x, b.y.x, b.z.x, b.at.x, b.x.y, b.y.y, b.z.y, b.at.y, b.x.z, b.y.z, b.z.z, b.at.z] { c.rows.push(x) }
+    }
+    l.fill(PLACED, i.to_u32() * bike_whole_look.PARTS * 48, c.rows)
+}
+
+fn one(c: Crew, mut l: stage.List, i: u32, pass: u32, size: u32, s: light.Seen) {
+    let it = c.all[i.to_u64()]
+    let dark = pass <= light.SUN_MID
+    // Shade needs no more than the plainer shapes.
+    let kind = if dark { std.num.max(size, 1) } else if c.chasing && i == 0 { 0 } else { size }
+    let k = LIVERIES[std.num.min(it.livery, 5).to_u64()].clone()
+    let eye = it.turn.back().apply(s.eye.minus(it.at))
+    // The chain has gone as far as the big sprocket turned; two links look like any two others.
+    let pair = bike_whole_wheels.length() / bike_whole_wheels.LINKS.to_f32() * 2.0
+    let gone = it.rear_roll * bike_whole_wheels.BIG / pair
+    let slid = (gone - std.f32.floor(gone) - 0.5) * pair
+    // Come out of the saddle through the helmet. Fade a passing bike before the eye would go through it.
+    let gap = s.eye.minus(it.at.along(space.UP, 0.98)).long()
+    let fade = if !c.chasing || dark { 0.0 } else if i == 0 { 1.0 - std.f32.smoothstep(1.48, 2.65, gap) } else { 1.0 - std.f32.smoothstep(1.75, 3.35, gap) }
+    if fade >= 1.0 { return }
+    let push: [f32; 40] = [
+        i.to_f32(), slid, it.front_spin, it.rear_spin, k.body[0], k.body[1], k.body[2], c.dirt, k.trim[0], k.trim[1], k.trim[2], if it.livery == 0 { 0.0 } else { 1.0 }, eye.x, eye.y, eye.z, it.flow.gone, it.blood.x, it.blood.y, it.blood.z, -0.080 + 0.155 * it.full,
+        k.jacket[0], k.jacket[1], k.jacket[2], it.flow.drive, k.trousers[0], k.trousers[1], k.trousers[2], it.flow.squeeze, k.pack[0], k.pack[1], k.pack[2], if s.plain >= pace.PLAINER { -1.0 } else { 10.0 }, k.helmet[0], k.helmet[1], k.helmet[2], if c.chasing && i == 0 { 1.0 } else { 0.0 }, k.bands[0], k.bands[1], k.bands[2], fade,
+    ]
+    if it.ghost {
+        // Its nearest side is found first, so that it is one sheet of glass and not many.
+        for how in [stage.TEST + stage.WRITE + stage.BLIND + stage.FRONTS, stage.TEST + stage.SAME + stage.OVER + stage.FRONTS] {
+            l.how(how)
+            all_of(c, mut l, GHOST, kind, it, push)
+        }
+        return
+    }
+    if dark { l.how(stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED) } else { l.how(stage.SOLID) }
+    all_of(c, mut l, if dark { DARK } else { SOLID }, kind, it, push)
+}
+
+/// One corner of a machine, for `scene.warm`: its shade, or itself and the ghost.
+pub fn warm(mut l: stage.List, dark: bool) {
+    let none: [f32; 40] = [0.0; 40]
+    l.tie(1, PLACED)
+    l.bind(0, SOLID)
+    l.how(if dark { stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED } else { stage.SOLID })
+    l.draw(if dark { DARK } else { SOLID }, MESH, 0, 3, 0, 0, none)
+    if dark { return }
+    for how in [stage.TEST + stage.WRITE + stage.BLIND + stage.FRONTS, stage.TEST + stage.SAME + stage.OVER + stage.FRONTS] {
+        l.how(how)
+        l.draw(GHOST, MESH, 0, 3, 0, 0, none)
+    }
+}
+
+fn all_of(c: Crew, mut l: stage.List, program: u32, size: u32, it: bike_whole_move.Stance, push: [f32]) {
+    l.draw(program, MESH + size, 0, c.faces[size.to_u64()], 0, 0, push)
+    if it.rider { l.draw(program, RIDER + size, 0, c.faces[(3 + size).to_u64()], 0, 0, push) }
+    if size < 2 { l.draw(program, STAND, 0, c.faces[6], 0, 0, push) }
+}

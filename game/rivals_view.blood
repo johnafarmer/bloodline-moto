@@ -1,0 +1,135 @@
+// Your picture in a lean: on the side that goes up, whoever is beside you or just ahead slides through under your arm. So there he waits behind, gets away ahead, or keeps wide. Upright and on the low
+// side he may come as close as two bikes can. It is done with throttle and brake alone.
+namespace rivals
+
+/// How far you lean toward each side now and in the next moment, in radians: left, then right.
+@derive(Copy)
+pub struct Leans {
+    pub over: [f32; 2]
+    /// The same over a longer way.
+    pub later: [f32; 2]
+    /// Set over the last stretch, where nobody rides faster because of you.
+    pub last: bool
+}
+
+/// Less than this is upright.
+const UPRIGHT: f32 = 0.20
+/// More than this is a bend before which nobody begins to pass on the high side.
+const BENDS_HARD: f32 = 0.35
+/// How many looks ahead, how many of them count as now, and seconds between them.
+const LOOKS: u32 = 15
+const SOON: u32 = 8
+const APART: f32 = 0.18
+/// So many seconds before a lip it is time to come apart, and as much lean it counts as.
+const JUMPS: f32 = 1.3
+const IN_AIR: f32 = 0.27
+
+pub fn leans(t: trail.Trail, you: Other) -> Leans {
+    let v = Leans { over: [0.0; 2], later: [0.0; 2], last: you.along > t.length() - LAST }
+    v.takes(you.lean)
+    for k in 0..LOOKS {
+        let bend = t.at(you.along + (k + 1).to_f32() * APART * you.speed).bend
+        let lean = std.f32.atan(bend * you.speed * you.speed / ride.GRAVITY)
+        if k < SOON { v.takes(lean) }
+        v.comes(lean)
+    }
+    // In the air nobody brakes or gets away, and a bike may lean either way. So a jump counts as a lean to both sides.
+    for i in 0..t.hops() {
+        let h = t.hop(i)
+        if !h.throws() || you.along > h.lip() + 4.0 || you.along + you.speed * JUMPS < h.lip() { continue }
+        v.takes(IN_AIR)
+        v.takes(-IN_AIR)
+        v.comes(0.45)
+        v.comes(-0.45)
+    }
+    v
+}
+
+fn Leans.takes(mut v: Leans, lean: f32) {
+    let to: u64 = if lean < 0.0 { 0 } else { 1 }
+    v.over[to] = std.f32.max(v.over[to], std.f32.min(std.f32.abs(lean), 0.8))
+}
+
+fn Leans.comes(mut v: Leans, lean: f32) {
+    let to: u64 = if lean < 0.0 { 0 } else { 1 }
+    v.later[to] = std.f32.max(v.later[to], std.f32.min(std.f32.abs(lean), 0.8))
+}
+
+/// How far to the side of you he has to be on that side, 0 for left and 1 for right, from middle to middle in meters, and up to how far ahead that goes. Both are 0 when it does not matter. Who only `begins` to come past looks farther ahead.
+fn Leans.high(v: Leans, is: u64, begins: bool) -> (f32, f32) {
+    // Leaning to the right the left side goes up.
+    let up = if begins && v.later[1 - is] > BENDS_HARD { std.f32.max(v.over[1 - is], v.later[1 - is]) } else { v.over[1 - is] }
+    if up < UPRIGHT { return (0.0, 0.0) }
+    (1.70 + 3.0 * (up - UPRIGHT), 2.9 + 2.0 * (up - UPRIGHT))
+}
+
+/// How far to the low side he goes who is just ahead of you, in meters.
+const LOW: f32 = 0.7
+
+/// Whether he has too little distance ahead of you for the bend that comes. In it everybody slows down and comes closer, and he may run wide.
+fn Leans.presses(v: Leans, r: Rival, you: Other) -> bool {
+    let ahead = r.along - you.along
+    let most = std.f32.max(v.later[0], v.later[1])
+    !v.last && most > 0.30 && ahead > 1.6 && ahead < 3.5 + 5.5 * most && std.f32.abs(r.side - you.side) < 2.6
+}
+
+/// Whether he is just ahead of you and a bend is coming in which your arm would cover him.
+fn Leans.catches(v: Leans, r: Rival, you: Other) -> bool {
+    let most = std.f32.max(v.over[0], v.over[1])
+    let ahead = r.along - you.along
+    if most < UPRIGHT || ahead < 1.6 || ahead > 4.5 + 3.0 * most { return false }
+    // To the right more than 0, as seen from the low side.
+    let low = (r.side - you.side) * (if v.over[0] > v.over[1] { -1.0 } else { 1.0 })
+    low < LOW && low > -1.7
+}
+
+/// Where your arm begins to cover somebody beside you, in meters ahead of you.
+const BEGINS: f32 = 0.1
+/// How hard he brakes and gains speed to stay clear of it, in meters a second squared.
+const SLOWS: f32 = 3.5
+const GAINS: f32 = 2.5
+
+/// How hard he brakes when he has to.
+const BRAKES: f32 = 6.5
+
+/// Seconds it takes to come so many meters one way for whoever moves the other way so fast, with so much push.
+fn lasts(far: f32, away: f32, push: f32) -> f32 {
+    if far <= 0.0 { return 0.0 }
+    (away + std.f32.sqrt(std.f32.max(away * away + 2.0 * push * far, 0.0))) / push
+}
+
+/// Throttle and brakes of somebody near you on the high side.
+fn Rival.minds(r: Rival, mut want: hands.Meaning, v: Leans, you: Other, good: f32) {
+    if you.out || !(r.pose.phase is .Riding) { return }
+    let ahead = r.along - you.along
+    if ahead < -6.0 || ahead > 9.0 { return }
+    let (off, reach) = v.high(if r.side < you.side { 0 } else { 1 }, ahead < BEGINS)
+    if std.f32.abs(r.side - you.side) >= off { return }
+    let gains = r.pose.speed - you.speed
+    // Where he ends up when he goes for the one or the other.
+    let waits = ahead + std.f32.max(gains, 0.0) * std.f32.max(gains, 0.0) / (2.0 * SLOWS)
+    let leaves = ahead - std.f32.min(gains, 0.0) * std.f32.min(gains, 0.0) / (2.0 * GAINS)
+    if ahead < BEGINS && waits < BEGINS - 0.2 { return }
+    if ahead > reach && leaves > reach + 0.2 && gains > -0.3 { return }
+    let back = lasts(ahead - BEGINS + 0.2, gains, BRAKES)
+    let on = lasts(reach + 0.2 - ahead, -gains, GAINS)
+    if back < on || r.pose.speed > good * 1.12 && ahead < reach {
+        // Behind you is nearer.
+        if gains > -4.5 {
+            want.throttle = 0.0
+            want.rear = 1.0
+            want.front = std.f32.max(want.front, 0.8)
+        }
+    } else if r.pose.speed < good * 1.12 {
+        want.throttle = 1.0
+        want.rear = 0.0
+        want.front = 0.0
+    }
+}
+
+/// The better side to let you by, -1 left and 1 right: the one that goes down when you lean, and on a straight the one with more room.
+fn Leans.low(v: Leans, verge: [f32; 3], you: Other) -> f32 {
+    let (left, right) = (std.f32.max(v.over[0], v.later[0]), std.f32.max(v.over[1], v.later[1]))
+    if std.f32.max(left, right) > UPRIGHT { return if left > right { -1.0 } else { 1.0 } }
+    if you.side + verge[0] > verge[1] - you.side { -1.0 } else { 1.0 }
+}

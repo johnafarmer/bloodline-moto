@@ -1,0 +1,267 @@
+// Letters where the game wants them: flat on the finished picture, always at the full sharpness of the canvas, and painted on what is on the bike, in the same light as it.
+namespace ink
+
+pub const PUNCH: u32 = 0
+
+// Where letters are set.
+pub const FLAT: u64 = 0
+pub const BIKE: u64 = 1
+
+/// A program and a mesh for each of the two.
+const LETTERS: u32 = 700
+/// The sheet of all letters takes this number and the next one.
+const SHEET: u32 = 710
+const LAID: u32 = 7000
+pub const EACH: u64 = 24
+const MOST: u64 = 192
+
+/// A place to write: where a line stands and begins, and its ways to the right and up, one long. Flat, the picture is 1 high and 0, 0 is its lower left corner.
+@derive(Copy)
+pub struct Spot {
+    pub at: space.V3
+    pub right: space.V3
+    pub up: space.V3
+    /// Only this part of the letters is there, from so far above the line to so far: what turns behind a window ends at its edges.
+    pub from: f32 = -1000.0
+    pub to: f32 = 1000.0
+}
+
+@derive(Copy)
+pub struct Pen {
+    pub face: u32 = PUNCH
+    /// How high a capital is.
+    pub high: f32
+    pub color: [f32; 3]
+    /// How much of it is there, 0 to 1.
+    pub solid: f32 = 1.0
+    /// Added between any two letters, in ems.
+    pub apart: f32 = 0.0
+    pub stretch: f32 = 1.0
+    pub lean: f32 = 0.0
+    /// How much wider every stroke is on both sides, in ems, for thin ones over something bright. Flat letters only.
+    pub wider: f32 = 0.0
+}
+
+pub struct Ink {
+    sheet: type.Sheet
+    pub plates: Vec<tin.Plate>
+    pub fuel: liquid.Liquid
+    pub gold: f32 = 0.0
+    pub backing: [f32; 8] = [0.0; 8]
+    rows: Vec<Vec<f32>>
+}
+
+pub fn blank() -> Ink { Ink { sheet: type.blank(), plates: Vec.with_capacity<tin.Plate>(16), fuel: liquid.still(), rows: [Vec.with_capacity<f32>(MOST * EACH) for _ in 0..2] } }
+
+/// A spot on the flat picture.
+pub fn flat(x: f32, y: f32) -> Spot { Spot { at: space.v3(x, y, 0.0), right: space.RIGHT, up: space.UP } }
+
+/// The corners of the letters. `flat_` when they lie on the picture, and else they are placed from the eye.
+fn corners(flat_: bool) -> shade.Piece {
+    shade.piece(if flat_ { "ink_corners" } else { "ink_bike_corners" }, [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 at_solid;
+        layout(location = 1) in vec4 right;
+        layout(location = 2) in vec4 up;
+        layout(location = 3) in vec4 box;
+        layout(location = 4) in vec4 spot;
+        layout(location = 5) in vec4 color_of;
+        // How much wider than high the picture is.
+        uniform vec4 push[1];
+        out vec3 from;
+        out vec2 on, em;
+        flat out vec3 way;
+        flat out vec4 paint;
+        flat out float wider;
+        flat out vec2 there;
+        void main() {
+          vec2 q = vec2(gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4, gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5);
+          em = box.xy + q * box.zw; on = spot.xy + q * spot.zw; paint = vec4(color_of.rgb, at_solid.w); way = cross(right.xyz, up.xyz); there = vec2(right.w, up.w); wider = color_of.w;
+          from = at_solid.xyz + right.xyz * em.x + up.xyz * em.y;
+          gl_Position = $flat_ ? vec4(from.xy * vec2(2.0 / push[0].x, 2.0) - (1.0 + from.z), 0.0, 1.0 + from.z) : see * vec4(from, 1.0);
+        }
+        """)
+}
+
+/// Takes in the face, once.
+pub fn Ink.load(mut k: Ink) {
+    if k.sheet.faces() > 0 { return }
+    let _ = k.sheet.punch(128.0)
+}
+
+pub fn make(mut k: Ink, mut book: shade.Book) needs { stage.Card } {
+    k.load()
+    tin.make(mut book)
+    k.sheet.program(mut book, SHEET)
+    k.sheet.make(SHEET)
+    parts.program(mut book, LETTERS, "ink", corners(true), shade.piece("ink_points", [type.cover()], shade.Glsl"""
+        in vec2 on, em;
+        flat in vec4 paint;
+        flat in float wider;
+        out vec4 color;
+        void main() {
+          float one = max(length(dFdy(em)), 0.00001);
+          float d = texture(t0_sheet, on).r + wider;
+          float edge = covered(on, em, wider);
+          float up = clamp(dFdy(d) / one, -1.0, 1.0);
+          vec3 c; float a;
+          if (paint.r < 0.2) {
+            // The die leaves an amber shadow along the top and catches sun just below the black.
+            float lip = 1.0 - smoothstep(0.014, 0.045, one);
+            float rim = clamp(0.5 + (d + 0.020 + 0.005*max(0.,up)) / one, 0.0, 1.0) * lip;
+            float sun = smoothstep(-0.32,0.49,up);
+            vec3 gold = mix(vec3(0.46,0.17,0.008), vec3(1.0,0.72,0.02), sun);
+            gold += vec3(0.14,0.37,0.93)*sun*smoothstep(0.010,0.018,-d+0.38*one);
+            vec3 enamel = paint.rgb + vec3(0.024,0.028,0.035)*em.y
+              + 0.24*lip*(0.5+0.5*abs(up))*exp(-abs(d-0.011)*310.0);
+            a = edge + (1.0-edge)*rim;
+            c = enamel*edge + gold*((1.0-edge)*rim);
+          } else {
+            // A dark edge and a short, hard shadow leave the small words clear over sunlit rock.
+            float shift = min(0.039, 0.027 + 0.32*one);
+            float shade_ = texture(t0_sheet, on + (dFdy(on)-0.58*dFdx(on))*(shift/one)).r;
+            float dark = clamp(0.55 + (max(shade_, d)+min(0.058,0.012+0.56*one))/one, 0.0, 1.0);
+            vec3 ivory = paint.rgb + vec3(0.0,0.035,0.09)*em.y;
+            a = edge + (1.0-edge)*dark;
+            c = ivory*edge + vec3(0.022,0.039,0.075)*((1.0-edge)*dark);
+          }
+          color = vec4(c,a)*paint.a;
+        }
+        """))
+    parts.program(mut book, LETTERS + 1, "ink on the bike", corners(false), shade.piece("ink_bike_points", [sky.surface(), type.cover()], shade.Glsl"""
+        in vec3 from;
+        in vec2 on, em;
+        flat in vec3 way;
+        flat in vec4 paint;
+        // The lowest and the highest part that is there, in ems.
+        flat in vec2 there;
+        out vec4 color;
+        void main() {
+          vec2 inside = clamp(0.5 + vec2(em.y - there.x, there.y - em.y) / max(fwidth(em.y), 1.0e-6), 0.0, 1.0);
+          float solid = paint.a * covered(on, em) * inside.x * inside.y;
+          if (solid < 0.004) discard;
+          vec3 n = normalize(way);
+          float sunny = sunlit(from, n);
+          color = vec4(lit(paint.rgb, n, sunny, 0.95) + shine(n, -normalize(from), vec3(0.04), 0.5, sunny, 0.9) * 0.15, 1.0) * solid;
+        }
+        """))
+    stage.Card.room(LAID, stage.VERTICES, (MOST * EACH * 8).to_u32())
+    for kind in 0..2u32 {
+        let l = stage.Layout.new()
+        for i in 0..6u32 { l.each(i, LAID, 4, stage.F32, (EACH * 4).to_u32(), kind * (MOST * EACH * 4).to_u32() + i * 16) }
+        l.make(LETTERS + kind, 0)
+    }
+}
+
+/// Fills the sheet of letters, one go of `goes` after another, all of them before the first picture.
+pub fn fill(k: Ink, mut l: stage.List, go: u32) { k.sheet.fill(mut l, SHEET, go) }
+pub fn goes(k: Ink) -> u32 { k.sheet.goes() }
+
+/// Whether everything that the plate of the opening is drawn with can be drawn with.
+pub fn ready() -> bool needs { stage.Card } { stage.Card.ready(SHEET) + stage.Card.ready(LETTERS + FLAT.to_u32()) == 2 && tin.ready() }
+
+/// Nothing is written yet.
+pub fn Ink.begin(mut k: Ink) {
+    for i in 0..2 { k.rows[i].clear() }
+    k.plates.clear()
+    k.backing[0] = 0.0
+}
+
+/// Writes a line that begins at a spot, with its own small room before the first letter.
+fn Ink.set(mut k: Ink, kind: u64, l: type.Line, s: Spot, p: Pen) {
+    let em = p.high / k.sheet.capital(p.face)
+    let (r, u) = (s.right.times(em * p.stretch), s.up.along(s.right, p.lean).times(em))
+    let x: f32 = 0.0
+    for i in 0..l.many {
+        if k.sheet.place(p.face, l.signs[i]) is .Some(b) {
+            if k.rows[kind].len() + EACH <= MOST * EACH && p.solid > 0.0 {
+                let at = s.at.along(s.right, x * em * p.stretch)
+                for v in [at.x, at.y, at.z, p.solid, r.x, r.y, r.z, s.from / em, u.x, u.y, u.z, s.to / em, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], p.color[0], p.color[1], p.color[2], p.wider] { k.rows[kind].push(v) }
+            }
+        }
+        x += k.sheet.advance(p.face, l, i, p.apart)
+    }
+}
+
+/// How long the ink of a line is, in the measure of `high`.
+pub fn Ink.wide(k: Ink, l: type.Line, p: Pen) -> f32 {
+    let (a, b) = k.sheet.edges(p.face, l)
+    (k.sheet.long(p.face, l, p.apart) - a - b) * p.high * p.stretch / k.sheet.capital(p.face)
+}
+
+/// Writes a line. Its ink begins `part` of its length before the spot: 0 begins there, 0.5 has its middle there, and 1 ends there. Answers how long it is.
+pub fn Ink.write(mut k: Ink, kind: u64, l: type.Line, s: Spot, p: Pen, part: f32 = 0.0) -> f32 {
+    let wide = k.wide(l, p)
+    let room = k.sheet.edges(p.face, l).0 * p.high * p.stretch / k.sheet.capital(p.face)
+    k.set(kind, l, Spot { at: s.at.along(s.right, -room - wide * part), ..s }, p)
+    wide
+}
+
+/// Words as a line.
+pub fn words(text: str) -> type.Line {
+    let l = type.EMPTY
+    l.text(text)
+    l
+}
+
+/// A whole number.
+pub fn number(n: u32) -> type.Line {
+    let l = type.EMPTY
+    l.number(n, 1)
+    l
+}
+
+/// Adds a time in steps as minutes, seconds and hundredths.
+pub fn clock(mut l: type.Line, steps: u32) {
+    let all = steps * 10 / 12
+    l.number(all / 6000, 1)
+    l.sign(type.COLON)
+    l.number(all / 100 % 60, 2)
+    l.text(".")
+    l.number(all % 100, 2)
+}
+
+/// Adds the seconds between two times, with one digit after the point.
+pub fn seconds(mut l: type.Line, steps: i32) {
+    let tenths = (std.i32.abs(steps).to_u32() + 6) / 12
+    l.number(tenths / 10, 1)
+    l.text(".")
+    l.number(tenths % 10, 1)
+}
+
+/// The two raised letters after a place.
+pub fn ordinal(place: u32) -> str { match place { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }
+
+/// What is set on the bike, `EACH` numbers for a letter, for tests: where it stands and how solid, its way to the right and its lowest part, its way up and its highest part, and its
+/// box in ems.
+pub fn Ink.set_on_bike(k: Ink) -> [f32] { k.rows[BIKE].view_of() }
+
+/// The same for the lettering over the picture.
+pub fn Ink.set_on_picture(k: Ink) -> [f32] { k.rows[FLAT].view_of() }
+
+fn letters(k: Ink, mut l: stage.List, kind: u64, how: u32, across: f32) {
+    let many = (k.rows[kind].len() / EACH).to_u32()
+    if many == 0 { return }
+    l.fill(LAID, (kind * MOST * EACH * 4).to_u32(), k.rows[kind])
+    l.how(how)
+    l.bind(0, SHEET)
+    l.draw(LETTERS + kind.to_u32(), LETTERS + kind.to_u32(), 0, 6, 0, many, [across, 0.0, 0.0, 0.0])
+}
+
+/// One letter on the bike, or the veil and one letter on the finished picture, for `scene.warm`.
+pub fn warm(mut l: stage.List, on_bike: bool) {
+    let none: [f32; 4] = [0.0; 4]
+    l.how(if on_bike { stage.OVER + stage.TEST } else { stage.OVER })
+    l.bind(0, SHEET)
+    let kind: u32 = if on_bike { BIKE.to_u32() } else { FLAT.to_u32() }
+    l.draw(LETTERS + kind, LETTERS + kind, 0, 6, 0, 1, none)
+}
+
+/// The letters on the bike, in the pass of the cockpit, after what they are painted on.
+pub fn draw_on_bike(k: Ink, mut l: stage.List) { letters(k, mut l, BIKE, stage.OVER + stage.TEST, 0.0) }
+
+/// The tin and its lettering.
+pub fn draw_flat(k: Ink, mut l: stage.List, across: f32) {
+    if k.backing[0] > 0.0 { tin.behind(mut l, k.backing) }
+    for plate in k.plates { tin.draw(plate, mut l, across, k.fuel, k.gold) }
+    letters(k, mut l, FLAT, stage.OVER, across)
+}

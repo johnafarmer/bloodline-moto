@@ -1,0 +1,303 @@
+// What the page can call. The world lives on Blood's own heap, and the page holds the number it is found by.
+namespace doors
+
+/// Makes a world and answers its number. `flags` are in world.blood, and `where_` is the number of a place, as `place.numbered` knows them.
+@export("line_start")
+pub fn line_start(seed: u32, flags: u32, where_: u32) -> u64 { std.hot.box_new(world.new(seed, flags, place.numbered(where_))) }
+
+/// Makes the next piece of what is seen. Answers how much is done, 0 to 1. Called until it says 1, and all over again with `again` when the browser took the
+/// graphics card away: 1 to go on as before, 2 to ask for as little as possible from now on.
+@export("line_make")
+pub fn line_make(it: u64, again: u32) -> f32 needs { stage.Card } {
+    std.hot.with_box_mut<world.World, f32>(it, { w =>
+        if again != 0 {
+            w.wipe.close()
+            w.made = 0
+            w.shaded = 0
+            w.letters = 0
+            w.started = 0
+            w.warmed = 0
+            w.opened = -1.0
+            // The card was taken away more than once. Whoever asks for the least takes no chances with the next one.
+            if again > 1 { w.pace.humble() }
+            w.ground.asked = false
+            w.ground.plain = false
+            w.city = city.blank()
+            w.bike = bike.blank()
+            w.making = bike.start()
+            let all = w.crew.all.clone()
+            w.crew = bike_whole.Crew { all, ..bike_whole.blank() }
+            w.crew_making = bike_whole.start()
+            w.choice.pictured = false
+        }
+        if w.flags & world.BLIND == 0 {
+            if w.letters == 0 {
+                w.ground.book = shade.Book.new()
+                w.ground.book.fill(sky.day(place.day(place.numbered(w.choice.here))))
+                light.make()
+                stage.Layout.new().make(finish.NOTHING, 0)
+                ink.make(mut w.ink, mut w.ground.book)
+                parts.tell(w.ground.book)
+                w.letters = 1
+                return 0.0
+            }
+            // The browser works on them while the letters are drawn.
+            if w.started < scene.STARTS {
+                scene.start(mut w.ground.book, mut w.dust, place.numbered(w.choice.here), world.shows_two(w), w.flags & world.STILL != 0, w.started)
+                w.started += 1
+                if w.started == scene.STARTS {
+                    parts.tell(w.ground.book)
+                    if w.width > 1 { finish.fit(w.pace.of(w.width), w.pace.of(w.height), w.pace.plain()) }
+                }
+                return 0.0
+            }
+            if w.letters <= ink.goes(w.ink) {
+                if (ink.ready() || stage.Card.making() == 0) && stage.Card.behind() < 2 {
+                    w.list.begin()
+                    ink.fill(w.ink, mut w.list, w.letters - 1)
+                    w.list.run()
+                    w.letters += 1
+                }
+                return 0.0
+            }
+            warm(mut w)
+        }
+        // First the mountain, which is needed to ride. Then what is seen of everything.
+        let there = world.rise(mut w)
+        if there < 1.0 { return there * scene.LAND_RISEN }
+        if w.flags & world.BLIND != 0 { return 1.0 }
+        if w.made < scene.PIECES {
+            scene.make(mut w.ground, mut w.city, mut w.bike, mut w.making, mut w.crew, mut w.crew_making, mut w.beasts, w.land[0], w.made)
+            w.made += 1
+            return scene.share(w.made)
+        }
+        if w.width <= 1 { return if stage.Card.waiting() > 0 { scene.ALL_MADE } else { 1.0 } }
+        if w.warmed < scene.WARMS { return scene.ALL_MADE + 0.08 * w.warmed.to_f32() / scene.WARMS.to_f32() }
+        if stage.Card.waiting() > 0 { return scene.shown(w.shaded) }
+        if w.shaded > scene.SHADES { return 1.0 }
+        // The shade of the whole world takes far longer than any picture. It is drawn before anybody looks, a part at a time so that the card is never away for long, and waited for. Then a first picture.
+        if w.shaded < scene.SHADES { shade_world(mut w, w.shaded) } else { picture(mut w, 0.0) }
+        w.shaded += 1
+        w.pace.quiet()
+        scene.shown(w.shaded)
+    })
+}
+
+/// Draws the opening gauge while the mountain and the bike are made.
+@export("line_opening")
+pub fn line_opening(it: u64, progress: f32, seconds: f32) needs { stage.Card } {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        if w.flags & world.BLIND != 0 || w.letters <= ink.goes(w.ink) || w.width <= 1 { return }
+        // Many pieces are made between two pictures of a screen, and waiting for a program tells the page the same thing many times.
+        if progress >= w.opened && w.opened >= 0.0 && (progress - w.opened < 0.008 || seconds >= w.plate_at && seconds - w.plate_at < 0.015) { return }
+        w.opened = progress
+        w.plate_at = seconds
+        w.ink.begin()
+        w.list.begin()
+        // The two kinds of lettering share a frame block, before there is a world to fill it.
+        w.list.tie(0, light.FRAMES)
+        tin.night(mut w.list)
+        let across = w.width.to_f32() / w.height.to_f32()
+        title.opening(mut w.ink, across, progress, seconds)
+        ink.draw_flat(w.ink, mut w.list, across)
+        w.list.run()
+    })
+}
+
+/// The canvas in real pixels.
+@export("line_resize")
+pub fn line_resize(it: u64, width: u32, height: u32) needs { stage.Card, stage.Page } {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        w.opened = -1.0
+        w.width = std.num.max(width, 1)
+        w.height = std.num.max(height, 1)
+        w.pace.quiet()
+        stage.Page.size(w.width, w.height)
+        w.wipe.close()
+        if w.flags & world.BLIND == 0 { finish.fit(w.pace.of(w.width), w.pace.of(w.height), w.pace.plain()) }
+    })
+}
+
+/// A preference of the device. It changes only what the rider sees and hears.
+@export("line_motion")
+pub fn line_motion(it: u64, less: u32) {
+    std.hot.with_box_mut<world.World, ()>(it, { w => w.fun.less = less != 0 })
+}
+
+@export("line_key")
+pub fn line_key(it: u64, code: [u8], down: u32) {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        let name = std.text.from_utf8_slice(code) catch { std.Malformed { .. } => return }
+        w.hands.key(name, down != 0)
+    })
+}
+
+/// The controller in use, or no numbers when there is none.
+@export("line_pad")
+pub fn line_pad(it: u64, numbers: [f32]) { std.hot.with_box_mut<world.World, ()>(it, { w => w.hands.controller(numbers) }) }
+
+/// Mouse in points of the page from the upper left corner, and a primary click.
+@export("line_mouse")
+pub fn line_mouse(it: u64, x: f32, y: f32, click: u32) {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        if !w.halt.on { return }
+        let h = w.hands.touch.high
+        w.halt.board.point(menu.Point { x: x / h, y: 1.0 - y / h, take: click != 0 })
+    })
+}
+
+/// Where fingers are on the glass, as kit/stage/fingers.blood lists it.
+@export("line_touch")
+pub fn line_touch(it: u64, numbers: [f32]) { std.hot.with_box_mut<world.World, ()>(it, { w => w.hands.fingers(numbers) }) }
+
+/// Nobody is looking any more, so nobody holds a key, and a race that is ridden with thumbs waits.
+@export("line_away")
+pub fn line_away(it: u64) {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        w.hands.release()
+        world.wait_for_thumbs(mut w)
+        w.pace.quiet()
+    })
+}
+
+/// What was kept on an earlier visit, byte for byte. What is no true run is forgotten for good.
+@export("line_kept")
+pub fn line_kept(it: u64, bytes: [u8]) needs { stage.Page } {
+    if !ghost.true_run(bytes) { return stage.Page.keep([]) }
+    std.hot.with_box_mut<world.World, ()>(it, { w => world.remember(mut w, bytes) })
+}
+
+/// What the player chose for himself on an earlier visit. What is no choice of ours changes nothing.
+@export("line_settings")
+pub fn line_settings(it: u64, bytes: [u8]) {
+    let .Some(s) = settings.unpack(bytes) else { return }
+    std.hot.with_box_mut<world.World, ()>(it, { w => w.set = s })
+}
+
+/// The number of another place that can be chosen, whose picture and best run the page should hand over, or -1.
+@export("line_wants")
+pub fn line_wants(it: u64) -> f32 { std.hot.with_box<world.World, f32>(it, { w => if world.wants(w) == world.STAYS { -1.0 } else { world.wants(w).to_f32() } }) }
+
+/// The picture of that place, as `tools/still.mjs` has kept it.
+@export("line_still")
+pub fn line_still(it: u64, bytes: [u8]) needs { stage.Card } { std.hot.with_box_mut<world.World, ()>(it, { w => w.choice.pictured = choose.picture(bytes) }) }
+
+/// What was kept of the best run there.
+@export("line_best")
+pub fn line_best(it: u64, bytes: [u8]) { std.hot.with_box_mut<world.World, ()>(it, { w => w.choice.other_best = ghost.time_of(bytes) }) }
+
+/// Lets so many seconds go by, and draws when `seen` is not 0.
+@export("line_frame")
+pub fn line_frame(it: u64, seconds: f32, seen: u32) needs { stage.Card, stage.Page } {
+    std.hot.with_box_mut<world.World, ()>(it, { w =>
+        let begun = w.race.begun
+        let between = world.pass(mut w, std.f32.clamp(seconds, 0.0, 0.25))
+        // How long the last picture is ago, when there should be one now.
+        let steady = w.flags & (world.BLIND | world.STEADY) != 0
+        let now: Option<f32> = if seen == 0 || !steady && seconds > 0.0 && stage.Card.behind() >= LINE { w.pace.waits(seconds) } else if steady { .Some(0.0) } else { w.pace.turn(seconds) }
+        if !steady { keep_up(mut w, now ?? 0.0, w.race.begun != begun) }
+        let numbers = world.heard(mut w)
+        stage.Page.hear(numbers)
+        world.sing(w)
+        if w.race.keep {
+            w.race.keep = false
+            w.race.pack(mut w.keeps)
+            stage.Page.keep(w.keeps.view_of())
+        }
+        if w.settles {
+            w.settles = false
+            stage.Page.settle(w.set.pack())
+        }
+        if w.goes != world.STAYS {
+            stage.Page.go(w.goes)
+            w.goes = world.STAYS
+        }
+        if world.soon(mut w, seconds) is .Some(there) { stage.Page.soon(there) }
+        if now.is_some() && w.flags & world.BLIND == 0 { picture(mut w, between) }
+    })
+}
+
+/// So many pictures the card may still be drawing when the next one is asked for. More would only stand in line, seconds of them on a slow card, and what the hands do would be seen late.
+const LINE: u32 = 2
+
+/// Fewer points when the pictures come late, and one step more again where a race begins. The canvas stays as it is: a browser waits for all that is still being drawn
+/// before it gives a canvas another size, and that would be seen.
+fn keep_up(mut w: world.World, seconds: f32, begins: bool) needs { stage.Card } {
+    let fewer = w.pace.took(seconds)
+    if w.pace.plain() + 1 >= pace.PLAINER && !w.ground.plain {
+        if !w.ground.asked { scene.thrift(mut w.ground, w.land[0]) } else { w.ground.plain = scene.thrifty(w.ground, w.land[0]) }
+    }
+    if begins && w.pace.again() || fewer {
+        w.wipe.close()
+        finish.fit(w.pace.of(w.width), w.pace.of(w.height), w.pace.plain())
+    }
+}
+
+/// Draws the world as it is, between its last two steps.
+fn picture(mut w: world.World, between: f32) needs { stage.Card } {
+    if w.wipe.holds() { wipe.hold(w.wipe, mut w.list, w.ink, w.width.to_f32() / w.height.to_f32(), between); return }
+    let s = world.seen(w, between)
+    // At the last step the wider shade is drawn for every second picture and stands where it was for the one after.
+    s.held = if s.plain >= pace.PLAINER && w.shade_waits { .Some(w.shade_from) } else { .None }
+    w.shade_waits = s.held.is_none()
+    if w.shade_waits { w.shade_from = light.wider(s) }
+    world.muster(mut w, between)
+    let line = world.write(mut w, between, s)
+    w.list.begin()
+    blood_line.send(mut w.list, mut w.well, w.line, w.land[0].trail, w.set.line, w.race, w.near.along, between)
+    beasts.place(mut w.beasts, mut w.list, w.flock, w.crowd, w.burrow, s, w.steps, between)
+    dust.send(mut w.dust, mut w.list)
+    scene.draw(w.land[0], mut w.ground, mut w.city, w.bike, world.seat(w, between), mut w.crew, w.ink, w.beasts, w.dust, world.scenery(w, between), line, w.strand, w.wipe, between, mut w.list, s, w.pace.of(w.width), w.pace.of(w.height))
+    if w.flags & world.STILL != 0 {
+        w.list.begin()
+        choose.keep(mut w.list)
+        w.list.run()
+    }
+}
+
+/// Gets the next few programs ready, when the card has nothing else to do.
+fn warm(mut w: world.World) needs { stage.Card } {
+    let ground = w.warmed >= scene.LANDED
+    if w.warmed == scene.WARMS || w.width <= 1 || ground && w.made < scene.GROUND_MADE || stage.Card.behind() > 1 { return }
+    if (w.warmed == 0 || w.warmed == scene.LANDED) && stage.Card.making() > 0 { return }
+    w.list.begin()
+    if ground { scene.warm_ground(w.land[0], mut w.ground, mut w.list, world.seen(w, 0.0), w.warmed) } else { scene.warm(place.numbered(w.choice.here), world.shows_two(w), mut w.list, w.pace.of(w.width), w.pace.of(w.height), w.warmed) }
+    w.list.run()
+    // The first part draws on the canvas too.
+    if w.warmed == 0 { w.opened = -1.0 }
+    w.warmed += 1
+}
+
+/// Draws one part of the shade of everything that never moves.
+fn shade_world(mut w: world.World, part: u32) needs { stage.Card } {
+    w.list.begin()
+    scene.shade(w.land[0], mut w.ground, mut w.city, mut w.list, world.seen(w, 0.0), part)
+}
+
+/// For tests and pictures.
+@export("line_look")
+pub fn line_look(it: u64, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) { std.hot.with_box_mut<world.World, ()>(it, { w => world.look_from(mut w, x, y, z, yaw, pitch) }) }
+
+/// A fixed moment for pictures, by its name. Answers 1 when there is one.
+@export("line_spot")
+pub fn line_spot(it: u64, name: [u8]) -> u32 {
+    std.hot.with_box_mut<world.World, u32>(it, { w =>
+        let text = std.text.from_utf8_slice(name) catch { std.Malformed { .. } => return 0 }
+        if world.spot(mut w, text) { 1 } else { 0 }
+    })
+}
+
+/// One number of the world, for tests and tools. From 100 on ten for each rival.
+@export("line_read")
+pub fn line_read(it: u64, what: u32) -> f32 { std.hot.with_box<world.World, f32>(it, { w => world.read(w, what) }) }
+
+/// For the depth test in tools/holes.mjs. The same ground a wheel meets, and how far outside the trail it is.
+@export("line_ground")
+pub fn line_ground(it: u64, x: f32, z: f32, edge: u32) -> f32 {
+    std.hot.with_box<world.World, f32>(it, { w =>
+        let l = w.land[0]
+        if edge == 0 { return l.spot(x, z).height }
+        let .Some(n) = l.beside(x, z) else { return 999.0 }
+        n.side.abs() - l.trail.at(n.along).wide * 0.5
+    })
+}

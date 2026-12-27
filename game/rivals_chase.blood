@@ -1,0 +1,161 @@
+// Somebody to chase. Everybody rides at the pace that brings him to his place around you: a few ahead, one after the other, the rest behind and waiting for their moment. How many are ahead changes on
+// the way down, so there is always somebody to pass, and somebody who comes back. It is done with pace alone: every rival rides a real bike with real hands, and nobody is ever moved.
+// Over the last stretch none of this happens any more. Whoever is fastest there is first.
+namespace rivals
+
+/// The last stretch, in meters, that everybody rides for himself.
+pub const LAST: f32 = 400.0
+/// So many meters before it they gather around you.
+const GATHERS: f32 = 700.0
+/// After so many meters it begins. Before that the start sorts itself out.
+const FROM: f32 = 30.0
+/// Where the first one ahead of you rides, in meters, how far the next ones are from each other, and the same behind you.
+const FIRST: f32 = 17.0
+const NEXT: f32 = 13.0
+const CLOSE: f32 = -7.0
+const BEHIND: f32 = -9.0
+/// The place a rival heads for moves this fast at most, in meters a second. A pass takes a few seconds, as it does.
+const SLIDES: f32 = 8.0
+/// How many seconds nobody asks for a place back that has just been won.
+const STAYS: f32 = 3.0
+/// How pace answers a gap that is not right: for every second of riding it is off, and what is learned of it with time.
+const FIRM: f32 = 0.115
+const LEARNS: f32 = 0.012
+/// How much faster he is who is to get past you.
+const RUN: f32 = 0.26
+/// The slowest and the fastest anybody rides because of you, against what is good.
+const SLOWEST: f32 = 0.60
+const FASTEST: f32 = 1.22
+/// The slowest they ride over the last stretch, however slow you are.
+const EARNEST: f32 = 0.860
+
+@derive(Copy)
+pub struct Chase {
+    /// How fast you ride against what is good here, smoothed over some seconds.
+    priv yours: f32
+    /// The same over the last half minute.
+    priv steady: f32
+    /// How many steps you have ridden, and how many a good rider would have needed for the same meters.
+    priv took: f32
+    priv good: f32
+    /// How many of those steps had help from the tank.
+    priv boosted: f32 = 0.0
+    /// How hard the last stretch will be, from -1 to 1. See `strict`.
+    pub hard: f32
+    /// How many should be ahead of you now, and until where.
+    priv ahead: u32
+    priv until: f32
+    priv luck: u32
+    /// Set when the last stretch has begun.
+    priv last: bool
+    priv fair: f32
+}
+
+/// `fair` is `course.fair`.
+fn calm(seed: u32, fair: f32) -> Chase { Chase { yours: 0.92, steady: 0.92, took: 0.0, good: 0.0, hard: 0.0, ahead: 3, until: 180.0, luck: seed | 1, last: false, fair } }
+
+/// The faster you have been all the way down, the farther ahead they aim to begin the last stretch. Once they reach it their pace is set.
+/// `TELLS` is how much faster or slower than `course.fair` it takes to be a quick or a slow one.
+const TELLS: f32 = 0.038
+
+fn strict(c: Chase) -> f32 { std.f32.clamp((c.good / std.f32.max(c.took, 1.0) - c.fair) / TELLS, -1.0, 1.0) }
+
+/// Whether two bikes can change places from here on.
+fn Pack.passable(p: Pack, along: f32) -> bool {
+    let v = p.verges[std.num.min(std.f32.max(along, 0.0).to_u64(), p.verges.len() - 1)]
+    std.f32.max(v[0], v[1]) > ROOM + 0.06
+}
+
+/// Whether this one lets you by when you come up: when there are more ahead than there should be, and over the last stretch, where nobody rides by a plan. Whoever has just gone past you does not.
+fn Pack.yields(p: Pack, r: Rival, you: Other) -> bool {
+    let many: u32 = 0
+    for o in p.all { if o.along > you.along { many += 1 } }
+    r.since > STAYS && (p.chase.last || many > p.chase.ahead)
+}
+
+/// Finds everybody's place around you and the pace that brings him there. Once in every step, before anybody rides.
+fn Pack.lead(mut p: Pack, t: trail.Trail, you: Other) {
+    if p.all.len() == 0 || p.all[0].ride.held { return }
+    let c = p.chase
+    let good = std.f32.max(t.at(you.along).speed, 5.0)
+    if you.along > FROM {
+        c.took += 1.0
+        if you.boost { c.boosted += 1.0 }
+        c.good += you.speed / good
+    }
+    if !you.out && you.along > 40.0 {
+        c.yours = ride.ease(c.yours, std.f32.clamp(you.speed / good, 0.45, 1.25), 0.22)
+        // Getting going again after a fall says nothing about how fast you are.
+        if you.speed > good * 0.7 { c.steady = ride.ease(c.steady, std.f32.min(you.speed / good, 1.25), 0.04) }
+    }
+    if !c.last && you.along > t.length() - LAST {
+        c.last = true
+        // From here on everybody rides his own race, as fast as he is today.
+        let pace = t.course.finish_pace
+        // After a slow descent they can make up a little pace. Discount the share the tank gave you:
+        // holding the button all the way down gives just under one step in three on boost.
+        let spent = c.boosted / c.took.max(1.0)
+        let slow = std.f32.smoothstep(0.0, 0.09, -c.hard) * (1.0 - 3.0 * spent).max(0.0)
+        let change = if c.hard > 0.0 { pace[2] * c.hard } else { pace[1] * slow }
+        for r in mut p.all { r.own = std.f32.clamp((c.steady + r.learned) * r.spurt * (1.0 - pace[0] + change), EARNEST, FASTEST) }
+    }
+    if c.last || you.along < FROM {
+        p.chase = c
+        return
+    }
+    if you.along > c.until {
+        // One more or one less than before, and never nobody.
+        c.until = you.along + t.course.change * (0.7 + 0.6 * parts.next(mut c.luck))
+        c.ahead = if c.ahead >= 3 { 2 } else if c.ahead == 1 { 2 } else if parts.next(mut c.luck) < 0.5 { 1 } else { 3 }
+    }
+    // Everybody comes to the last stretch close together, two ahead of you.
+    let nears = you.along > t.length() - LAST - GATHERS
+    if nears {
+        c.hard = strict(c)
+        c.ahead = 2
+    }
+    // Leave room to close at speed on the run into the last stretch.
+    let first = if nears { 15.0 + 4.0 * c.hard + 10.0 * std.f32.smoothstep(22.0, 25.0, good) } else { FIRST }
+    let next = if nears { 8.0 } else { NEXT }
+    let ways = p.passable(you.along)
+    // Who is where: `before` are those between him and you on his side.
+    let many: u32 = 0
+    for r in p.all { if r.along > you.along { many += 1 } }
+    for i in 0..p.all.len() {
+        let r = p.all[i]
+        let gap = r.along - you.along
+        // Whoever has just gone past, you or he, stays past for a while.
+        r.since += ride.STEP
+        if r.leads != gap > 0.0 {
+            r.leads = gap > 0.0
+            r.since = 0.0
+        }
+        let fresh = r.since < STAYS
+        let before: u32 = 0
+        for o in p.all { if gap > 0.0 && o.along > you.along && o.along < r.along || gap <= 0.0 && o.along <= you.along && o.along > r.along { before += 1 } }
+        let wants = if gap > 0.0 {
+            // The first one ahead gives his place up when there are too many.
+            if many > c.ahead && before == 0 && ways && !fresh { CLOSE } else { first + (before - (if many > c.ahead && before > 0 { 1u32 } else { 0u32 })).to_f32() * next }
+        } else {
+            // The first one behind comes when there are too few.
+            if many < c.ahead && before == 0 && ways && !fresh { first } else { CLOSE + before.to_f32() * (if nears { -4.0 } else { BEHIND }) }
+        }
+        r.place += std.f32.clamp(wants - r.place, -SLIDES * ride.STEP, SLIDES * ride.STEP)
+        // Not farther from where he is than he can make good soon.
+        r.place = std.f32.clamp(r.place, gap - 40.0, gap + 40.0)
+        let off = std.f32.clamp((r.place - gap) / std.f32.max(good, 8.0), -3.0, 3.0)
+        // Only near his place. Whoever is far behind would learn to rush, and still rush over the last stretch.
+        if std.f32.abs(off) < 0.8 { r.learned = std.f32.clamp(r.learned + off * LEARNS * ride.STEP, -0.12, 0.12) }
+        // Whoever is to get past you takes a run at it.
+        let run = if gap < 4.0 && r.place > 0.0 { RUN } else if gap > 0.0 && r.place < 0.0 { -0.12 } else { 0.0 }
+        r.own = std.f32.clamp(c.yours + r.learned + off * FIRM + run, SLOWEST, FASTEST)
+        // Give a rider who has come off time to get going again.
+        if gap > 42.0 { r.own = r.own.min(std.f32.lerp(1.0, 0.24, std.f32.smoothstep(42.0, 70.0, gap))) }
+        // If everybody is ahead, the last looks back and lets you catch him.
+        if gap > 24.0 && before == 0 && many.to_u64() == p.all.len() {
+            r.own = r.own.min(std.f32.lerp(0.92, 0.03, std.f32.smoothstep(24.0, 40.0, gap)))
+        }
+        p.all[i] = r
+    }
+    p.chase = c
+}

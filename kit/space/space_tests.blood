@@ -1,0 +1,32 @@
+namespace space
+
+fn near(a: V3, b: V3) -> bool { a.minus(b).long() < 0.00001 }
+
+test "a turn to the left takes ahead to the left" {
+    let left = turn(UP, std.f32.HALF_PI)
+    assert near(left.apply(AHEAD), v3(-1.0, 0.0, 0.0))
+    assert near(left.back().apply(left.apply(v3(1.0, 2.0, 3.0))), v3(1.0, 2.0, 3.0))
+}
+
+test "facing looks where it is told and stays upright" {
+    for way in [v3(1.0, -0.4, 0.2), v3(-0.3, 0.1, 5.0), v3(0.0, 0.2, -1.0), v3(-1.0, 0.0, 0.01)] {
+        let t = facing(way, UP)
+        assert near(t.apply(AHEAD), way.unit())
+        assert std.f32.abs(t.apply(RIGHT).y) < 0.00001
+        assert t.apply(UP).y > 0.0
+    }
+}
+
+test "spinning adds up to a turn" {
+    let t = STILL
+    for _ in 0..120 { t = t.spun(v3(0.0, std.f32.HALF_PI, 0.0), 1.0 / 120.0) }
+    assert near(t.apply(AHEAD), v3(-1.0, 0.0, 0.0))
+}
+
+test "a lens puts near at the front and far at the back" {
+    let l = lens(1.2, 1.6, 0.5, 400.0)
+    let front = l.after(placed(STILL, v3(0.0, 0.0, -0.5), 1.0))
+    let back = l.after(placed(STILL, v3(0.0, 0.0, -400.0), 1.0))
+    assert std.f32.abs(front.m[14] / front.m[15] + 1.0) < 0.0001
+    assert std.f32.abs(back.m[14] / back.m[15] - 1.0) < 0.0001
+}

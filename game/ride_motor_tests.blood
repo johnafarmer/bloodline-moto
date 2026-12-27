@@ -1,0 +1,105 @@
+namespace ride
+
+test "the gears go up with the speed and down again, and never hunt" {
+    let g = Lab {}
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 1.0 }, 1)
+    let shifts: u32 = 0
+    for _ in 0..840 {
+        r.step(g, hands.Meaning { throttle: 1.0 })
+        if r.said & (SAID_SHIFT_UP | SAID_SHIFT_DOWN) != 0 { shifts += 1 }
+    }
+    assert r.motor.gear == 4
+    assert shifts == 4
+    for _ in 0..600 {
+        r.step(g, hands.Meaning { front: 0.8, rear: 0.8 })
+        if r.said & (SAID_SHIFT_UP | SAID_SHIFT_DOWN) != 0 { shifts += 1 }
+    }
+    assert r.motor.gear == 0
+    assert shifts == 8
+}
+
+test "it climbs a steep slope from a standstill and keeps gaining" {
+    let g = Lab { drop: -0.35 }
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 1)
+    for _ in 0..840 { r.step(g, hands.Meaning { throttle: 1.0 }) }
+    assert r.speed() > 15.0
+    assert r.falls == 0
+}
+
+test "in the air an open throttle runs into the limiter, over and over" {
+    let g = Lab {}
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 20.0 }, 1)
+    r.at.y += 12.0
+    let cuts: u32 = 0
+    for _ in 0..150 {
+        r.step(g, hands.Meaning { throttle: 1.0 })
+        if r.said & SAID_LIMITER != 0 { cuts += 1 }
+    }
+    assert cuts > 3
+    assert r.motor.per_minute() > 8800.0
+    assert r.motor.per_minute() < 10500.0
+}
+
+test "shutting the throttle at high revs spits for a while, then is quiet" {
+    let g = Lab {}
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 26.0 }, 3)
+    for _ in 0..240 { r.step(g, hands.Meaning { throttle: 1.0 }) }
+    let pops: u32 = 0
+    for _ in 0..240 {
+        r.step(g, hands.Meaning {})
+        if r.said & SAID_POP != 0 { pops += 1 }
+    }
+    assert pops > 3
+    assert pops < 60
+    for _ in 0..120 {
+        r.step(g, hands.Meaning {})
+        assert r.said & SAID_POP == 0
+    }
+}
+
+test "standing still it idles and does not stall" {
+    let g = Lab {}
+    let r = Ride.new(g, Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 1)
+    for _ in 0..360 { r.step(g, hands.Meaning {}) }
+    assert r.motor.per_minute() > 1500.0
+    assert r.motor.per_minute() < 2300.0
+}
+
+@tag("native")
+test "fifth carries a rider from a standing start to 135 km/h on the flat" {
+    let r = put(FLAT, 0.0)
+    r.nimble = true
+    let s = hold_still(mut r, FLAT, GAS, 20.0)
+    assert s.fastest > 133.0 * KMH && s.fastest < 138.0 * KMH
+    assert s.air == 0.0 && r.falls == 0
+}
+
+@tag("native")
+test "full braking from top speed and above it holds both wheels straight and in a turn" {
+    for kind in [ground.DIRT, ground.GRASS, ground.GRAVEL, ground.ROCK] {
+        for drop in [0.0f32, 0.30] {
+            for lean in [0.0f32, 0.6] {
+                for speed in [39.0f32, 47.0] {
+                    let g = Lab { kind, drop }
+                    let r = put(g, speed)
+                    r.nimble = true
+                    let far = 0.0f32
+                    for _ in 0..1200 {
+                        let was = heading_of(r.going)
+                        r.step(g, hands.Meaning { front: 1.0, rear: 1.0, lean })
+                        far += r.speed() * STEP
+                        if r.speed() < 1.0 { break }
+                        assert r.rear.touching
+                        if r.speed() > 3.0 {
+                            assert r.front.spin.min(r.rear.spin) * WHEEL > 0.75 * r.speed()
+                            assert wrapped(heading_of(r.going) - was).abs() < 0.025
+                        }
+                    }
+                    assert r.falls == 0 && r.speed() < 1.0
+                    let room = if drop > 0.0 { 0.073 } else { 0.054 }
+                    assert far < room * speed * speed
+                }
+            }
+        }
+    }
+}

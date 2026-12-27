@@ -1,0 +1,142 @@
+// A few fair-weather clouds over the city and between its streets. They say how high up everything is.
+namespace sky_clouds
+
+const PROGRAM: u32 = 101
+const MESH: u32 = 101
+const EACH: u32 = 120
+const WISPS: u32 = 22
+const MANY: u32 = WISPS * 6 + 8 * 4
+
+/// The shadows of the larger clouds. Each bank trails away to one side in the wind.
+pub fn shadows(banks: [[f32; 4]; 8]) -> shade.Piece {
+    shade.piece("cloud_shadows", [light.frame()], shade.Glsl"""
+        float cloud_shade(vec2 p, float high) {
+          const vec4 banks[8] = vec4[8](${banks[0]}, ${banks[1]}, ${banks[2]}, ${banks[3]}, ${banks[4]}, ${banks[5]}, ${banks[6]}, ${banks[7]});
+          float near = 4.0;
+          for (int i = 0; i < 8; i++) {
+            vec4 bank = banks[i];
+            vec2 d = (p - bank.xz + (bank.y - high) * sun.xz / sun.y) / bank.w;
+            d.x = 0.69 * (d.x - 0.12);
+            near = min(near, dot(d, d));
+          }
+          return 1.0 - smoothstep(0.06, 1.28, near);
+        }
+        """)
+}
+
+/// Middle, half width, half height and a number of its own for every cloud, the farthest first.
+fn places(banks: [[f32; 4]; 8]) -> Vec<[f32; 6]> {
+    let all: Vec<[f32; 6]> = []
+    let luck: u32 = 4711
+    // Strands of high cloud and scraps low over the distant hills.
+    for i in 0..WISPS {
+        let ahead = 17600.0 - i.to_f32() * 545.0
+        let side = (parts.next(mut luck) - 0.5) * ahead * 1.9
+        let high = if i % 5 == 2 { 3250.0 + 980.0 * parts.next(mut luck) } else { 820.0 + 740.0 * parts.next(mut luck) }
+        for j in 0..6 {
+            let w = 70.0 + 211.0 * parts.next(mut luck)
+            let x = side + (parts.next(mut luck) - 0.5) * 2920.0
+            let y = high + 360.0 * parts.next(mut luck)
+            all.push([x, y, -ahead + j.to_f32() * 92.0, w, w * (0.17 + 0.15 * parts.next(mut luck)), parts.next(mut luck) * 90.0])
+        }
+    }
+    for bank in banks {
+        let w = bank[3]
+        for (x, y, z, size) in [(-0.74f32, 0.04f32, -0.21f32, 0.49f32), (0.0f32, 0.0f32, 0.0f32, 1.0f32), (0.63f32, -0.08f32, 0.27f32, 0.64f32), (1.42f32, -0.12f32, 0.42f32, 0.32f32)] {
+            let wide = w * size * (0.56 + 0.72 * parts.next(mut luck))
+            let tall = wide * (0.38 + size * parts.next(mut luck) * 0.28)
+            all.push([bank[0] + w * x, bank[1] + w * y, bank[2] + w * z, wide, tall, parts.next(mut luck) * 90.0])
+        }
+    }
+    // The thin strands overlap the banks. Blend the far edges first.
+    all.sort_by { a, b => if a[2] < b[2] { Ordering.Less } else if a[2] > b[2] { Ordering.Greater } else { Ordering.Equal } }
+    all
+}
+
+/// The valley and the stand use the same cloud shapes in different parts of the sky.
+pub fn make(mut book: shade.Book, day: sky.Day) needs { stage.Card } {
+    parts.program(mut book, PROGRAM, "clouds", shade.piece("cloud_corners", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec3 middle;
+        layout(location = 1) in vec3 what;
+        out vec3 from;
+        flat out vec3 to, is;
+        void main() {
+          vec2 at = vec2(gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4 ? 1.0 : -1.0, gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5 ? 1.0 : -1.0);
+          to = middle - eye.xyz; is = what;
+          vec3 back = -normalize(to), side = normalize(cross(vec3(0.0, 1.0, 0.0), back)), top = cross(back, side);
+          from = to + side * at.x * what.x * 1.15 + top * at.y * (what.y * 1.2 + what.x * 0.5 * abs(back.y));
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """), shade.piece("cloud_points", [sky.surface(), sky.chance()], shade.Glsl"""
+        in vec3 from;
+        flat in vec3 to, is;
+        out vec4 color;
+        // How thick the cloud is at a place in it. It swells upward and is flat below.
+        float thick(vec3 q, float fine) {
+          float lumps = noise(q * vec3(3.4, 3.1, 3.4) + is.z) - 0.5;
+          if (fine > 0.0) lumps += (noise(q * vec3(8.5, 6.7, 8.5) + is.z * 3.0) - 0.5) * 0.39;
+          float cap = length(q * vec3(1.0, 0.90, 1.0));
+          // The torn edge belongs to the crown. The whole bank rests on one soft, level base.
+          float base = smoothstep(-0.24, -0.03, q.y + 0.04 * lumps);
+          return clamp((0.66 - cap + lumps * (0.35 + 0.39 * smoothstep(0.0, 0.36, q.y))) * 2.2, 0.0, 1.0) * base;
+        }
+        void main() {
+          vec3 way = normalize(from), size_ = vec3(is.x, is.y, is.x * 0.75);
+          // Where the way through the cloud begins and ends: a ball, once everything is measured in halves of the cloud.
+          vec3 o = -to / size_, d = way / size_;
+          float a = dot(d, d), b = dot(o, d), c = dot(o, o) - 1.2, h = b * b - a * c;
+          if (h <= 0.0) discard;
+          h = sqrt(h);
+          // Thin strands are only one tuft deep.
+          if (is.y < is.x * 0.32) {
+            vec3 q = o - d * (b / a);
+            vec2 p = vec2(q.x + q.z * 0.38, q.y - q.z * 0.65);
+            float tuft = noise(p * vec2(4.0, 2.4) + is.z) + 0.47 * noise(p * 9.0 + is.z);
+            float solid = 0.72 * smoothstep(0.14, 0.87, tuft - dot(q, q));
+            color = vec4(air(vec3(1.38, 1.49, 1.68), from) * solid, solid);
+            return;
+          }
+          float near = max((-b - h) / a, 0.0), far = (-b + h) / a, step_ = (far - near) / 12.0;
+          float t = near + step_ * 0.5;
+          float left = 1.0; vec3 sum = vec3(0.0);
+          for (int i = 0; i < 12 && left > 0.03; i++, t += step_) {
+            vec3 q = o + d * t;
+            float here = thick(q, 1.0);
+            if (here <= 0.0) continue;
+            // The side toward the sun is white, the far side and the bottom are blue and grey.
+            float shaded = thick(q + sun.xyz * vec3(0.17, 0.28, 0.17), 0.0);
+            float high = smoothstep(-0.12, 0.48, q.y);
+            vec3 glow = SUNLIGHT * (0.23 + 0.41 * high) * exp(-shaded * 4.2) + mix(vec3(0.13, 0.19, 0.30), vec3(0.54, 0.64, 0.86), high);
+            float part_ = 1.0 - exp(-here * step_ * 6.2 / is.x);
+            sum += glow * part_ * left; left *= 1.0 - part_;
+          }
+          float solid = 1.0 - left;
+          if (solid < 0.01) discard;
+          if (ON_STAND) sum = 1.86 * sum + vec3(0.46, 0.59, 0.82) * solid;
+          color = vec4(air(sum / solid, from) * solid, solid);
+        }
+        """))
+    let numbers: Vec<f32> = []
+    for p in places(day.clouds) { for k in 0..6 { numbers.push(p[k]) } }
+    // Above the ridge, where the waiting bike looks out. Each bank trails away in little pieces.
+    let luck: u32 = 183
+    for bank in day.high_clouds {
+        let (x, y, z, w) = (bank[0], bank[1], bank[2], bank[3])
+        let side = space.v3(-z, 0.0, x).unit()
+        for (off, size) in [(-0.74f32, 0.51f32), (0.0, 1.0), (0.70, 0.64), (1.35, 0.35)] {
+            let wide = w * size
+            for v in [x + w * off * side.x, y + wide * 0.12, z + w * off * side.z, wide, wide * 0.65, parts.next(mut luck) * 90.0] { numbers.push(v) }
+        }
+    }
+    stage.Card.floats(EACH, stage.VERTICES, numbers)
+    let l = stage.Layout.new()
+    l.each(0, EACH, 3, stage.F32, 24, 0)
+    l.each(1, EACH, 3, stage.F32, 24, 12)
+    l.make(MESH, 0)
+}
+
+/// After the sky, in the far pass.
+pub fn draw(mut l: stage.List, waiting: bool) {
+    l.how(stage.TEST + stage.OVER)
+    l.draw(PROGRAM, MESH, 0, 6, if waiting { MANY } else { 0 }, if waiting { 4 * 4 } else { MANY }, [])
+}

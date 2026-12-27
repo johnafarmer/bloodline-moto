@@ -1,0 +1,105 @@
+// The descent follows the cuts between fins until it breaks out onto the west rim. The trail is measured on the map, with a fall per meter into each mark.
+namespace utah
+
+priv fn m(x: f32, z: f32, fall: f32, wide: f32) -> course.Mark { course.Mark { x, z, fall, wide } }
+
+pub const ARCH: u64 = 20
+pub const BEAM: u64 = 44
+pub const FLOCK: u64 = 53
+pub const PASS: u64 = 62
+pub const END: u64 = 76
+const TOP: f32 = 2662.0
+
+const MARKS: [course.Mark; 79] = [
+    m(0.0, 60.0, 0.0, 5.0), m(0.0, 30.0, 0.03, 5.0)
+    // The start line stands on a shelf. The first turn gives everybody time to get in line.
+    m(0.0, 0.0, 0.04, 5.0), m(4.0, -63.0, 0.09, 5.0), m(21.0, -119.0, 0.12, 4.7)
+    m(18.0, -168.0, 0.15, 4.2), m(-6.0, -215.0, 0.19, 4.0), m(-15.0, -261.0, 0.17, 4.0)
+    m(3.0, -306.0, 0.16, 3.8), m(29.0, -347.0, 0.19, 4.1), m(34.0, -393.0, 0.2, 4.3)
+    m(13.0, -434.0, 0.21, 3.9), m(-2.0, -477.0, 0.16, 4.0), m(10.0, -522.0, 0.14, 3.8)
+    m(32.0, -568.0, 0.18, 3.8), m(30.0, -620.0, 0.19, 4.2), m(2.0, -661.0, 0.18, 4.0)
+    m(-12.0, -705.0, 0.17, 3.8), m(8.0, -751.0, 0.20, 3.9)
+    // The last fin breaks off high above the arch. The track goes almost straight over the edge.
+    m(10.0, -805.0, 0.33, 3.6), m(0.0, -860.0, 0.39, 3.6), m(3.0, -914.0, 0.40, 3.4)
+    m(22.0, -969.0, 0.40, 3.2), m(53.0, -1021.0, 0.37, 3.0), m(67.0, -1075.0, 0.32, 3.2)
+    // Across the grain and back out to the edge, with the whole valley on the left.
+    m(58.0, -1130.0, 0.22, 3.3), m(35.0, -1188.0, 0.19, 3.5), m(39.0, -1246.0, 0.21, 3.6)
+    m(78.0, -1299.0, 0.25, 3.4), m(128.0, -1341.0, 0.30, 3.1), m(161.0, -1389.0, 0.33, 3.7)
+    m(169.0, -1437.0, 0.28, 4.0), m(149.0, -1491.0, 0.22, 3.9), m(119.0, -1547.0, 0.18, 4.3)
+    m(108.0, -1601.0, 0.20, 4.2), m(122.0, -1653.0, 0.19, 4.0), m(161.0, -1692.0, 0.21, 3.7)
+    m(205.0, -1730.0, 0.30, 3.3), m(227.0, -1785.0, 0.33, 3.4), m(216.0, -1840.0, 0.32, 3.6)
+    m(191.0, -1895.0, 0.29, 4.0), m(180.0, -1953.0, 0.22, 4.2), m(193.0, -2005.0, 0.21, 4.0)
+    // One street crosses the rim.
+    m(225.0, -2057.0, 0.17, 4.0), m(255.0, -2112.0, 0.20, 4.4), m(257.0, -2173.0, 0.20, 4.4)
+    m(226.0, -2226.0, 0.22, 4.0), m(195.0, -2266.0, 0.23, 3.4), m(188.0, -2318.0, 0.28, 3.4)
+    m(214.0, -2364.0, 0.31, 3.8), m(258.0, -2406.0, 0.32, 4.2), m(303.0, -2454.0, 0.23, 4.4)
+    // A slab on the right, a shelf below the trail on the left. A long sight of anything coming down to cross.
+    m(332.0, -2511.0, 0.16, 4.8), m(346.0, -2573.0, 0.15, 5.0), m(344.0, -2633.0, 0.18, 4.6)
+    m(324.0, -2681.0, 0.30, 3.8), m(282.0, -2721.0, 0.31, 3.6), m(246.0, -2764.0, 0.32, 3.5)
+    m(237.0, -2815.0, 0.28, 3.8), m(257.0, -2860.0, 0.23, 4.3), m(289.0, -2904.0, 0.17, 4.4)
+    // Two ways past the last fin. Both run out onto the same lip.
+    m(306.0, -2955.0, 0.16, 5.0), m(308.0, -3015.0, 0.15, 12.6), m(308.0, -3075.0, 0.17, 5.9)
+    m(303.0, -3130.0, 0.20, 5.0), m(277.0, -3182.0, 0.25, 4.3), m(239.0, -3220.0, 0.32, 3.6)
+    // The mesa runs out to a point.
+    m(211.0, -3268.0, 0.35, 3.2), m(208.0, -3315.0, 0.30, 3.4), m(228.0, -3362.0, 0.28, 3.7)
+    m(264.0, -3402.0, 0.31, 3.5), m(293.0, -3445.0, 0.30, 3.5), m(295.0, -3491.0, 0.31, 3.8)
+    m(272.0, -3530.0, 0.31, 4.2), m(242.0, -3572.0, 0.30, 4.2), m(222.0, -3621.0, 0.26, 4.5)
+    m(213.0, -3686.0, 0.16, 5.0), m(205.0, -3746.0, 0.40, 6.0), m(196.0, -3811.0, 0.46, 7.0)
+]
+
+priv fn h(mark: u64, after: f32, kind: u32, up: f32, flat: f32, down: f32, high: f32) -> course.Hop { course.Hop { mark, after, kind, up, flat, down, high } }
+
+pub fn line() -> course.Course {
+    course.Course {
+        top: TOP, marks: MARKS.to_vec(), start: 2, finish: END, edge: (19, ARCH), sheep: [], teeth: [], fair: 1.002, change: 133.0, finish_pace: [0.120, 0.044, -0.022], fork: .Some(PASS)
+        parts: [
+            course.Part { name: "The Fins", mark: 2, rough: 0.52, earth: 1.65, bank: 12.0, swings: 0.55, crowd: true }
+            course.Part { name: "The Arch", mark: 18, rough: 0.11, earth: 0.85, swings: 0.65 }
+            course.Part { name: "The Rim", mark: 22, rough: 0.47, earth: 0.65 }
+            course.Part { name: "The Slant", mark: 29, rough: 0.44, earth: 0.66, bank: -3.0 }
+            course.Part { name: "The Cracks", mark: 35, rough: 0.46, earth: 0.65 }
+            course.Part { name: "Under the Beam", mark: 42, rough: 0.30, earth: 0.95 }
+            course.Part { name: "Bighorn", mark: 50, rough: 0.40, earth: 0.80 }
+            course.Part { name: "The Pass", mark: 60, rough: 0.13, earth: 0.95, swings: 0.2 }
+            course.Part { name: "The Nose", mark: 65, rough: 0.44, earth: 0.73 }
+        ]
+        gates: [1, 3, 5, 6, 8]
+        worked: [(2, 8.0, 32.0, 3.3), (PASS, 0.0, 36.0, 2.4), (END, -4.0, 30.0, 2.2)]
+        rims: [(4, 8.0, 24.0, 0.28), (7, -4.0, 24.0, 0.31), (10, -5.0, 28.0, 0.34), (12, -1.0, 26.0, 0.29), (14, 11.0, 22.0, 0.3), (17, -4.0, 27.0, 0.28)]
+        hops: [
+            h(5, 8.0, course.HOLLOW, 11.0, 0.0, 11.0, 0.45), h(8, 24.0, course.ROLLER, 13.0, 0.0, 13.0, 0.46)
+            h(13, 9.0, course.HOLLOW, 11.0, 0.0, 11.0, 0.55), h(ARCH, -10.0, course.BREAK, 14.0, 21.0, 16.0, 1.32)
+            h(25, 4.0, course.BREAK, 14.0, 18.0, 16.0, 1.22), h(28, 12.0, course.ROLLER, 12.0, 0.0, 12.0, 0.55)
+            h(32, 8.0, course.ROLLER, 12.0, 0.0, 12.0, 0.54), h(32, 34.0, course.ROLLER, 12.0, 0.0, 12.0, 0.63)
+            h(33, 0.0, course.ROLLER, 12.0, 0.0, 12.0, 0.59), h(33, 26.0, course.ROLLER, 12.0, 0.0, 12.0, 0.48)
+            h(39, 5.0, course.BREAK, 13.0, 17.0, 14.0, 1.20), h(43, 9.0, course.HOLLOW, 11.0, 0.0, 11.0, 0.5)
+            h(49, 5.0, course.DOUBLE, 15.0, 20.0, 17.0, 1.7), h(55, 12.0, course.ROLLER, 10.0, 0.0, 10.0, 0.51)
+            h(PASS, 24.0, course.TABLETOP, 14.0, 19.0, 20.0, 1.38), h(68, 15.0, course.ROLLER, 11.0, 0.0, 11.0, 0.57)
+            h(75, 4.0, course.TABLETOP, 13.0, 17.0, 17.0, 1.52)
+        ]
+    }
+}
+
+/// The mesa is narrow under the arch and at its nose. Elsewhere the land rises on the right and drops on the left.
+pub fn strokes() -> form.Strokes {
+    let ribs: Vec<form.Rib> = []
+    let y = TOP
+    for i in 0..MARKS.len() {
+        let p = MARKS[i]
+        if i > 0 { y -= p.fall * (p.x - MARKS[i - 1].x).hypot(p.z - MARKS[i - 1].z) }
+        let fins = i < 19
+        let shelf = i >= FLOCK - 1 && i <= FLOCK + 1
+        let nose = i >= END - 4 || i >= 19 && i <= 23
+        let lw: f32 = if fins { 12.0 } else if shelf { 8.0 } else if i == PASS { 7.0 } else { 2.6 }
+        ribs.push(form.Rib {
+            x: p.x, z: p.z, y, lw, lg: if fins { 0.04 } else { 0.42 }, lk: if fins { 1.4 } else if shelf { 1.8 } else { 1.55 }
+            rw: if nose { 2.6 } else { 40.0 }, rg: if nose { 0.35 } else if fins { 0.04 } else { -0.53 }, rk: if nose { 1.1 } else { 1.8 }
+        })
+    }
+    form.Strokes {
+        name: .Utah, floor: 170.0, ribs, rocks: [], great: 0
+        grows: life.Grows { trees: -9000.0, crest: -9000.0, pines: (-9000.0, -8000.0, -7000.0, -6000.0), larches: 0.0 }
+    }
+}
+
+pub fn all() -> place.Place { place.Place { course: line(), strokes: strokes() } }

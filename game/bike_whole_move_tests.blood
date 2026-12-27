@@ -1,0 +1,45 @@
+namespace bike_whole_move
+
+fn moved_by(s: Stance, part: u32, p: space.V3) -> space.V3 {
+    let all: Vec<Bone> = []
+    parts(s, mut all)
+    all[part.to_u64()].apply(p)
+}
+
+test "a bike that stands still is as it was made" {
+    let p = space.v3(0.1, 0.6, 0.2)
+    for part in [bike_whole_build.FRAME, bike_whole_build.STEER, bike_whole_build.FORK, bike_whole_build.SWING, bike_whole_build.SHOCK] { assert moved_by(Stance {}, part, p).minus(p).long() < 0.0001 }
+}
+
+test "the suspension lifts the wheels, and the shock ends on the swingarm" {
+    let s = Stance { fork: 0.25, shock: 0.25 }
+    // Wheels are made around their own axles.
+    assert std.f32.abs(moved_by(s, bike_whole_build.REAR_WHEEL, space.ZERO).y - 0.50) < 0.001
+    let up = moved_by(s, bike_whole_build.FRONT_WHEEL, space.ZERO).minus(bike_whole_front.AXLE)
+    assert std.f32.abs(up.long() - 0.15) < 0.001 && up.y > 0.12
+    let foot = bike_whole_body.SHOCK_FOOT
+    assert moved_by(s, bike_whole_build.SHOCK, foot).minus(moved_by(s, bike_whole_build.SWING, foot)).long() < 0.001
+    assert moved_by(s, bike_whole_build.SHOCK, bike_whole_body.SHOCK_TOP).minus(bike_whole_body.SHOCK_TOP).long() < 0.0001
+}
+
+test "bars turn to the right, wheels roll ahead, and the bike leans to the right" {
+    assert moved_by(Stance { steer: 0.3 }, bike_whole_build.FRONT_WHEEL, space.ZERO).x > 0.01
+    // The top of a wheel that rolls ahead moves ahead.
+    assert moved_by(Stance { rear_roll: 0.2 }, bike_whole_build.REAR_WHEEL, space.v3(0.0, 0.35, 0.0)).z < bike_whole_wheels.REAR.z - 0.05
+    let s = Stance { turn: ride.turned(0.0, 0.0, 0.3) }
+    assert s.turn.apply(space.UP).x > 0.25
+}
+
+test "the chain closes on itself and keeps to its sprockets" {
+    let long = bike_whole_wheels.length()
+    let (from, _) = bike_whole_wheels.run(0.0)
+    let (to, _) = bike_whole_wheels.run(long - 0.00001)
+    assert from.minus(to).long() < 0.001
+    let last = from
+    for i in 1..200 {
+        let (p, way) = bike_whole_wheels.run(long * i.to_f32() / 200.0)
+        assert std.f32.abs(way.long() - 1.0) < 0.001
+        assert p.minus(last).long() < long / 200.0 * 1.01
+        last = p
+    }
+}

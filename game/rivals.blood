@@ -1,0 +1,426 @@
+// The five you race. Each is a character: the same bike and the same ground as yours, and hands of his own.
+namespace rivals
+
+pub const MANY: u64 = 5
+/// Everybody there is to run into: the five, and then you.
+pub const YOU: u64 = 5
+
+// Who is who.
+/// Takes the wide line, brakes early, and makes no mistakes worth the name. The fastest of them on a good day.
+pub const SMOOTH: u64 = 0
+/// Late into everything, sideways through the turns, and on the ground now and then.
+pub const WILD: u64 = 1
+/// Lives for the lips: on the gas where others shut it, long in the air.
+pub const LEAPER: u64 = 2
+/// Takes the inside, and closes the door on whoever comes up behind.
+pub const FIGHTER: u64 = 3
+/// Never in a hurry, never down, and looks round for company.
+pub const STEADY: u64 = 4
+
+/// Which colors each wears.
+pub const COLORS: [u32; 5] = [4, 1, 5, 2, 3]
+
+@derive(Copy)
+struct Character {
+    skill: ride.Skill
+    /// How fast he gets away from the start against what is good, and how much of the short line he takes.
+    pace: f32
+    inside: f32
+    /// How much faster than good he goes over a lip.
+    leaps: f32
+    /// How much he throws the back out in a turn, and how much he moves over to keep somebody behind him: 0 to 1.
+    slides: f32
+    shuts: f32
+    /// Mistakes in every kilometer.
+    trips: f32
+    /// How fast he is over the last stretch against your own pace, and the most a good or a bad day makes of it, as shares.
+    spurt: f32
+    days: f32
+}
+
+const PACK: [Character; 5] = [
+    Character { skill: ride.Skill { nerve: 0.54, brakes: 0.46, most: 33.0, pace: 1.0, line: 0.0, shake: 0.03, late: 0.0 }, pace: 0.945, inside: 0.0, leaps: 0.0, slides: 0.35, shuts: 0.0, trips: 0.3, spurt: 1.0, days: 0.03 },
+    Character { skill: ride.Skill { nerve: 0.62, brakes: 0.52, most: 33.0, pace: 1.0, line: 0.0, shake: 0.55, late: 0.07 }, pace: 0.96, inside: 0.35, leaps: 0.0, slides: 1.0, shuts: 0.0, trips: 1.3, spurt: 1.0, days: 0.03 },
+    Character { skill: ride.Skill { nerve: 0.48, brakes: 0.42, most: 33.0, pace: 1.0, line: 0.0, shake: 0.08, late: 0.0 }, pace: 0.909, inside: 0.18, leaps: 0.05, slides: 0.45, shuts: 0.0, trips: 0.8, spurt: 1.0, days: 0.03 },
+    Character { skill: ride.Skill { nerve: 0.50, brakes: 0.46, most: 31.0, pace: 1.0, line: 0.0, shake: 0.10, late: 0.0 }, pace: 0.909, inside: 0.75, leaps: 0.0, slides: 0.5, shuts: 1.0, trips: 0.8, spurt: 1.0, days: 0.03 },
+    Character { skill: ride.Skill { nerve: 0.44, brakes: 0.36, most: 28.0, pace: 1.0, line: 0.0, shake: 0.0, late: 0.0 }, pace: 0.88, inside: 0.52, leaps: 0.0, slides: 0.25, shuts: 0.0, trips: 0.2, spurt: 1.0, days: 0.03 },
+]
+
+/// Where on the trail somebody is, for whoever wants past or wants to stay ahead.
+@derive(Copy)
+pub struct Other {
+    pub along: f32
+    /// Meters right of the middle of the trail.
+    pub side: f32
+    pub speed: f32
+    /// Down, or not there at all.
+    pub out: bool
+    pub at: space.V3 = FAR
+    /// Over to the right, in radians.
+    pub lean: f32 = 0.0
+    pub boost: bool = false
+}
+
+const FAR: space.V3 = space.V3 { x: 99999.0, y: 0.0, z: 99999.0 }
+
+pub const NOBODY: Other = Other { along: -999.0, side: 0.0, speed: 0.0, out: true }
+
+@derive(Copy)
+pub struct Rival {
+    pub ride: ride.Ride
+    pub pose: ride.Pose
+    pub posed: ride.Pose
+    /// Where he is when he is not on his bike.
+    pub fall: rider_fall.Fall
+    /// How he sits while he is.
+    pub sits: bike_whole_ride.Sits
+    /// Meters from the start line.
+    pub along: f32
+    pub side: f32
+    /// The step in which he crossed the finish, 0 until then.
+    pub done: u32
+    priv hands: ride.Rider
+    priv luck: u32
+    /// Meters he moves over from his line, and where he wants that to be.
+    priv off: f32
+    /// Where the next mistake waits, and seconds left of the one he is making.
+    priv trip_at: f32
+    priv trip: f32
+    priv trip_kind: u32
+    /// Whether this one ends on the ground if he slides.
+    priv unsaved: bool
+    priv pace: f32
+    /// The pace that brings him to his place around you, what he has learned about it, and that place, in meters ahead of you.
+    priv own: f32
+    priv learned: f32
+    priv place: f32
+    /// How fast he is today over the last stretch.
+    priv spurt: f32
+    /// Whether he is ahead of you, and seconds since that last changed.
+    priv leads: bool
+    priv since: f32
+    /// Seconds he has hardly moved.
+    priv stuck: f32
+}
+
+pub struct Pack {
+    pub all: Vec<Rival>
+    priv ways: Vec<Way>
+    priv verges: Vec<[f32; 3]>
+    pub chase: Chase
+}
+
+pub fn none() -> Pack { Pack { all: [], ways: [], verges: [], chase: calm(1, 1.0) } }
+
+/// Works out everybody's line, and where there is room to pass. Once, when the mountain is there.
+pub fn make(l: land.Land) -> Pack {
+    let p = none()
+    for c in PACK { p.ways.push(way(l.trail, c.inside, c.leaps)) }
+    p.verges = verges(l)
+    p
+}
+
+// The start: in two staggered rows on the flatter grass, one at each elbow and the others a little ahead, with room for everybody to get to the trail. Meters to the right and ahead.
+const GRID: [(f32, f32); 6] = [(1.4, 2.2), (-2.5, 2.2), (0.0, 5.8), (-2.1, 6.8), (2.1, 6.6), (-0.8, 0.0)]
+
+/// A place on the start line. `YOU` is one too.
+pub fn grid(t: trail.Trail, i: u64) -> ride.Place {
+    let (side, ahead) = GRID[i]
+    let s = t.at(ahead)
+    ride.Place { x: s.x - s.hz * side, z: s.z + s.hx * side, heading: std.f32.atan2(s.hx, -s.hz), speed: 0.0 }
+}
+
+/// Everybody to the start, held there until the race lets go. Any seed will do.
+@overflow(wrap)
+pub fn Pack.line_up(mut p: Pack, l: land.Land, seed: u32) {
+    p.all.clear()
+    p.chase = calm(seed * 13 + 7, l.trail.course.fair)
+    for i in 0..MANY {
+        let r = ride.Ride.new(l, grid(l.trail, i), seed + i.to_u32() * 77 + 5)
+        r.held = true
+        let (side, ahead) = GRID[i]
+        let luck = seed * 31 + i.to_u32() * 1009 + 17
+        let form = 1.0 + (parts.next(mut luck) + parts.next(mut luck) - 1.0) * PACK[i].days
+        let first = 200.0 + parts.next(mut luck) * 1000.0 / PACK[i].trips
+        p.all.push(Rival {
+            ride: r, pose: r.pose(), posed: r.pose(), fall: rider_fall.SITS, sits: bike_whole_ride.Sits {}, along: ahead, side, done: 0, hands: ride.Rider.new(PACK[i].skill, ahead, luck), luck, off: side, trip_at: first, trip: 0.0, trip_kind: 0, unsaved: false,
+            pace: PACK[i].pace, own: PACK[i].pace, learned: 0.0, place: ahead, spurt: PACK[i].spurt * form, leads: true, since: 99.0, stuck: 0.0,
+        })
+    }
+}
+
+/// Nobody swings out onto the turf from here to there, because somebody else is on it.
+pub fn Pack.keep_in(mut p: Pack, t: trail.Trail, from: f32, to: f32) {
+    for i in std.f32.max(from, 0.0).to_u64()..std.num.min(std.f32.max(to, 0.0).to_u64(), p.verges.len()) {
+        let edge = t.at(i.to_f32()).wide * 0.5 - 0.7
+        p.verges[i] = [std.f32.min(p.verges[i][0], edge), std.f32.min(p.verges[i][1], edge), p.verges[i][2]]
+    }
+}
+
+pub fn Pack.let_go(mut p: Pack) { for r in mut p.all { r.ride.held = false } }
+
+pub fn Pack.other(p: Pack, i: u64) -> Other {
+    let r = p.all[i]
+    Other { along: r.along, side: r.side, speed: r.pose.speed, out: r.pose.phase is .Falling, at: r.pose.at, lean: r.pose.lean }
+}
+
+/// One step of everybody. `you` is where you are, `time` the steps since the start. What touches is sorted out by `Pack.touch` afterwards.
+pub fn Pack.step(mut p: Pack, l: land.Land, you: Other, time: u32) {
+    let seen: [Other; 6] = [NOBODY; 6]
+    for i in 0..p.all.len() { seen[i] = p.other(i) }
+    seen[YOU] = you
+    p.lead(l.trail, you)
+    let over = leans(l.trail, you)
+    for i in 0..p.all.len() {
+        let r = p.all[i]
+        let yields = p.yields(r, you)
+        if time.to_f32() * ride.STEP >= 10.0 { r.stumble(PACK[i], you) }
+        r.go(mut p.ways[i], p.verges[std.num.min(std.f32.max(p.all[i].along, 0.0).to_u64(), p.verges.len() - 1)], l, i, seen, over, yields)
+        if r.done == 0 && r.along >= l.trail.length() { r.done = time }
+        p.all[i] = r
+        // Whoever has just been put back stands there now, and nobody else is put on top of him.
+        if r.pose.said & ride.SAID_BACK != 0 { seen[i] = p.other(i) }
+    }
+}
+
+fn Rival.go(mut r: Rival, mut w: Way, verge: [f32; 3], l: land.Land, me: u64, seen: [Other; 6], over: Leans, yields: bool) {
+    r.posed = r.pose
+    if r.ride.held {
+        // Impatient hands: everybody blips the throttle in his own time.
+        let t = r.ride.phase_time * (1.3 + me.to_f32() * 0.37) + me.to_f32() * 1.7
+        r.ride.step(l, hands.Meaning { throttle: std.f32.max(0.0, std.f32.sin(t * 3.0) * 1.5 - 0.9) })
+        r.pose = r.ride.pose()
+        return
+    }
+    let c = PACK[me]
+    // On the mesa let the quickest one close a long gap. Five rushing the same landing would crowd each other out.
+    if l.trail.course.fork is .Some(_) && me != SMOOTH && !over.last {
+        r.own = r.own.min(FASTEST - 0.23 * std.f32.smoothstep(40.0, 62.0, seen[YOU].along - r.along))
+    }
+    let cap = r.choose(w, verge, c, me, seen, over, yields)
+    let end = l.trail.length()
+    // Past the line everybody rolls out and stops one behind the other.
+    let stop = end + 74.0 - me.to_f32() * 7.0
+    // The mesa has room to brake late when you pull away from all five. The hairpins do not.
+    let chase = if over.last || l.trail.course.fork is .None { 0.0 } else { std.f32.smoothstep(30.0, 55.0, seen[YOU].along - r.along) }
+    if chase > 0.0 { for i in 0..MANY { if seen[i].along > r.along { chase = 0.0 } } }
+    let limit = std.f32.lerp(c.skill.most, PACK[SMOOTH].skill.most, chase)
+    let most = if r.along < end { std.f32.min(limit, cap) } else { std.f32.sqrt(std.f32.max(0.0, 5.0 * (stop - r.along))) }
+    // On open ground he can make up some of the pace he gives away for a crest or a turn.
+    let straight = (r.own - r.pace).clamp(0.0, 0.105) + 0.06 * chase
+    r.hands.skill = ride.Skill {
+        nerve: std.f32.min(c.skill.nerve * r.pace * r.pace * 1.1, 0.72) + 0.30 * chase, most, brakes: c.skill.brakes + 0.40 * chase, pace: r.pace + 0.32 * chase, straight
+        shake: c.skill.shake + (if r.trip > 0.0 && r.trip_kind == 1 { 2.6 } else { 0.0 }), ..c.skill
+    }
+    w.off = r.off
+    let want = r.hands.step(w, r.ride)
+    r.play(mut want, c, l)
+    if r.along < end { r.minds(mut want, over, seen[YOU], l.trail.at(r.along).speed) }
+    // Weight over the bars under power. Roll straight before coming across.
+    if r.along < 70.0 {
+        want.lean *= std.f32.smoothstep(3.0, 10.0, r.pose.speed)
+        want.body = std.f32.smoothstep(70.0, 48.0, r.along)
+        want.throttle = want.throttle.min(1.0 - 0.38 * want.body)
+    }
+    if r.along > stop - 2.0 || r.along > end && r.pose.speed < 0.7 {
+        want = hands.Meaning { front: 0.6, rear: 0.6 }
+        if r.pose.speed < 0.4 { r.ride.held = true }
+    }
+    if !over.last && r.own < 0.2 {
+        want.throttle = 0.0
+        want.front = 0.75
+        want.rear = 0.9
+    }
+    r.ride.back = free(l.trail, r.along, me, seen)
+    // Far off, or standing in a hole for a while, he asks to be put back, as a person would.
+    r.stuck = if r.pose.speed < CRAWLS && r.own > 0.2 && r.along < end && r.pose.phase is .Riding { r.stuck + ride.STEP } else { 0.0 }
+    if std.f32.abs(r.hands.off) > 40.0 || r.stuck > PATIENCE {
+        want.back = true
+        r.stuck = 0.0
+    }
+    r.ride.step(l, want)
+    r.along = r.hands.along
+    r.side = w.side(r.along) + r.off + r.hands.off
+    let _ = solid.touch(l, mut r.ride, trail.Near { along: r.along, side: r.side })
+    r.pose = r.ride.pose()
+}
+
+/// Where somebody who was at `along` is put back: the nearest place behind him where nobody is, and nobody comes.
+fn free(t: trail.Trail, along: f32, me: u64, seen: [Other; 6]) -> ride.Place {
+    let traffic = false
+    for k in 0..24u32 {
+        let s = t.back(std.f32.max(0.0, along - k.to_f32() * 7.0))
+        let taken = false
+        for i in 0..6u64 {
+            if me == YOU && seen[i].along > along - 60.0 { traffic = true }
+            let d = seen[i].at.minus(space.v3(s.x, s.y, s.z))
+            let ahead = d.x * s.hx + d.z * s.hz
+            if i != me && ahead < 6.0 && ahead > -14.0 && std.f32.abs(d.z * s.hx - d.x * s.hz) < 4.0 { taken = true }
+        }
+        if !taken { return put(s, traffic) }
+    }
+    put(t.back(along), traffic)
+}
+
+fn put(s: trail.Stretch, traffic: bool) -> ride.Place {
+    // Leave room to steer when rejoining the pack, especially on a narrow or steep stretch.
+    let speed = if !traffic { std.f32.clamp(s.speed * ROLLING, 7.0, 13.0) } else if s.wide < 2.8 || s.fall > 0.30 { 6.0 } else { 9.5 }
+    ride.Place { x: s.x, z: s.z, heading: std.f32.atan2(s.hx, -s.hz), speed }
+}
+
+/// How fast somebody is rolling again after a fall, as a share of a good speed there.
+const ROLLING: f32 = 0.55
+
+/// Slower than this, in meters a second, for so many seconds, and he is stuck.
+const CRAWLS: f32 = 2.5
+const PATIENCE: f32 = 2.0
+
+/// How close behind you have to be to make somebody nervous, in meters, and how many times sooner his next mistake comes then.
+const PRESSED: f32 = 28.0
+const NERVES: f32 = 3.8
+/// Nearer than this ahead of you nobody makes one, in meters.
+const SPARES: f32 = 11.0
+
+/// Mistakes: brakes too late, a wobble, a line too wide. Where they wait is decided by the seed, and they come sooner with you on his back wheel.
+fn Rival.stumble(mut r: Rival, c: Character, you: Other) {
+    r.trip = std.f32.max(0.0, r.trip - ride.STEP)
+    if !you.out && you.along < r.along - 1.0 && you.along > r.along - PRESSED { r.trip_at -= r.pose.speed * ride.STEP * (NERVES - 1.0) }
+    // A mistake waits for a slower stretch, where there is time to save it.
+    if r.along < r.trip_at || r.pose.speed > 24.0 { return }
+    // Not right in front of you, where you would ride into him: then it waits.
+    if !you.out && you.along > r.along - SPARES && you.along < r.along + 3.0 { return }
+    r.trip_at = r.along + (0.4 + 1.2 * parts.next(mut r.luck)) * 1000.0 / c.trips
+    r.trip = 0.7 + parts.next(mut r.luck) * 0.7
+    r.trip_kind = (parts.next(mut r.luck) * 3.0).to_u32()
+    r.unsaved = parts.next(mut r.luck) < UNSAVED
+}
+
+/// How far round the back may come in a slide that was a mistake, in radians.
+const LOSES_IT: f32 = 0.45
+/// How many of those slides he does not save, as a share.
+const UNSAVED: f32 = 0.1
+
+/// How much somebody lets the back step out in a bend: `likes` is 0 for never and 1 for sideways. More than half is on the brake, and only for the tight ones.
+pub fn steps_out(p: ride.Pose, bend: f32, likes: f32) -> f32 {
+    let sharp = std.f32.abs(bend)
+    if sharp < 0.010 || p.speed < 7.0 || std.f32.abs(p.lean) < 0.30 || !p.rear.touching { return 0.0 }
+    if sharp > 0.035 && likes >= 1.0 { return if std.f32.abs(p.drift) < 0.45 { 1.0 } else { 0.0 } }
+    std.f32.min(likes, 0.5) * std.f32.smoothstep(0.30, 0.55, std.f32.abs(p.lean))
+}
+
+/// With less than this on the back wheel, against what it carries standing still, nobody touches the front brake.
+const LIGHT: f32 = 0.25
+
+/// What makes his riding his: slides, long jumps, late brakes.
+fn Rival.play(mut r: Rival, mut want: hands.Meaning, c: Character, l: land.Land) {
+    if r.pose.phase is .Falling { return }
+    if r.trip > 0.0 && r.trip_kind == 0 {
+        want.front *= 0.1
+        want.rear *= 0.1
+    }
+    // The front brake lifts the back wheel. He feels it get light and lets go before it leaves the ground.
+    want.front *= if r.pose.rear.touching { std.f32.clamp((r.pose.rear.load - LIGHT) * 2.0, 0.0, 1.0) } else { 0.0 }
+    want.slide = std.f32.max(want.slide, steps_out(r.pose, l.trail.at(r.along + 4.0).bend, c.slides))
+    // Now and then he throws it in far too hard.
+    if c.slides >= 1.0 && r.trip > 0.0 && r.trip_kind == 1 && r.pose.speed > 9.0 {
+        want.slide = 1.0
+        want.front = 0.0
+        want.lean = std.f32.copysign(1.0, r.pose.lean)
+        // Nobody holds a slide that far round, and he was asking for it.
+        if r.unsaved && std.f32.abs(r.pose.drift) > LOSES_IT && r.pose.rear.touching { r.ride.fall() }
+    }
+    if c.leaps > 0.0 {
+        for k in 0..l.trail.hops() {
+            let h = l.trail.hop(k)
+            if !h.throws() || h.kind == course.STEP || h.kind == course.BREAK || r.along < h.from - 16.0 || r.along > h.lip() { continue }
+            if !h.throws() || h.kind == course.STEP || h.kind == course.BREAK || r.along < h.from - 16.0 || r.along > h.lip() { continue }
+            if r.pose.speed > h.most() * (1.0 + 2.0 * c.leaps) { continue }
+            want.front = 0.0
+            want.rear = 0.0
+            want.throttle = std.f32.max(want.throttle, 0.5)
+        }
+    }
+}
+
+/// How much of a push the one of the five takes when it is you he is beside.
+const YIELDS: f32 = 0.65
+
+/// Where you are put back after a fall, clear of the five.
+pub fn Pack.free(p: Pack, t: trail.Trail, along: f32) -> ride.Place {
+    let seen: [Other; 6] = [NOBODY; 6]
+    for i in 0..p.all.len() { seen[i] = p.other(i) }
+    free(t, along, YOU, seen)
+}
+
+/// When there is only one line, keep your place in the pack current even while you get back on.
+pub fn Pack.rejoin(p: Pack, t: trail.Trail, near: trail.Near, at: space.V3) -> trail.Near {
+    if t.at(near.along).wide < 2.8 {
+        for r in p.all {
+            if (r.along - near.along).abs() < 60.0 { return t.near(at.x, at.z, near.along) }
+        }
+    }
+    near
+}
+
+/// Everybody who comes too near to somebody pushes him, and is pushed. Answers how hard you were hit.
+pub fn Pack.touch(mut p: Pack, mut you: ride.Ride) -> f32 {
+    let hard: f32 = 0.0
+    for i in 0..p.all.len() {
+        let a = p.all[i]
+        for j in i + 1..p.all.len() {
+            if !close(a.ride, p.all[j].ride) { continue }
+            let b = p.all[j]
+            // Even when they do not hit, each slows down or gives way.
+            let _ = a.ride.jostle(mut b.ride, 0.5)
+            b.pose = b.ride.pose()
+            p.all[j] = b
+        }
+        a.ride.holds_up(mut you)
+        if close(a.ride, you) { hard = std.f32.max(hard, a.ride.jostle(mut you, YIELDS)) }
+        a.pose = a.ride.pose()
+        p.all[i] = a
+    }
+    hard
+}
+
+/// From middle to middle somebody straight ahead of you stays this far away, in meters: the length of his bike and a bit. When he brakes hard you brake too, late and firmly, in meters a second squared.
+const LENGTH: f32 = 2.60
+const EASES: f32 = 9.0
+const STOPS: f32 = 16.0
+/// How far to the side of your way he is straight ahead, and from where on he is not, in meters.
+const STRAIGHT: f32 = 0.50
+const CLEAR: f32 = 1.00
+
+/// Nobody rides up a back wheel. Whoever goes to the side gets past.
+fn ride.Ride.holds_up(a: ride.Ride, mut you: ride.Ride) {
+    if a.phase is .Falling || you.phase is .Falling { return }
+    let d = a.at.minus(you.at)
+    if std.f32.abs(d.x) > 9.0 || std.f32.abs(d.z) > 9.0 || std.f32.abs(d.y) > 2.0 { return }
+    let way = ride.way_of(ride.heading_of(you.going))
+    let far = d.dot(way)
+    let aside = std.f32.abs(d.z * way.x - d.x * way.z)
+    if far < 1.2 || aside > CLEAR { return }
+    let nears = you.going.minus(a.going).dot(way)
+    let most = std.f32.max(std.f32.sqrt(2.0 * EASES * std.f32.max(far - LENGTH, 0.0)), 0.5)
+    if nears <= most { return }
+    you.going = you.going.along(way, -std.f32.min(nears - most, STOPS * ride.STEP * std.f32.smoothstep(CLEAR, STRAIGHT, aside)))
+}
+
+/// One of the five against a flock of sheep.
+pub fn Pack.shove(mut p: Pack, i: u64, mut f: flock.Flock) {
+    let r = p.all[i]
+    f.meet(mut r.ride)
+    if r.ride.said & ride.SAID_BUMP != 0 { r.pose = r.ride.pose() }
+    p.all[i] = r
+}
+
+/// Whoever has come off flies and rolls, and whoever sits moves on his bike. After everybody has moved and touched.
+pub fn Pack.tumble(mut p: Pack, l: land.Land) {
+    for r in mut p.all {
+        r.fall.step(r.posed, r.pose, l)
+        l.walls.hold(mut r.fall)
+        r.sits.step(r.pose)
+    }
+}
+
+fn close(a: ride.Ride, b: ride.Ride) -> bool { std.f32.abs(a.at.x - b.at.x) < 3.6 && std.f32.abs(a.at.z - b.at.z) < 3.6 }

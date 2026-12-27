@@ -1,0 +1,289 @@
+namespace menu
+
+fn key(mut b: Board, mut raw: stage.Raw, mut s: settings.Settings, name: str) -> Option<Row> {
+    raw.key(name, true)
+    raw.key(name, false)
+    b.step(mut raw, mut s, 1.8, false, .None)
+}
+
+test "keys visit every plate, turn the settings both ways and come back to the plate they left" {
+    let (b, raw, s) = (blank(), stage.Raw.none(), settings.Settings {})
+    assert key(mut b, mut raw, mut s, "Enter") == .Some(.Resume)
+    let _ = key(mut b, mut raw, mut s, "KeyS")
+    assert key(mut b, mut raw, mut s, "Enter") == .Some(.Restart)
+    let _ = key(mut b, mut raw, mut s, "ArrowDown")
+    let _ = key(mut b, mut raw, mut s, "Enter")
+    assert b.page == .Settings && b.choice == 0
+    let _ = key(mut b, mut raw, mut s, "ArrowRight")
+    assert s.line == .Braking
+    let _ = key(mut b, mut raw, mut s, "Enter")
+    assert s.line == .Off
+    let _ = key(mut b, mut raw, mut s, "ArrowLeft")
+    assert s.line == .Braking
+    let _ = key(mut b, mut raw, mut s, "KeyS")
+    let _ = key(mut b, mut raw, mut s, "Enter")
+    assert s.helps
+    let _ = key(mut b, mut raw, mut s, "KeyS")
+    if VIEWS {
+        let _ = key(mut b, mut raw, mut s, "ArrowLeft")
+        assert s.view == .Far
+        let _ = key(mut b, mut raw, mut s, "KeyS")
+    }
+    for _ in 0..12 { let _ = key(mut b, mut raw, mut s, "ArrowLeft") }
+    assert s.sound == 0
+    let _ = key(mut b, mut raw, mut s, "ArrowRight")
+    assert s.sound == 1 && s.music == 6
+    let _ = key(mut b, mut raw, mut s, "ArrowDown")
+    for _ in 0..6 { let _ = key(mut b, mut raw, mut s, "ArrowRight") }
+    assert s.music == 10 && s.sound == 1
+    let _ = key(mut b, mut raw, mut s, "Enter")
+    let _ = key(mut b, mut raw, mut s, "ArrowLeft")
+    assert s.music == 0 && s.sound == 1
+    let _ = key(mut b, mut raw, mut s, "Escape")
+    assert b.page == .Pause && b.choice == 2
+    let _ = key(mut b, mut raw, mut s, "ArrowDown")
+    let _ = key(mut b, mut raw, mut s, "Enter")
+    assert b.page == .Help
+    let _ = key(mut b, mut raw, mut s, "Escape")
+    assert b.page == .Pause && b.choice == 3
+    let _ = key(mut b, mut raw, mut s, "ArrowDown")
+    assert key(mut b, mut raw, mut s, "Enter") == .Some(.Quit)
+    let _ = key(mut b, mut raw, mut s, "KeyW")
+    assert b.choice == 3 && key(mut b, mut raw, mut s, "Escape") == .Some(.Resume)
+}
+
+test "every plate fits, and a point on it finds it, clear of the edges and of the other plates" {
+    for (width, height) in [(390.0f32, 844.0f32), (844.0f32, 390.0f32), (1024.0f32, 1024.0f32), (1920.0f32, 1080.0f32)] {
+        let f = stage.Fingers.none()
+        f.wide = width
+        f.high = height
+        f.kept = if width < height { [47.0, 0.0, 34.0, 0.0] } else { [0.0, 47.0, 21.0, 47.0] }
+        for page in [Page.Pause, Page.Settings, Page.Help] {
+            for holds in [title.Holds.Glass, title.Holds.Keys, title.Holds.Pad] {
+                let g = layout(width / height, f, holds, page)
+                for i in 0..=page.last() {
+                    let r = g.plate(i)
+                    assert r.x >= g.title.edge && r.x + r.wide <= g.title.right && r.y >= g.title.low && r.y + r.high <= g.title.top
+                    if i > 0 { assert !r.meets(g.plate(i - 1)) }
+                    let .Some((hit, _)) = g.hit(Point { x: r.x + 0.5 * r.wide, y: r.y + 0.5 * r.high, take: true }) else { assert false
+                        return }
+                    assert hit == i
+                }
+            }
+        }
+    }
+}
+
+fn pushed(mut b: Board, mut raw: stage.Raw, mut s: settings.Settings, button: u64, push: f32 = 1.0) -> Option<Row> {
+    raw.pad[button] = push
+    let row = b.step(mut raw, mut s, 1.8, false, .None)
+    assert b.step(mut raw, mut s, 1.8, false, .None).is_none()
+    raw.pad[button] = 0.0
+    assert b.step(mut raw, mut s, 1.8, false, .None).is_none()
+    row
+}
+
+test "one push of a stick, cross or button has one meaning" {
+    let (b, raw, s) = (blank(), stage.Raw.none(), settings.Settings {})
+    assert pushed(mut b, mut raw, mut s, stage.PAD_A) == .Some(.Resume)
+    let _ = pushed(mut b, mut raw, mut s, stage.STICK_Y)
+    assert pushed(mut b, mut raw, mut s, stage.PAD_A) == .Some(.Restart)
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_A)
+    assert b.holds == .Pad && b.page == .Settings
+    let _ = pushed(mut b, mut raw, mut s, stage.STICK_X)
+    assert s.line == .Braking
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_A)
+    assert s.helps
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    if VIEWS {
+        let _ = pushed(mut b, mut raw, mut s, stage.PAD_RIGHT)
+        assert s.view == .Chase
+        let _ = pushed(mut b, mut raw, mut s, 17)
+    }
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_LEFT)
+    assert s.sound == 9
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_LEFT)
+    assert s.music == 5 && s.sound == 9
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_B)
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_A)
+    assert b.page == .Help
+    let _ = pushed(mut b, mut raw, mut s, stage.PAD_B)
+    let _ = pushed(mut b, mut raw, mut s, 17)
+    assert pushed(mut b, mut raw, mut s, stage.PAD_A) == .Some(.Quit)
+    let _ = pushed(mut b, mut raw, mut s, stage.STICK_Y, -1.0)
+    assert b.choice == 3 && pushed(mut b, mut raw, mut s, stage.PAD_B) == .Some(.Resume)
+}
+
+fn tapped(mut b: Board, mut raw: stage.Raw, mut s: settings.Settings, i: u32) -> Option<Row> {
+    let glass = b.holds == .Glass
+    let across: f32 = if glass { 390.0 / 844.0 } else { 1.8 }
+    let r = layout(across, raw.touch, b.holds, b.page).plate(i)
+    for take in [false, true] {
+        let at = Point { x: r.x + r.wide * 0.632, y: r.y + r.high * 0.5, take }
+        if !glass { b.point(at) }
+        let row = b.step(mut raw, mut s, across, false, if glass { .Some(at) } else { .None })
+        if take { return row }
+        assert row.is_none() && b.choice == i
+    }
+    .None
+}
+
+test "a mouse or thumb lights each plate before it takes it" {
+    for holds in [title.Holds.Keys, title.Holds.Glass] {
+        let (raw, s) = (stage.Raw.none(), settings.Settings {})
+        let b = open(mut raw, holds)
+        assert tapped(mut b, mut raw, mut s, 0) == .Some(.Resume)
+        assert tapped(mut b, mut raw, mut s, 1) == .Some(.Restart)
+        let _ = tapped(mut b, mut raw, mut s, 2)
+        assert b.page == .Settings
+        let _ = tapped(mut b, mut raw, mut s, 0)
+        let _ = tapped(mut b, mut raw, mut s, 1)
+        if VIEWS {
+            let _ = tapped(mut b, mut raw, mut s, 2)
+            assert s.view == .Chase
+        }
+        let last = b.page.last()
+        let _ = tapped(mut b, mut raw, mut s, last - 2)
+        assert s.line == .Braking && s.helps && s.sound == 3 && s.music == 6
+        let _ = tapped(mut b, mut raw, mut s, last - 1)
+        assert s.music == 3 && s.sound == 3
+        let _ = tapped(mut b, mut raw, mut s, last)
+        assert b.page == .Pause && b.choice == 2
+        let _ = tapped(mut b, mut raw, mut s, 3)
+        assert b.page == .Help
+        let _ = tapped(mut b, mut raw, mut s, 0)
+        assert b.page == .Pause && b.choice == 3
+        assert tapped(mut b, mut raw, mut s, 4) == .Some(.Quit)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn pages(mut k: ink.Ink, f: stage.Fingers, holds: title.Holds) {
+    for page in [Page.Pause, Page.Settings, Page.Help] {
+        k.begin()
+        write(mut k, f.wide / f.high, f, Board { page, holds, age: 30 }, settings.Settings {}, false)
+        if page == .Help {
+            assert k.plates.len() >= 9
+            let last = k.plates.len() - 1
+            let back = k.plates[last]
+            let top = back.at(0.0, 1.0).at.y
+            // Even the longest help page has ink left for all four letters of Back.
+            let letters = k.set_on_picture()
+            assert letters[letters.len() - 4 * ink.EACH + 1] < top
+            for i in 1..last {
+                let p = k.plates[i]
+                assert p.at(0.0, 0.0).at.y > top
+                assert p.at(0.0, 1.0).at.y < k.plates[i - 1].at(0.0, 0.0).at.y
+            }
+        }
+    }
+}
+
+@tag("native")
+test "the whole board needs no new memory and every control fits above Back" {
+    let k = ink.blank()
+    k.load()
+    let f = stage.Fingers.none()
+    for (width, height) in [(390.0f32, 844.0f32), (844.0f32, 390.0f32), (1024.0f32, 1024.0f32), (1920.0f32, 1080.0f32)] {
+        f.wide = width
+        f.high = height
+        f.kept = if width < height { [47.0, 0.0, 34.0, 0.0] } else { [0.0, 47.0, 21.0, 47.0] }
+        for holds in [title.Holds.Glass, title.Holds.Keys, title.Holds.Pad] { pages(mut k, f, holds) }
+    }
+}
+
+@tag("native")
+test "holding Start through the title or a pause never restarts the count, and B stays off the trail" {
+    let w = world.new(2147483647, world.BLIND, .Slope)
+    while world.rise(mut w) < 1.0 {}
+    w.hands.pad[stage.PAD_START] = 1.0
+    for _ in 0..40 { world.step(mut w) }
+    assert !w.halt.on && w.race.begun == 1 && w.race.clock == 40
+    w.hands.pad[stage.PAD_START] = 0.0
+    world.step(mut w)
+    w.hands.pad[stage.PAD_START] = 1.0
+    for _ in 0..40 { world.step(mut w) }
+    assert w.halt.on && w.race.clock == 41
+    w.hands.pad[stage.PAD_START] = 0.0
+    world.step(mut w)
+    w.hands.pad[stage.PAD_START] = 1.0
+    for _ in 0..40 { world.step(mut w) }
+    assert !w.halt.on && w.race.begun == 1 && w.race.clock == 80
+    w.hands.pad[stage.PAD_START] = 0.0
+    for _ in 0..300 { world.step(mut w) }
+    w.hands.pad[stage.PAD_START] = 1.0
+    world.step(mut w)
+    w.hands.pad[stage.PAD_START] = 0.0
+    w.hands.pad[stage.PAD_B] = 1.0
+    world.step(mut w)
+    world.step(mut w)
+    assert !w.halt.on && !w.want.back
+    w.set.sound = 4
+    assert world.heard(mut w)[ears.LOUD] == 0.4
+}
+
+fn moving(arrow: str) -> world.World {
+    let w = world.new(7, world.BLIND, .Slope)
+    while world.rise(mut w) < 1.0 {}
+    world.count(mut w)
+    w.pack.all.clear()
+    w.hands.key("KeyW", true)
+    while !(w.race.phase is .Riding) { world.step(mut w) }
+    for _ in 0..150 { world.step(mut w) }
+    if arrow == "ArrowLeft" { w.ride.going.y = 5.0 }
+    w.hands.key(arrow, true)
+    let held: u32 = if arrow == "ArrowLeft" { 32 } else { 100 }
+    for _ in 0..held { world.step(mut w) }
+    w
+}
+
+fn escape(mut w: world.World) {
+    w.hands.key("Escape", true)
+    world.step(mut w)
+    w.hands.key("Escape", false)
+}
+
+/// First keep the arrow down across a pause. Then let it go during a second pause.
+fn resume_with(mut w: world.World, arrow: str) {
+    let other = moving(arrow)
+    for release in [false, true] {
+        escape(mut w)
+        for i in 0..180 {
+            if release && i == 90 { w.hands.key(arrow, false) }
+            world.step(mut w)
+        }
+        assert w.halt.on && w.halt.board.choice == 0
+        escape(mut w)
+        assert !w.halt.on && w.steps == other.steps && w.race.time == other.race.time
+        assert world.read(w, 20) == world.read(other, 20)
+        if release { other.hands.key(arrow, false) }
+        let steps: u32 = if release { 180 } else { 8 }
+        for _ in 0..steps {
+            world.step(mut w)
+            world.step(mut other)
+            assert w.want.body == other.want.body && w.want.hang == other.want.hang
+            assert world.read(w, 20) == world.read(other, 20)
+        }
+    }
+    assert w.want.body == 0.0 && w.want.hang == 0.0 && w.ride.falls == 0
+}
+
+@tag("native")
+test "a wheelie carries on through a pause and lowers when Down is released in the menu" {
+    let w = moving("ArrowDown")
+    assert w.pose.lift > 0.5 && w.pose.rear.touching && !w.pose.front.touching
+    resume_with(mut w, "ArrowDown")
+    assert w.pose.front.touching
+}
+
+@tag("native")
+test "a jump carries on through a pause and straightens when Left is released in the menu" {
+    let w = moving("ArrowLeft")
+    assert w.pose.airborne && w.pose.lean < -0.5
+    resume_with(mut w, "ArrowLeft")
+    assert !w.pose.airborne && w.pose.lean.abs() < 0.15
+}

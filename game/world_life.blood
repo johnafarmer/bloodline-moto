@@ -1,0 +1,166 @@
+// The mountain's own life in a step of the race: who comes, who runs, who is ridden into, and what the wheels throw.
+namespace world
+
+/// Everybody back to where he was before the race, and clear air.
+fn settle(mut w: World) {
+    w.flock.settle((w.seed % 65536) * 31 + w.race.begun % 4096)
+    w.crowd.settle()
+    w.burrow.settle(w.land[0])
+    w.dust.settle(w.seed | 1)
+    w.shower = 0
+    w.stones = 0.0
+    w.hooves = 0.0
+    w.bleat = 0.0
+}
+
+fn comer(p: ride.Pose) -> flock.Comer { flock.Comer { at: p.at, going: p.going, here: !(p.phase is .Falling) } }
+
+/// A trail narrower than this runs on a crest, in meters.
+const CREST: f32 = 2.8
+
+/// How wide the loose earth is so far along, in meters. At a ledge on a narrow crest it is beaten hard, however wide, and the wind has taken the rest.
+fn bare(w: World, along: f32) -> f32 {
+    let s = w.land[0].trail.at(along)
+    let wide = s.bare * 2.0
+    if s.wide > CREST { return wide }
+    for k in 0..w.land[0].trail.hops() {
+        let h = w.land[0].trail.hop(k)
+        if h.throws() && along > h.from - 6.0 && along < h.lip() + h.flat + h.down * 0.6 + 8.0 { return std.f32.min(wide, 0.5) }
+    }
+    wide
+}
+
+fn live(mut w: World) {
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    for i in 0..w.pack.all.len() { comers[i] = comer(w.pack.all[i].ride.pose()) }
+    comers[rivals.YOU] = comer(w.ride.pose())
+    w.flock.step(w.land[0], comers, w.steps)
+    w.crowd.step(w.land[0], comers)
+    w.burrow.step(comers, rivals.YOU, w.steps)
+    w.flock.meet(mut w.ride)
+    for i in 0..w.pack.all.len() { w.pack.shove(i, mut w.flock) }
+    if w.burrow.whistle > w.whistle {
+        w.whistle = w.burrow.whistle
+        w.whistler = w.burrow.whistler
+    }
+    let time = w.steps.to_f32() * STEP
+    if w.flock.routes.len() > 0 { on_rock(mut w, time) }
+    if w.flags & BLIND != 0 { return }
+    w.dust.settles()
+    for i in 0..w.pack.all.len() { w.dust.throw(i, w.pack.all[i].pose, bare(w, w.pack.all[i].along), w.now.at, time) }
+    w.dust.throw(rivals.YOU, w.ride.pose(), bare(w, w.near.along), w.now.at, time)
+}
+
+/// Loose stone down the wall before the first crossing, then the actual hoof strikes.
+fn on_rock(mut w: World, time: f32) {
+    if w.shower < 156 && (w.shower > 0 || w.near.along >= w.flock.great - 130.0) {
+        w.shower += 1
+        if w.shower == 1 || w.shower == 28 || w.shower == 47 {
+            w.stones = 0.56
+            if w.flags & BLIND == 0 {
+                let p = w.land[0].trail.at(w.flock.great - 101.0 + w.shower.to_f32() * 0.067)
+                w.dust.scree(space.v3(p.x, p.y, p.z), space.v3(p.hx, 0.0, p.hz), time)
+            }
+        }
+        if w.shower == 103 || w.shower == 122 || w.shower == 148 { w.stones = 0.97 }
+    }
+    for i in 0..w.flock.all.len() {
+        let s = w.flock.all[i]
+        if !s.landed { continue }
+        w.hooves = w.hooves.max(1.0 / (1.0 + s.at.minus(w.now.at).long() * 0.045))
+        if s.stop == 1 && w.flock.routes[i].hesitate > 0.0 { w.bleat = 1.0 }
+        if w.flags & BLIND == 0 { w.dust.hooves(s.at, s.heading, time) }
+    }
+}
+
+/// One step in which only somebody ahead rides, for the fixed views: his dust hangs behind him, and the sheep make room.
+fn stir(mut w: World, ahead: ride.Pose, along: f32) {
+    w.steps += 1
+    let comers: [flock.Comer; 6] = [flock.NOBODY; 6]
+    comers[0] = comer(ahead)
+    w.flock.step(w.land[0], comers, w.steps)
+    w.crowd.step(w.land[0], comers)
+    w.dust.settles()
+    w.dust.throw(0, ahead, bare(w, along), ahead.at, w.steps.to_f32() * STEP)
+}
+
+/// Which side of you a place is on, from -1 left to 1 right.
+fn side_of(w: World, at: space.V3) -> f32 {
+    let to = at.minus(w.pose.at)
+    let (sn, cs) = std.f32.sin_cos(w.pose.heading)
+    std.f32.clamp((to.x * cs + to.z * sn) / std.f32.max(to.long(), 0.5), -1.0, 1.0)
+}
+
+/// One of the great line seen from its front left: which build, how far away, and how high the picture is.
+fn portrait(w: World, build: u32, far: f32, lens: f32) -> Option<bike_whole_spots.Spot> {
+    let best: u64 = 0
+    let most: f32 = -1.0
+    // Whoever has the most room on that side.
+    for i in 0..w.flock.all.len() {
+        let s = w.flock.all[i]
+        if !s.flows || s.build != build { continue }
+        let eye = s.at.along(ride.way_of(s.heading - 0.9), far)
+        let free: f32 = 99.0
+        for j in 0..w.flock.all.len() { if j != i { free = std.f32.min(free, std.f32.min(w.flock.all[j].at.minus(eye).long(), w.flock.all[j].at.toward(s.at, 0.5).minus(eye).long())) } }
+        if free > most {
+            most = free
+            best = i
+        }
+    }
+    let s = w.flock.all[best]
+    let eye = s.at.along(ride.way_of(s.heading - 0.9), far)
+    eye.y = std.f32.max(s.at.y + 0.95, ground.Ground.spot(w.land[0], eye.x, eye.z).height + 0.5)
+    let to = s.at.along(ride.way_of(s.heading), if far < 2.0 { 0.45 } else { 0.1 }).along(space.UP, (if far < 2.0 { 0.80 } else { 0.55 }) * s.size)
+    let d = to.minus(eye).unit()
+    .Some(bike_whole_spots.Spot { at: eye, yaw: std.f32.atan2(-d.x, -d.z), pitch: std.f32.asin(d.y), high: lens, along: w.land[0].trail.find(s.at.x, s.at.z).along })
+}
+
+/// Fixed moments for pictures of who lives here: `sheep`, `crossing`, `family`, `walkers`, `marmot`, and one sheep from 1, 3 and 8 m away: `sheep1`, `sheep3`, `sheep8`, or each of the other builds from 3 m: `shorn`, `lamb`, `horned`.
+fn life_spot(w: World, name: str) -> Option<bike_whole_spots.Spot> {
+    if w.flock.routes.len() > 0 { return rock_spot(w, name) }
+    // Nobody lives here.
+    if w.flock.all.len() < 74 || w.crowd.all.len() < 4 || w.burrow.marmots.len() < 3 { return .None }
+    match name {
+        "sheep1" => return portrait(w, 0, 1.3, 0.90),
+        "sheep3" => return portrait(w, 0, 3.0, 0.62),
+        "sheep8" => return portrait(w, 0, 8.0, 0.62),
+        "shorn" => return portrait(w, 1, 3.0, 0.62),
+        "lamb" => return portrait(w, 2, 2.4, 0.62),
+        "horned" => return portrait(w, 3, 3.0, 0.62),
+        _ => {},
+    }
+    let (at, far, high, lens) = match name {
+        "sheep" => (w.flock.all[w.flock.all.len() - 45].at, 7.0f32, 0.5f32, 0.62f32),
+        // Where the great line crosses the trail.
+        "crossing" => (w.flock.all[w.flock.all.len() - 74].at, 5.5f32, 0.5f32, 0.75f32),
+        "family" => (w.crowd.all[1].at, 6.5f32, 1.0f32, 0.50f32),
+        "walkers" => (w.crowd.all[3].at, 6.5f32, 1.0f32, 0.50f32),
+        "marmot" => (w.burrow.marmots[2].at, 2.2f32, 0.3f32, 0.45f32),
+        _ => return .None,
+    }
+    let near = w.land[0].trail.find(at.x, at.z)
+    let s = w.land[0].trail.at(near.along)
+    // From the side of the trail, a little up the way.
+    let to = space.v3(s.x - s.hx * 6.0, at.y, s.z - s.hz * 6.0).minus(at)
+    let eye = at.along(space.v3(to.x, 0.0, to.z).unit(), far)
+    eye.y = std.f32.max(at.y + high, ground.Ground.spot(w.land[0], eye.x, eye.z).height + 0.5)
+    let d = at.along(space.UP, high).minus(eye).unit()
+    .Some(bike_whole_spots.Spot { at: eye, yaw: std.f32.atan2(-d.x, -d.z), pitch: std.f32.asin(d.y), high: lens, along: near.along })
+}
+
+/// Portraits on the rock. The long lens looks across the canyon to the highest ram.
+fn rock_spot(w: World, name: str) -> Option<bike_whole_spots.Spot> {
+    let (i, far, lens, angle): (u64, f32, f32, f32) = match name {
+        "ram1" => (1u64, 1.0f32, 1.14f32, -0.91f32),
+        "ewe1" => (2, 1.0, 1.03, -1.06),
+        "ram10" => (1, 10.0, 0.41, -0.81),
+        "ram200" => (0, 200.0, 0.048, 1.98),
+        _ => return .None,
+    }
+    let s = w.flock.all[i]
+    let to = s.at.along(space.UP, if far < 2.0 { 1.064 } else { 0.67 }).along(ride.way_of(s.heading), if far < 2.0 { 0.38 } else { 0.0 })
+    let way = ride.way_of(s.heading + angle)
+    let eye = to.along(if far > 100.0 { way.times(0.8).along(space.UP, -0.6) } else { way }, far)
+    let d = to.minus(eye).unit()
+    .Some(bike_whole_spots.Spot { at: eye, yaw: std.f32.atan2(-d.x, -d.z), pitch: std.f32.asin(d.y), high: lens, along: w.land[0].trail.find(s.at.x, s.at.z).along })
+}

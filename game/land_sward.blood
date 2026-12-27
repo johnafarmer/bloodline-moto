@@ -1,0 +1,29 @@
+// What a summer does to a mountain meadow: grass gone to seed in yellow drifts, brown where it is grazed down to the thatch, dark and lush in the damp, and
+// narrow tracks that sheep have trodden along the slope. The same for the ground and for the blades that stand on it.
+namespace land_sward
+
+pub fn piece() -> shade.Piece {
+    shade.piece("land_sward", [land_field.grains()], shade.Glsl"""
+        // The color of green turf at a place, as the season has left it. Big drifts, broken up by smaller ones, or it would be spots.
+        vec3 season(vec3 c, vec2 p) {
+          float wide = grain(p / vec2(41.0, 29.0), 681u), mid = grain(p / 10.7 + 0.5 * wide, 682u), small_ = seen(p, 2.9, 683u);
+          float dry = smoothstep(0.08, 0.66, 0.34 * wide + 0.60 * mid + 0.46 * small_ - 0.06), thatch = smoothstep(0.34, 0.80, 0.62 * mid - 0.35 * wide + 0.52 * small_), damp = smoothstep(0.12, 0.70, -0.55 * mid - 0.45 * wide - 0.25 * small_);
+          float light_ = dot(c, vec3(0.3, 0.6, 0.1));
+          c = mix(c, light_ * vec3(1.72, 1.36, 0.40), 0.40 * dry);
+          c = mix(c, light_ * vec3(1.95, 1.18, 0.56), 0.50 * thatch);
+          return c * mix(vec3(1.0), vec3(0.66, 0.84, 0.74), damp);
+        }
+        // Tracks along a slope, 0 to 1. They keep nearly to one height, run together, part again and end. `high` is the height, `slope` how steep it is.
+        float trodden(vec2 p, float high, float slope) {
+          float there = smoothstep(0.30, 0.44, slope) * (1.0 - smoothstep(0.95, 1.25, slope));
+          if (there <= 0.0) return 0.0;
+          there *= smoothstep(0.02, 0.32, grain(p / 38.0, 684u) + 0.30 * grain(p / 6.5, 685u));
+          if (there <= 0.0) return 0.0;
+          float s = (high + 0.055 * dot(p, vec2(0.6, 0.8)) + 0.60 * grain(p / 21.0, 686u) + 0.22 * grain(p / 3.7, 687u)) / 2.7, one = floor(s);
+          // Not every one of them is there.
+          there *= smoothstep(-0.25, 0.20, grain(vec2(p.x + p.y, one * 7.0) / vec2(24.0, 1.0), 688u));
+          float off = abs(s - one - 0.5) * 2.7 / max(slope, 0.25), wide = 0.09 + 0.05 * grain(p / 1.3, 689u);
+          return there * (1.0 - smoothstep(wide * 0.45, wide + 0.10 + foot * 0.7, off)) * min(0.30 / max(foot, 0.30), 1.0);
+        }
+        """)
+}

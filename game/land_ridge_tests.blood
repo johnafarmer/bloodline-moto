@@ -1,0 +1,42 @@
+namespace land_ridge
+
+@tag("native")
+test "what it says is hidden has the hill before it, and much is" {
+    let l = works.make(dolomites.all())
+    let r = blank()
+    let (hidden, all) = (0u32, 0u32)
+    for i in 0..12 {
+        let p = l.trail.at(150.0 + i.to_f32() * 330.0)
+        let eye = space.v3(p.x, l.wide(p.x, p.z).max(p.y) + 1.3, p.z)
+        r.look(l, eye, space.v3(p.hx, -0.2, p.hz).unit(), 0.8)
+        for n in 0..240 {
+            let turn = -0.7 + 1.4 * ((n * 37) % 240).to_f32() / 240.0
+            let far = 30.0 + n.to_f32() * 6.0
+            let (s, c) = std.f32.sin_cos(turn)
+            let (x, z) = (eye.x + (p.hx * c - p.hz * s) * far, eye.z + (p.hz * c + p.hx * s) * far)
+            let top = l.wide(x, z) + 20.0
+            all += 1
+            if !r.hides(x, z, top, 6.0) { continue }
+            hidden += 1
+            // Somewhere on the straight way to its top the ground stands higher.
+            let before = false
+            for k in 1..400 {
+                let part = k.to_f32() / 400.0
+                if l.wide(eye.x + (x - eye.x) * part, eye.z + (z - eye.z) * part) > eye.y + (top - eye.y) * part { before = true }
+            }
+            assert before
+        }
+    }
+    assert hidden * 10 > all
+}
+
+test "nothing is known behind the eye, right before it, or when one looks at one's feet" {
+    let r = blank()
+    assert !r.hides(0.0, -100.0, -50.0, 1.0)
+    r.on = true
+    for i in 0..r.up.len() { r.up[i] = 5.0 }
+    assert r.hides(0.0, -100.0, 0.0, 1.0)
+    assert !r.hides(0.0, 100.0, 0.0, 1.0)
+    assert !r.hides(0.0, -10.0, 0.0, 1.0)
+    assert !r.hides(100.0, -10.0, 0.0, 1.0)
+}

@@ -1,0 +1,71 @@
+namespace ride
+
+/// Check the eye, the center of the near edge and all four corners, after interpolation.
+fn room(l: land.Land, look: eye.Look, across: f32) {
+    let high = 0.25 * std.f32.tan(look.high(across) * 0.5)
+    let wide = high * across
+    for d in [space.ZERO, space.v3(0.0, 0.0, -0.25), space.v3(-wide, high, -0.25), space.v3(wide, high, -0.25), space.v3(-wide, -high, -0.25), space.v3(wide, -high, -0.25)] {
+        let p = look.at.plus(look.turn.apply(d))
+        assert p.y > ground.Ground.spot(l, p.x, p.z).height
+        assert l.walls.clear_for_eye(p, p, 0.01).minus(p).long() < 0.001
+        if !place.turf(l.place()) { continue }
+        let (x, z) = life.square(p.x, p.z)
+        let point = ride.Solid.post(p.x, p.z, 0.01, p.y, p.y, 0.0)
+        for i in x - 1..=x + 1 {
+            for j in z - 1..=z + 1 {
+                let .Some(tree) = life.standing(l, i, j) else { continue }
+                if solid.of(tree) is .Some(post) && post.mass == 0.0 { assert point.meets(post).is_none() }
+            }
+        }
+    }
+}
+
+fn into_bank(l: land.Land, along: f32, side: f32, speed: f32, angle: f32) {
+    let s = l.trail.at(along)
+    let start = ride.Place { x: s.x, z: s.z, heading: std.f32.atan2(s.hx, -s.hz) + angle * side, speed }
+    let bike = ride.Ride.new(l, start, 2147483647)
+    bike.safe = 0.0
+    bike.nimble = true
+    if speed == 32.0 { bike.going = bike.going.times(-1.0) }
+    if speed == 26.0 { bike.at.y += 1.25 }
+    let head = eye.Eye.new(bike.pose(), .Some(s.fall))
+    let fall = rider_fall.SITS
+    let views = [settings.View.Saddle, settings.View.Chase, settings.View.Far]
+    let cameras = [chase.Camera {}, chase.Camera {}, chase.Camera {}]
+    for i in 0..165u32 {
+        let was = head.look
+        let p = bike.pose()
+        bike.step(l, hands.Meaning { throttle: 1.0, lean: side * 0.65, body: if speed == 10.0 { -1.0 } else { 0.0 }, back: i == 150 })
+        let n = l.trail.near(bike.at.x, bike.at.z, along)
+        let _ = solid.touch(l, mut bike, n)
+        let now = bike.pose()
+        head.step(now, 0.0, .Some(s.fall))
+        fall.step(p, now, l)
+        l.walls.hold(mut fall)
+        for j in 0..3u64 {
+            cameras[j].step(l, n.along, now, fall, head.look, 0.0, views[j])
+            assert cameras[j].now.at.minus(cameras[j].was.at).long() <= 0.51
+            let t: f32 = if i % 2 == 0 { 0.5 } else { 1.0 }
+            let across: f32 = if i % 3 == 0 { 390.0 / 844.0 } else { 16.0 / 9.0 }
+            room(l, cameras[j].look(was.toward(head.look, t).framed(across), t, across), across)
+        }
+    }
+}
+
+@tag("native")
+test "the eye and near edge stay out of both banks of the Dolomites in all three views" {
+    let l = works.make(dolomites.all())
+    for along in [700.0f32, 800.0, 858.0, 900.0, 960.0, 1030.0, 1090.0, 1820.0, 2600.0, 3400.0] { both_sides(l, along) }
+}
+
+@tag("native")
+test "the eye and near edge stay out of the fins, arch and rim in all three views" {
+    let l = works.make(utah.all())
+    for along in [78.0f32, 147.0, 269.0, 390.0, 578.0, 748.0, 840.0, l.trail.mark(utah.ARCH), 1120.0, 1599.0, 1750.0, 1840.0, 2250.0, 2320.0, 2486.0, 3040.0, 3280.0, 3520.0, 3610.0, l.trail.mark(utah.PASS)] { both_sides(l, along) }
+}
+
+fn both_sides(l: land.Land, along: f32) {
+    for side in [-1.0f32, 1.0] {
+        for (speed, angle) in [(10.0f32, 0.36f32), (26.0, 0.8), (45.0, 1.57), (32.0, 2.4)] { into_bank(l, along, side, speed, angle) }
+    }
+}

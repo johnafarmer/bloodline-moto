@@ -1,0 +1,133 @@
+// The Dolomites course: where it runs, how it falls, how wide it is, its parts, its jumps, and where it is worn. `course.blood` says what the numbers mean.
+namespace dolomites
+
+priv fn m(x: f32, z: f32, fall: f32, wide: f32) -> course.Mark { course.Mark { x, z, fall, wide } }
+
+/// Height of the very first mark.
+pub const TOP: f32 = 2382.0
+
+/// The race starts at x 0, z 0, the third mark: two lie behind it, so the bikes stand on trail. Two more lie past the finish, to roll out on.
+pub const MARKS: [course.Mark; 80] = [
+    m(10.0, 52.0, 0.000, 5.0), m(4.0, 25.0, 0.030, 5.0)
+    // The Meadow: wide, soft and open, turning toward the towers. Room to fight for places before it narrows.
+    m(0.0, 0.0, 0.050, 5.0), m(-5.0, -60.0, 0.070, 5.0), m(-22.0, -130.0, 0.100, 5.0), m(-50.0, -200.0, 0.090, 4.8), m(-92.0, -262.0, 0.120, 4.4)
+    // Under the Towers: three fast sweepers, each a little tighter than the one before.
+    m(-125.5, -335.4, 0.126, 4.6), m(-105.8, -392.2, 0.175, 4.8), m(-95.7, -483.3, 0.145, 5.0), m(3.5, -521.6, 0.336, 4.2)
+    m(67.9, -560.7, 0.394, 3.8), m(81.3, -594.3, 0.389, 3.6), m(68.3, -651.6, 0.275, 3.4)
+    // The Pale Wall: into the shade and into the rocks, along a wall that gives the engine back.
+    m(28.0, -692.0, 0.094, 3.6), m(-8.0, -738.0, 0.070, 4.2), m(-34.0, -792.0, 0.070, 4.2), m(-50.0, -850.0, 0.100, 3.8)
+    // The Dark: quick bends left and right under the beam, in cool light.
+    m(-40.0, -902.0, 0.210, 3.0), m(-10.0, -944.0, 0.220, 3.0), m(10.0, -988.0, 0.200, 3.0), m(1.1, -1033.4, 0.200, 3.2)
+    // The Table: straight, out of the shade, into the sun and into the air.
+    m(-3.1, -1079.1, 0.169, 3.8), m(-16.0, -1126.0, 0.150, 4.4), m(-24.0, -1172.0, 0.149, 4.2)
+    // The Stairs: five banked turns down the face, with the whole valley below.
+    m(-16.0, -1208.0, 0.167, 3.6), m(8.0, -1233.0, 0.200, 3.4), m(48.0, -1244.0, 0.240, 3.0), m(88.0, -1252.0, 0.240, 3.2)
+    m(108.0, -1266.0, 0.190, 4.0), m(106.0, -1285.0, 0.180, 4.2), m(84.0, -1296.0, 0.210, 3.6)
+    m(40.0, -1303.0, 0.250, 3.0), m(-4.0, -1311.0, 0.250, 3.2)
+    m(-26.0, -1325.0, 0.190, 4.0), m(-25.0, -1345.0, 0.180, 4.2), m(-3.0, -1357.0, 0.210, 3.6)
+    m(38.0, -1364.0, 0.250, 3.0), m(76.0, -1373.0, 0.250, 3.2)
+    m(95.0, -1388.0, 0.190, 4.0), m(91.0, -1407.0, 0.180, 4.2), m(68.0, -1418.0, 0.210, 3.6)
+    m(30.0, -1427.0, 0.250, 3.0), m(-2.0, -1444.0, 0.240, 3.2), m(-14.0, -1476.0, 0.210, 3.0)
+    // The Knife: the ridge narrows until there is nothing on either side but the city.
+    m(-10.0, -1520.0, 0.180, 2.4), m(-0.8, -1581.6, 0.356, 2.0), m(33.6, -1640.2, 0.366, 1.8), m(60.4, -1703.7, 0.381, 2.5)
+    m(82.1, -1769.2, 0.458, 2.6), m(91.0, -1837.9, 0.455, 1.6), m(88.8, -1907.7, 0.425, 1.7), m(61.0, -1971.6, 0.368, 1.9), m(72.9, -2037.4, 0.317, 2.2)
+    m(88.3, -2099.6, 0.239, 2.8)
+    // The Saddle: grass again, a breath, and sheep that have not heard of racing.
+    m(125.6, -2152.3, 0.108, 4.2), m(143.2, -2215.4, 0.090, 5.0), m(161.0, -2277.9, 0.319, 5.0), m(151.0, -2341.8, 0.427, 4.6)
+    // The Rolls: the fastest part, wave after wave, with the pillar going by.
+    m(134.0, -2408.0, 0.290, 4.4), m(112.0, -2478.0, 0.170, 4.4), m(98.0, -2550.0, 0.160, 4.6), m(102.0, -2624.0, 0.180, 5.0)
+    m(126.0, -2694.0, 0.230, 4.6), m(162.0, -2758.0, 0.260, 4.4), m(200.0, -2820.0, 0.260, 5.0), m(228.0, -2886.0, 0.260, 4.4)
+    // The Drop: over the edge, three steep turns through the first larches, and flat out to the line below the last pillar.
+    m(232.0, -2946.0, 0.241, 3.6), m(208.0, -2996.0, 0.280, 3.2), m(176.0, -3036.0, 0.359, 3.4), m(166.0, -3080.0, 0.381, 3.4)
+    m(190.0, -3120.0, 0.380, 3.2), m(232.0, -3148.0, 0.380, 3.2), m(262.0, -3184.0, 0.380, 3.4), m(264.0, -3230.0, 0.380, 3.2)
+    m(254.0, -3278.0, 0.360, 3.4), m(262.0, -3330.0, 0.300, 4.4), m(280.0, -3400.0, 0.120, 5.0)
+    m(294.0, -3452.0, 0.050, 5.0), m(306.0, -3500.0, 0.020, 5.0)
+]
+
+pub const START_MARK: u64 = 2
+pub const FINISH_MARK: u64 = 77
+
+pub const MEADOW: u64 = 0
+pub const TOWERS: u64 = 1
+pub const WALL: u64 = 2
+pub const DARK: u64 = 3
+pub const TABLE: u64 = 4
+pub const STAIRS: u64 = 5
+pub const KNIFE: u64 = 6
+pub const SADDLE: u64 = 7
+pub const ROLLS: u64 = 8
+pub const DROP: u64 = 9
+
+pub const PARTS: [course.Part; 10] = [
+    course.Part { name: "The Meadow", mark: 2, rough: 0.05, earth: 0.55, crowd: true }
+    course.Part { name: "Under the Towers", mark: 7, rough: 0.15, earth: 0.50, crowd: true }
+    course.Part { name: "The Pale Wall", mark: 14, rough: 1.0, earth: 0.95, swings: 0.0, crowd: true, wall: true, call: .Some(trail.ROCKS) }
+    course.Part { name: "The Dark", mark: 18, rough: 0.25, earth: 0.60, crowd: true }
+    course.Part { name: "The Table", mark: 22, rough: 0.1, earth: 0.65, crowd: true }
+    course.Part { name: "The Stairs", mark: 25, rough: 0.3, earth: 0.60, bank: 6.0, crowd: true }
+    course.Part { name: "The Knife", mark: 45, rough: 0.5, earth: 0.29, call: .Some(trail.NARROW) }
+    course.Part { name: "The Saddle", mark: 55, rough: 0.1, earth: 0.38, call: .Some(trail.SHEEP) }
+    // Over the waves at full speed everybody wants to go straight.
+    course.Part { name: "The Rolls", mark: 59, rough: 0.1, earth: 0.40, swings: 0.3 }
+    course.Part { name: "The Drop", mark: 67, rough: 0.45, earth: 0.48, call: .Some(trail.STEEP) }
+]
+
+/// The parts that begin with a split.
+const GATES: [u64; 5] = [WALL, TABLE, KNIFE, SADDLE, DROP]
+
+priv fn h(mark: u64, after: f32, kind: u32, up: f32, flat: f32, down: f32, high: f32) -> course.Hop { course.Hop { mark, after, kind, up, flat, down, high } }
+
+pub const HOPS: [course.Hop; 24] = [
+    // Two soft waves wake the springs before anybody goes fast.
+    h(4, 20.0, course.ROLLER, 9.0, 0.0, 9.0, 0.5), h(4, 42.0, course.ROLLER, 9.0, 0.0, 9.0, 0.6)
+    // Out of the first deep turn, a broken edge.
+    h(9, 32.0, course.BREAK, 13.0, 17.0, 13.0, 1.3)
+    // The quick bends dip through two gullies.
+    h(18, 30.0, course.HOLLOW, 9.0, 0.0, 9.0, 0.5), h(20, 14.0, course.HOLLOW, 9.0, 0.0, 9.0, 0.55)
+    h(23, 4.0, course.TABLETOP, 13.0, 17.0, 17.0, 2.0)
+    // Ledges on the knife edge: little drops that must be ridden straight.
+    h(46, 20.0, course.STEP, 5.0, 0.0, 3.0, 0.35), h(48, -7.0, course.BREAK, 13.0, 18.0, 14.0, 1.2), h(51, 24.0, course.ROLLER, 8.0, 0.0, 8.0, 0.6)
+    h(57, 10.0, course.ROLLER, 12.0, 0.0, 12.0, 0.6)
+    h(59, 12.0, course.DOUBLE, 14.0, 22.0, 20.0, 1.8), h(60, 12.0, course.ROLLER, 11.0, 0.0, 11.0, 0.55), h(60, 36.0, course.ROLLER, 11.0, 0.0, 11.0, 0.6)
+    h(61, 12.0, course.ROLLER, 11.0, 0.0, 11.0, 0.55), h(61, 36.0, course.ROLLER, 11.0, 0.0, 11.0, 0.6), h(62, 14.0, course.ROLLER, 11.0, 0.0, 11.0, 0.55)
+    h(63, 2.0, course.TABLETOP, 14.0, 21.0, 20.0, 1.8), h(64, 18.0, course.DOUBLE, 15.0, 24.0, 22.0, 1.9), h(65, 30.0, course.ROLLER, 11.0, 0.0, 11.0, 0.6)
+    // Rock ledges on the way down.
+    h(68, 12.0, course.STEP, 5.0, 0.0, 3.0, 0.4), h(71, 18.0, course.STEP, 5.0, 0.0, 3.0, 0.4), h(73, 54.0, course.STEP, 5.0, 0.0, 4.0, 0.4)
+    // The last jump lands in the sun, in sight of the line.
+    h(75, 2.0, course.ROLLER, 10.0, 0.0, 10.0, 0.6), h(76, 4.0, course.TABLETOP, 12.0, 15.0, 16.0, 1.7)
+]
+
+priv fn g(mark: u64, after: f32, side: f32, spread: f32, many: u64) -> course.Group { course.Group { mark, after, side, spread, many } }
+
+/// Sheep that graze beside the trail. The long lines that walk are in `flock.blood`.
+pub const SHEEP: [course.Group; 4] = [g(6, 30.0, -20.0, 11.0, 9), g(9, 60.0, 17.0, 8.0, 5), g(57, 40.0, 22.0, 12.0, 8), g(76, 30.0, -18.0, 9.0, 6)]
+
+/// Places that are worn wider than the rest: a mark, meters past it, meters to each side of that, and how wide.
+const WORKED: [(u64, f32, f32, f32); 6] = [(2, 10.0, 30.0, 0.95), (9, 0.0, 26.0, 1.3), (17, 20.0, 18.0, 0.9), (44, 10.0, 16.0, 1.0), (57, -20.0, 14.0, 0.7), (69, 0.0, 16.0, 0.95)]
+
+/// Bends whose outside is thrown up into a rim: a mark, meters past it, meters to each side of that, and how high. Bank first, then the hairpins, the swing
+/// over the Knife, and the turns of the Drop. Not where a jump comes down, and not behind the swing: there wheels need the room.
+const RIMS: [(u64, f32, f32, f32); 11] = [
+    (9, 1.0, 27.0, 0.42), (7, 0.0, 26.0, 0.28), (21, 0.0, 22.0, 0.30), (29, 9.0, 27.0, 0.40), (34, 9.0, 27.0, 0.40), (39, 9.0, 27.0, 0.40), (43, 3.0, 26.0, 0.32)
+    (51, -3.0, 19.0, 0.22), (55, 0.0, 16.0, 0.26), (72, 6.0, 28.0, 0.34), (75, 0.0, 28.0, 0.34)
+]
+
+priv fn k(mark: u64, after: f32, past: f32, long: f32, deep: f32, high: f32, sharp: f32, seed: u32) -> course.Tooth { course.Tooth { mark, after, past, long, deep, high, sharp, seed } }
+
+/// The pale wall at the rider's elbow between the ledges, and the teeth farther along the Knife, which stand down its sides and leave the crest clear.
+const TEETH: [course.Tooth; 7] = [
+    k(47, 45.0, -1.1, 8.5, 3.4, 6.2, 0.55, 40), k(47, 55.0, -1.7, 5.5, 3.0, 2.6, 0.55, 41), k(48, 22.0, 6.5, 8.0, 3.0, -2.6, 0.5, 42)
+    k(49, 30.0, -6.5, 9.0, 3.4, -2.2, 0.5, 43), k(50, 26.0, 6.0, 7.0, 2.8, -2.4, 0.5, 44), k(51, 52.0, -8.0, 9.5, 3.6, -3.0, 0.5, 45)
+    k(52, 24.0, -4.4, 5.5, 2.4, -0.8, 0.55, 46)
+]
+
+/// Outside of the bend at this mark there is room to stand and watch.
+pub const STAND: u64 = 9
+
+/// The course as the machinery takes it.
+pub fn line() -> course.Course {
+    course.Course {
+        top: TOP, marks: MARKS.to_vec(), start: START_MARK, finish: FINISH_MARK, parts: PARTS.to_vec(), gates: GATES.to_vec(), hops: HOPS.to_vec(), worked: WORKED.to_vec(), rims: RIMS.to_vec(), teeth: TEETH.to_vec(), elbow: 2
+        stand: .Some(STAND), edge: (47, 48), sheep: SHEEP.to_vec(), fair: 0.954
+    }
+}

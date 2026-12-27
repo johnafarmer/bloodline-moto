@@ -1,0 +1,356 @@
+// One bike with its rider, moved by whole steps. The caller asks the hands, calls `step`, and reads `pose`.
+namespace ride
+
+/// What happened in a step, as bits of `Ride.said`. Each is there for exactly one step.
+pub const SAID_SHIFT_UP: u32 = 1
+pub const SAID_SHIFT_DOWN: u32 = 2
+/// The spark was cut at the top of the revs.
+pub const SAID_LIMITER: u32 = 4
+/// The closed engine spat. How hard is in `Ride.spit`.
+pub const SAID_POP: u32 = 8
+/// Both wheels left the ground, and came back. How hard is in `Ride.landing`.
+pub const SAID_JUMP: u32 = 16
+pub const SAID_LAND: u32 = 32
+/// The suspension hit its end.
+pub const SAID_BOTTOM: u32 = 64
+/// Something solid or another bike was touched. How hard is in `Ride.bump`.
+pub const SAID_BUMP: u32 = 128
+pub const SAID_FALL: u32 = 256
+/// The body hit the ground while falling.
+pub const SAID_THUD: u32 = 512
+/// The bike was put back on the trail.
+pub const SAID_BACK: u32 = 1024
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Riding
+    /// Off the bike, sliding or tumbling.
+    Falling
+    /// Put back and rolling again. Everything works; the camera can come back in.
+    Returning
+}
+
+/// Where a bike is put: on the ground at `x`, `z`, rolling the way `heading` says.
+@derive(Copy)
+pub struct Place {
+    pub x: f32
+    pub z: f32
+    pub heading: f32
+    pub speed: f32 = 7.0
+}
+
+@derive(Copy)
+pub struct Ride {
+    /// The middle of the weight, how it moves, which way it is turned, and how it spins.
+    pub at: space.V3
+    pub going: space.V3
+    pub turn: space.Turn
+    pub spin: space.V3
+    pub front: Wheel
+    pub rear: Wheel
+    pub motor: Motor
+    pub boost: Boost = Boost {}
+    /// The angle of the bars, to the right.
+    pub bars: f32
+    /// Over to the right, in radians from upright.
+    pub lean: f32
+    /// How far the nose has come round past the way the bike goes, to the right.
+    pub drift: f32
+    /// The rider's weight, from -1 (back) to 1 (ahead).
+    pub body: f32
+    /// How far he reaches by choice, ahead and off the seat to the right.
+    pub reach_ahead: f32 = 0.0
+    pub hang: f32 = 0.0
+    /// Did he move the bike himself on this jump?
+    priv trick: bool = false
+    /// The front wheel is up by choice. Seconds at full gas and full back from rest.
+    priv balancing: bool = false
+    priv launch: f32 = 0.0
+    /// Brakes as they work, 0 to 1.
+    pub braking: f32
+    pub locking: f32
+    pub phase: Phase
+    pub phase_time: f32
+    /// Seconds since both wheels left the ground, and how long the last jump was.
+    pub air_time: f32
+    pub last_air: f32
+    /// Meters a second straight into the ground at the last landing, and seconds since.
+    pub landing: f32
+    pub landed: f32
+    pub bump: f32
+    pub spit: f32
+    pub said: u32
+    /// Where to come back to. Whoever knows the trail keeps this fresh.
+    pub back: Place
+    /// Goes where it is pointed, at once. Otherwise it turns as hard as its tires do.
+    pub nimble: bool
+    /// How hard it turns now, to the right, in meters a second squared, when it is nimble.
+    priv carve: f32
+    /// Held at the start: brakes on, clutch pulled, the engine free to rev.
+    pub held: bool
+    pub falls: u32
+    /// Which way up the ground is where the bike stands, without single stones.
+    pub lies: space.V3
+    /// How the way has been going up or down lately: meters up for every meter along.
+    priv climb: f32
+    priv safe: f32
+    priv bank: f32
+    priv sliding: f32
+    priv power: f32
+    /// How hard everything but the front tire's push to the side turned the bike to the left lately, in newton meters, and what the
+    /// wheels carry when the rattle is taken out.
+    priv turned: f32
+    /// What the turn has been missing for a while, which the bars make up for.
+    priv trim: f32
+    priv front_load: f32
+    priv rear_load: f32
+    priv luck: u32
+}
+
+/// A bike standing on the ground at `place`. `seed` decides nothing but the engine's spitting.
+pub fn Ride.new<G: ground.Ground>(g: G, place: Place, seed: u32) -> Ride {
+    let r = Ride {
+        at: space.ZERO, going: space.ZERO, turn: space.STILL, spin: space.ZERO, front: HANGING, rear: HANGING, motor: IDLING, bars: 0.0, lean: 0.0,
+        drift: 0.0, body: 0.0, braking: 0.0, locking: 0.0, phase: .Riding, phase_time: 0.0, air_time: 0.0, last_air: 0.0, landing: 0.0,
+        landed: 100.0, bump: 0.0, spit: 0.0, said: 0, back: place, nimble: false, carve: 0.0, held: false, falls: 0, lies: space.UP, climb: 0.0, safe: SAFE_TIME, bank: 0.0, sliding: 0.0, power: 0.0,
+        turned: 0.0, trim: 0.0, front_load: STANDING, rear_load: STANDING, luck: seed | 1,
+    }
+    r.set_down(g, place)
+    r
+}
+
+/// Puts the bike on the ground, upright and rolling.
+fn Ride.set_down<G: ground.Ground>(mut r: Ride, g: G, place: Place) {
+    let way = way_of(place.heading)
+    let below = g.spot(place.x, place.z)
+    r.lies = space.v3(below.nx, below.ny, below.nz)
+    let tilt = below.nx * -way.z + below.nz * way.x
+    let foot = footing(g, place.x, place.z, way, mut tilt)
+    let along = way.flat(foot.normal).unit()
+    r.at = foot.at.along(space.UP, 0.81)
+    r.turn = turned(place.heading, std.f32.asin(std.f32.clamp(along.y, -1.0, 1.0)), 0.0)
+    r.going = along.times(place.speed)
+    r.spin = space.ZERO
+    r.front = Wheel { spin: place.speed / WHEEL, travel: 0.1, touching: true, angle: r.front.angle, tilt, ..HANGING }
+    r.rear = Wheel { spin: place.speed / WHEEL, travel: 0.1, touching: true, angle: r.rear.angle, tilt, ..HANGING }
+    r.motor.fit(place.speed)
+    r.bars = 0.0
+    r.lean = 0.0
+    r.drift = 0.0
+    r.body = 0.0
+    r.reach_ahead = 0.0
+    r.hang = 0.0
+    r.trick = false
+    r.balancing = false
+    r.launch = 0.0
+    r.bank = 0.0
+    r.sliding = 0.0
+    r.power = 0.0
+    r.turned = 0.0
+    r.trim = 0.0
+    r.carve = 0.0
+    r.front_load = STANDING
+    r.rear_load = STANDING
+    r.air_time = 0.0
+    r.climb = along.y
+    r.landed = 100.0
+}
+
+pub fn Ride.speed(r: Ride) -> f32 { r.going.long() }
+
+/// The way the bike points, over the ground.
+pub fn Ride.heading(r: Ride) -> f32 { heading_of(frame(r.turn).ahead) }
+
+/// Whether nothing can knock the rider off just now.
+pub fn Ride.is_safe(r: Ride) -> bool { r.safe > 0.0 }
+
+/// Throws the rider off, unless he has only just come back.
+pub fn Ride.fall(mut r: Ride) {
+    if r.phase is .Falling || r.safe > 0.0 { return }
+    r.boost.on = false
+    r.phase = .Falling
+    r.phase_time = 0.0
+    r.falls += 1
+    r.said |= SAID_FALL
+    r.motor.spitting = 0.0
+}
+
+/// Back on the trail at once: after a fall, when the rider asks, or when the race says so.
+pub fn Ride.put_back<G: ground.Ground>(mut r: Ride, g: G) {
+    let place = r.back
+    r.set_down(g, place)
+    r.boost.on = false
+    r.phase = .Returning
+    r.phase_time = 0.0
+    r.safe = SAFE_TIME
+    r.said |= SAID_BACK
+}
+
+/// A number from 0 to 1 that depends only on the seed and how many were asked for.
+@overflow(wrap)
+fn Ride.chance(mut r: Ride) -> f32 {
+    r.luck ^= r.luck << 13
+    r.luck ^= r.luck >> 17
+    r.luck ^= r.luck << 5
+    (r.luck >> 8).to_f32() * (1.0 / 16777216.0)
+}
+
+/// One step of 1/120 s.
+pub fn Ride.step<G: ground.Ground>(mut r: Ride, g: G, want: hands.Meaning) {
+    r.said = 0
+    r.phase_time += STEP
+    r.landed += STEP
+    r.safe = std.f32.max(0.0, r.safe - STEP)
+    if r.phase is .Falling {
+        r.tumble(g)
+        if r.phase_time >= DOWN_TIME || want.back { r.put_back(g) }
+        return
+    }
+    if want.back && r.phase is .Riding {
+        r.put_back(g)
+        return
+    }
+    if r.phase is .Returning && r.phase_time >= BACK_TIME {
+        r.phase = .Riding
+        r.phase_time = 0.0
+    }
+    r.carry(g, want.within())
+    if !is_sound(r.at) || !is_sound(r.going) || !is_sound(r.spin) || r.air_time > LOST_TIME { r.put_back(g) }
+}
+
+/// Riding: the ground pushes on two wheels, the rider pushes back.
+fn Ride.carry<G: ground.Ground>(mut r: Ride, g: G, want: hands.Meaning) {
+    let f = frame(r.turn)
+    let way = unit_or(space.v3(f.ahead.x, 0.0, f.ahead.z), space.AHEAD)
+    let fork = f.up.times(std.f32.cos(RAKE)).along(f.ahead, -std.f32.sin(RAKE))
+    let front_axle = f.at(r.at, 0.0, AXLE_UP, FRONT_AHEAD)
+    let rear_axle = f.at(r.at, 0.0, AXLE_UP, REAR_AHEAD)
+    let under_front = front_axle.along(fork, r.front.travel).along(f.up, -WHEEL)
+    let under_rear = rear_axle.along(f.up, r.rear.travel - WHEEL)
+    let front_foot = footing(g, under_front.x, under_front.z, way, mut r.front.tilt)
+    let rear_foot = footing(g, under_rear.x, under_rear.z, way, mut r.rear.tilt)
+    if r.hits_wall(g, front_foot, under_front, way) { return }
+    let below = g.spot(r.at.x, r.at.z)
+    r.lies = r.lies.along(space.v3(below.nx, below.ny, below.nz).minus(r.lies), LIES_QUICK * STEP).unit()
+    let normal = r.lies
+
+    // Loads: the suspension carries what the ground gives along it, and the frame carries the rest.
+    let was_deep = std.f32.max(r.front.travel, r.rear.travel) > STOP_AT
+    let front_push = r.front.press(front_foot, front_axle, fork, f.right)
+    let rear_push = r.rear.press(rear_foot, rear_axle, f.up, f.right)
+    if !was_deep && std.f32.max(r.front.travel, r.rear.travel) > STOP_AT { r.said |= SAID_BOTTOM }
+    let front_calm = r.stance(f, r.front, r.bars, fork, front_push, 0.0).load
+    let rear_calm = r.stance(f, r.rear, 0.0, f.up, rear_push, 0.0).load
+    r.front_load = ease(r.front_load, front_calm, if front_calm > r.front_load { LOAD_RISES } else { LOAD_FALLS })
+    r.rear_load = ease(r.rear_load, rear_calm, if rear_calm > r.rear_load { LOAD_RISES } else { LOAD_FALLS })
+    let front = r.stance(f, r.front, r.bars, fork, front_push, r.front_load)
+    let rear = r.stance(f, r.rear, 0.0, f.up, rear_push, r.rear_load)
+    r.climb = ease(r.climb, r.going.y / std.f32.max(r.going.long(), 1.0), 1.0)
+    r.fly(f, normal)
+    if r.phase is .Falling { return }
+
+    // The rider: bars, throttle, brakes and the pushes of the body.
+    let helm = r.handle(g, f, way, normal, front, rear, want)
+    let turned = r.stance(f, r.front, r.bars, fork, front_push, r.front_load)
+
+    // The engine and the tires.
+    let pulled = r.held || want.slide > 0.5 && r.going.long() < 4.0
+    let rolling = r.going.dot(way) / WHEEL
+    r.motor.shift(rolling, r.rear.touching && !(r.held), mut r.said)
+    let rear_before = r.rear.spin
+    let front_before = r.front.spin
+    let slipper = HELP_SLIPPER * r.rear_load * earth(r.rear.kind).grip * WHEEL
+    let drive = r.motor.drive(helm.throttle, rear_before, slipper, pulled, mut r.said, rolling)
+    drive.brake = helm.rear_brake
+    r.rear.roll(rear.grips, earth(r.rear.kind).grip, rear.forward, rear.sideways, drive)
+    let revs_before = r.motor.revs
+    r.motor.settle(drive, rear_before, r.rear.spin)
+    let free = Drive { turn: 0.0, firm: 0.0, brake: helm.front_brake, weight: FRONT_SPIN_WEIGHT }
+    r.front.roll(turned.grips, earth(r.front.kind).grip, turned.forward, turned.sideways, free)
+    r.spits()
+
+    // Everything that pushes, added up.
+    let front_force = turned.force(r.front)
+    let rear_force = rear.force(r.rear)
+    let twist = r.front.at.minus(r.at).cross(front_force).plus(r.rear.at.minus(r.at).cross(rear_force))
+    let braked = r.front.at.minus(r.at).cross(turned.along.times(r.front.push_along * turned.grips)).y
+    let driven = r.rear.at.minus(r.at).cross(rear.along.times(r.rear.push_along * rear.grips)).y
+    let arms = HELP_ARMS * (braked + driven)
+    twist.y -= arms
+    let force = front_force.plus(rear_force)
+    // The nimble bike has more bite for the same slip. Carry it through
+    // the middle of the weight so that a hard stop leaves both tires down.
+    if r.nimble && want.front > 0.0 && !r.held {
+        let bite = want.front * std.f32.smoothstep(1.0, 5.0, r.going.dot(way))
+        let stops = (-r.front.push_along).max(0.0) * turned.grips + (-r.rear.push_along).max(0.0) * rear.grips
+        force = force.along(way.flat(normal).unit(), -BRAKE_BITE * bite * stops)
+        twist = twist.along(f.right, BRAKE_LEVEL * bite * stops * r.at.minus(r.front.at).dot(normal))
+    }
+    let over = twist.dot(f.ahead)
+    let balance = std.f32.clamp(-over * HELP_BALANCE, -HELP_BALANCE_MOST, HELP_BALANCE_MOST)
+    let wheels = REAR_SPIN_WEIGHT * (r.rear.spin - rear_before) + FRONT_SPIN_WEIGHT * (r.front.spin - front_before)
+        + FLYWHEEL * (r.motor.revs - revs_before)
+    let steered = r.front.at.minus(r.at).cross(turned.side.times(r.front.push_side * turned.grips)).y
+    twist = twist.along(f.ahead, balance + helm.roll).along(f.right, helm.nose + wheels / STEP)
+    if r.balancing { twist = r.on_one_wheel(f, normal, twist, want) }
+    r.turned = ease(r.turned, twist.y - steered, 40.0)
+    twist = twist.along(space.UP, -helm.yaw)
+    let speed = r.going.long()
+    if r.nimble { force = force.plus(r.carves(way, force)) }
+    if r.nimble && !r.held {
+        r.boost.step(want.boost)
+        if r.boost.on && r.rear.touching { force = boosted(force, way, normal, speed) }
+    }
+    let drag = AIR_DRAG * speed + (earth(r.front.kind).drag * turned.load + earth(r.rear.kind).drag * rear.load) / std.f32.max(speed, 1.0)
+    let belly = r.scrape(f, below, normal)
+    force = force.along(r.going, -drag).plus(belly)
+    force.y -= MASS * GRAVITY
+    if r.nimble && r.air_time < HOP { force.y -= MASS * GRAVITY * CARVE_DOWN * std.f32.min(1.0, std.f32.abs(r.spin.dot(f.ahead)) / 3.0) }
+    r.going = r.going.along(force, STEP / MASS)
+    let spin = r.spin.along(f.right, STEP * twist.dot(f.right) / PITCH_WEIGHT)
+        .along(f.up, STEP * twist.dot(f.up) / YAW_WEIGHT)
+        .along(f.ahead, STEP * twist.dot(f.ahead) / ROLL_WEIGHT)
+    let round = spin.dot(f.up)
+    r.spin = capped(spin.along(f.up, std.f32.clamp(round, -SPIN_MOST, SPIN_MOST) - round), 14.0)
+    if r.held { r.going = space.v3(r.going.x * 0.9, r.going.y, r.going.z * 0.9) }
+    r.move_on()
+}
+
+fn Ride.move_on(mut r: Ride) {
+    r.going = capped(r.going, 70.0)
+    r.at = r.at.along(r.going, STEP)
+    r.turn = r.turn.spun(r.spin, STEP)
+    let f = frame(r.turn)
+    r.lean = std.f32.atan2(-f.right.y, f.up.y)
+}
+
+/// What the tires leave out of the turn that was asked for, as a push at the middle of the weight. It turns nothing over and nothing round.
+fn Ride.carves(r: Ride, way: space.V3, tires: space.V3) -> space.V3 {
+    let on = (1.0 - std.f32.smoothstep(CARVE_HOP, CARVE_HOP + 0.2, r.air_time)) * std.f32.smoothstep(2.5, 6.0, r.going.dot(way))
+    let side = way.cross(space.UP)
+    let slides = std.f32.max(r.sliding, r.power)
+    let wanted = r.carve - r.going.dot(side) * CARVE_HOLDS * (1.0 - slides)
+    let costs = CARVE_COSTS * std.f32.min(1.0, std.f32.abs(r.carve) / (CARVE * GRAVITY)) * r.speed() / 30.0
+    side.times((wanted * MASS - tires.dot(side)) * on).along(way, -costs * MASS * on)
+}
+
+/// The skid plate under the engine: it slides over what the wheels straddle.
+fn Ride.scrape(mut r: Ride, f: Frame, below: ground.Spot, normal: space.V3) -> space.V3 {
+    let plate = r.at.along(f.up, -0.50)
+    let deep = (below.height - plate.y) * normal.y
+    if deep <= 0.0 { return space.ZERO }
+    let into = -r.going.dot(normal)
+    let push = std.f32.clamp(deep * 40000.0 * (if into > 0.0 { 1.0 } else { 0.15 }) + into * 2600.0, 0.0, 16000.0)
+    let along = r.going.flat(normal)
+    normal.times(push).along(along.unit(), -push * 0.2 * std.f32.min(1.0, along.long()))
+}
+
+/// The closed engine spits for a while after the throttle shuts at high revs.
+fn Ride.spits(mut r: Ride) {
+    if r.motor.spitting <= 0.0 { return }
+    let often = 5.0 + 0.016 * r.motor.revs
+    if r.chance() < often * STEP {
+        r.spit = 0.35 + 0.65 * r.chance()
+        r.said |= SAID_POP
+    }
+}

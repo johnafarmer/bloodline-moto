@@ -1,0 +1,208 @@
+// How the mountain is made when the game opens: broad strokes, then rain on a coarse grid, a finer one and the finest, then cliffs, and last the land is
+// brought to meet the trail. It is cut into pieces of a few milliseconds, so the page can show how far along it is.
+namespace works
+
+/// Rounds of rain on each grid, from 32 m to 8 m.
+priv const ROUNDS: [u64; 3] = [26, 9, 4]
+priv const ROWS: u64 = 48
+
+pub struct Works {
+    priv land: land.Land
+    priv rain: water.Rain
+    /// The mountain before the rain, on the grid being worked on.
+    priv dry: Vec<f32>
+    /// What the rain took on the coarser grid.
+    priv lost: Vec<f32>
+    priv level: u64
+    priv row: u64
+    priv round: u64
+    priv done: u64
+    priv finished: bool
+}
+
+priv fn wide_of(level: u64) -> u64 { (land.WIDE - 1 >> (2 - level)) + 1 }
+
+priv fn deep_of(level: u64) -> u64 { (land.DEEP - 1 >> (2 - level)) + 1 }
+
+priv fn gap_of(level: u64) -> f32 { land.GAP * (1u64 << (2 - level)).to_f32() }
+
+/// Takes the memory. The work itself is in `more`.
+pub fn begin(move p: place.Place) -> Works {
+    let n = land.WIDE * land.DEEP
+    let t = trail.make(move p.course)
+    let (behind, _) = t.ends()
+    let l = land.Land {
+        high: Vec.with_capacity(n), hint: Vec.with_capacity(n), loose: Vec.with_capacity(n), rock: Vec.with_capacity(n), form: form.make(move p.strokes)
+        lead: -behind, wall_from: t.wall.0, wall_to: t.wall.1, trail: t, walls: body.walls([]), shelf: []
+    }
+    for _ in 0..n {
+        l.high.push(0.0)
+        l.hint.push(0)
+        l.loose.push(0)
+        l.rock.push(0)
+    }
+    Works { land: l, rain: water.Rain.new(n), dry: Vec.with_capacity(n), lost: [], level: 0, row: 0, round: 0, done: 0, finished: false }
+}
+
+/// How much is done, 0 to 1.
+pub fn Works.share(w: Works) -> f32 { if w.finished { 1.0 } else { (w.done.to_f32() / 68.0).min(0.99) } }
+
+/// Does the next piece. Answers false when there is nothing left to do.
+pub fn Works.more(mut w: Works) -> bool {
+    if w.finished { return false }
+    w.done += 1
+    if w.level == 3 {
+        cliffs(mut w.land)
+        meet(mut w.land)
+        if w.land.place() is .Utah { w.land.shelf = utah.shelf(w.land) }
+        let own = place.bodies(w.land)
+        w.land.walls = body.walls(move own.bars)
+        w.finished = true
+        return false
+    }
+    let wide = wide_of(w.level)
+    let deep = deep_of(w.level)
+    if w.row < deep {
+        let to = std.num.min(w.row + ROWS, deep)
+        for j in w.row..to { lay(mut w, j, wide) }
+        w.row = to
+        return true
+    }
+    let gap = gap_of(w.level)
+    w.rain.fall(mut w.land.high, wide, deep, gap, CUT, 0.03, w.done.to_u32())
+    w.round += 1
+    if w.round == ROUNDS[w.level] {
+        w.lost.clear()
+        for i in 0..wide * deep { w.lost.push(w.land.high[i] - w.dry[i]) }
+        w.dry.clear()
+        w.level += 1
+        w.row = 0
+        w.round = 0
+    }
+    true
+}
+
+/// How hard the rain works in one round.
+priv const CUT: f32 = 0.011
+
+/// All of it at once.
+pub fn make(move p: place.Place) -> land.Land {
+    let w = begin(move p)
+    while w.more() {}
+    finish(move w)
+}
+
+/// The mountain, once `more` has answered false.
+pub fn finish(move w: Works) -> land.Land requires w.finished { w.land }
+
+/// What the rain took at a place on the coarser grid.
+priv fn lost(w: Works, x: f32, z: f32) -> f32 {
+    let gap = gap_of(w.level - 1)
+    let wide = wide_of(w.level - 1)
+    let u = ((x - land.WEST) / gap).clamp(0.0, (wide - 2).to_f32())
+    let v = ((land.SOUTH - z) / gap).clamp(0.0, (deep_of(w.level - 1) - 2).to_f32())
+    let i = u.floor()
+    let j = v.floor()
+    let at = j.to_u64() * wide + i.to_u64()
+    grain.mix(grain.mix(w.lost[at], w.lost[at + 1], u - i), grain.mix(w.lost[at + wide], w.lost[at + wide + 1], u - i), v - j)
+}
+
+/// One row of the dry mountain, less what the rain already took from it on the coarser grid.
+priv fn lay(mut w: Works, j: u64, wide: u64) {
+    let gap = gap_of(w.level)
+    let z = land.SOUTH - j.to_f32() * gap
+    for i in 0..wide {
+        let x = land.WEST + i.to_f32() * gap
+        let f = w.land.form.height(x, z)
+        // Uneven to begin with, or water would run straight down.
+        let much = grain.step(60.0, 420.0, w.land.form.off(x, z))
+        let spur = 150.0 * grain.cloud(x / 760.0, z / 760.0, 2, 50211354) * grain.step(200.0, 900.0, w.land.form.off(x, z))
+        let y = f + spur + (0.05 + much) * (52.0 * grain.cloud(x / 330.0, z / 330.0, 3, 1558141) + 9.0 * grain.cloud(x / 74.0, z / 74.0, 2, 494376))
+        w.dry.push(y)
+        let took: f32 = 0.0
+        if w.level > 0 {
+            // Looked up a little to the side, now here, now there: that bends the gullies away from the lines of the grid.
+            let far: f32 = if w.level == 1 { 95.0 } else { 26.0 }
+            let bow: f32 = if w.level == 1 { 310.0 } else { 95.0 }
+            took = lost(w, x + far * grain.cloud(x / bow, z / bow, 2, 50808050), z + far * grain.cloud(x / bow, z / bow, 2, 31412447))
+        }
+        w.land.high[j * wide + i] = y + took
+    }
+}
+
+/// Steep ground of layered rock stands in steps: walls and ledges. Loose scree lies where the place has some and it is steep.
+priv fn cliffs(mut l: land.Land) {
+    let wide = land.WIDE
+    for j in 1..land.DEEP - 1 {
+        for i in 1..wide - 1 {
+            let at = j * wide + i
+            let x = land.WEST + i.to_f32() * land.GAP
+            let z = land.SOUTH - j.to_f32() * land.GAP
+            let gx = (l.high[at + 1] - l.high[at - 1]) / (2.0 * land.GAP)
+            let gz = (l.high[at + wide] - l.high[at - wide]) / (2.0 * land.GAP)
+            let slope = gx.hypot(gz)
+            let y = l.high[at]
+            let (lies, near) = place.scree(l.form.of.name, x, z)
+            l.loose[at] = (255.0 * grain.step(0.16, 0.30, slope) * lies).to_u8()
+            if towers.close(l.form.of.rocks, x, z, land.GAP * 2.0) { l.rock[at] = 1 }
+            // The layers lean a little, and the bands of hard rock come and go.
+            // Leave the turf along the crest unbroken. Rock ledges start farther down the flank.
+            let flank = grain.step(34.0, 90.0, l.form.off(x, z))
+            let hard = grain.step(0.72, 1.05, slope) * grain.step(-0.1, 0.35, grain.cloud(x / 300.0, z / 300.0, 2, 10899560)) * (1.0 - near) * flank
+            if hard > 0.0 {
+                let s = (y + 0.05 * x + 42.0 * grain.cloud(x / 260.0, z / 260.0, 2, 60437311)) / 58.0 + 0.7 * grain.at(y / 130.0, 0.5, 14)
+                let f = s - s.floor()
+                y += hard * 58.0 * (grain.step(0.3, 0.72, f) - f) * 0.8
+            }
+            l.high[at] = y
+        }
+    }
+}
+
+/// Brings the land up or down to the trail, all the way beside it and less and less farther out, and notes where the trail is near.
+priv fn meet(mut l: land.Land) {
+    let reach: f32 = 88.0
+    let n = land.WIDE * land.DEEP
+    let sum: Vec<f32> = Vec.with_capacity(n)
+    let all: Vec<f32> = Vec.with_capacity(n)
+    let close: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n {
+        sum.push(0.0)
+        all.push(0.0)
+        close.push(9999.0)
+    }
+    let (from, to) = l.trail.ends()
+    let steps = ((to - from) / 4.0).to_u64()
+    let (crest, ledge) = (l.trail.mark(l.trail.course.edge.0), l.trail.mark(l.trail.course.edge.1))
+    for k in 0..steps {
+        let s = from + k.to_f32() * 4.0
+        let p = l.trail.at(s)
+        let off = p.y - l.wide(p.x, p.z)
+        // A knife edge begins with a round crest, then falls away right beside the wheels.
+        let sharp = 1.0 + grain.mix(0.35, 2.6, grain.step(crest, ledge, s)) * (1.0 - grain.step(1.9, 2.6, p.wide))
+        let ci = ((p.x - land.WEST) / land.GAP).round().to_u64()
+        let cj = ((land.SOUTH - p.z) / land.GAP).round().to_u64()
+        for dj in 0..23 {
+            for di in 0..23 {
+                let i = ci + di - 11
+                let j = cj + dj - 11
+                let x = land.WEST + i.to_f32() * land.GAP
+                let z = land.SOUTH - j.to_f32() * land.GAP
+                let away = (x - p.x).hypot(z - p.z)
+                let d = away * sharp
+                if d >= reach { continue }
+                let at = j * land.WIDE + i
+                let w = (1.0 - d / reach) / (d * d + 9.0)
+                sum[at] = sum[at] + w * off
+                all[at] = all[at] + w
+                if d < close[at] {
+                    close[at] = d
+                    if away < 48.0 { l.hint[at] = (s - from + 1.0).to_u16() }
+                }
+            }
+        }
+    }
+    for at in 0..n {
+        if all[at] > 0.0 { l.high[at] = l.high[at] + sum[at] / all[at] * (1.0 - grain.step(14.0, reach, close[at])) }
+    }
+}

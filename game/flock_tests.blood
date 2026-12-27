@@ -1,0 +1,171 @@
+// Tests marked `native` need the whole mountain.
+namespace flock
+
+test "a comer says how soon, how close and on which side he passes" {
+    let c = Comer { at: space.v3(0.0, 0.0, 0.0), going: space.v3(0.0, 0.0, -10.0), here: true }
+    let (soon, miss, side) = c.passes(space.v3(3.0, 0.0, -20.0))
+    assert std.f32.abs(soon - 2.0) < 0.001 && std.f32.abs(miss - 3.0) < 0.001 && side == 1.0
+    assert c.passes(space.v3(-3.0, 0.0, -20.0)).2 == -1.0 && c.passes(space.v3(0.0, 0.0, 20.0)).0 < 0.0
+}
+
+/// A flock on its trail, and somebody who rides through the middle of it at 20 m/s.
+fn through(l: land.Land, mut f: Flock, mut nearest: f32) -> u32 {
+    let ran: Vec<bool> = [false for _ in 0..f.first.len()]
+    f.settle(1)
+    let from = f.great - 60.0
+    let comers: [Comer; 6] = [NOBODY; 6]
+    for i in 0..720u32 {
+        let p = l.trail.at(from + i.to_f32() * ride.STEP * 20.0)
+        comers[0] = Comer { at: space.v3(p.x, p.y + 0.8, p.z), going: space.v3(p.hx * 20.0, 0.0, p.hz * 20.0), here: true }
+        f.step(l, comers, i)
+        for k in 0..f.all.len() {
+            let s = f.all[k]
+            nearest = std.f32.min(nearest, std.f32.hypot(s.at.x - p.x, s.at.z - p.z))
+            if s.speed > 3.0 { ran[k] = true }
+        }
+    }
+    let many: u32 = 0
+    for r in ran { if r { many += 1 } }
+    many
+}
+
+@tag("native")
+test "the great line opens for a rider, lands on its feet, and does the same the next time" {
+    let l = works.make(dolomites.all())
+    let a = make(l, dolomites.LINES, dolomites.sights(l.trail).line, dolomites.sights(l.trail).groups)
+    let b = make(l, dolomites.LINES, dolomites.sights(l.trail).line, dolomites.sights(l.trail).groups)
+    let near: f32 = 99.0
+    let ran = through(l, mut a, mut near)
+    assert through(l, mut b, mut near) == ran
+    for i in 0..a.all.len() {
+        let s = a.all[i]
+        assert s.at.x == b.all[i].at.x && s.at.z == b.all[i].at.z && s.heading == b.all[i].heading
+        assert std.f32.abs(s.at.y - ground.Ground.spot(l, s.at.x, s.at.z).height) < 0.6
+    }
+    // Some hop clear, the others walk on, and nobody is touched.
+    assert ran >= 3 && ran < 30 && near > 0.8
+}
+
+@tag("native")
+test "the gap in the great line is as wide as a bike, travels with it and closes behind it" {
+    let l = works.make(dolomites.all())
+    let f = make(l, dolomites.LINES, dolomites.sights(l.trail).line, dolomites.sights(l.trail).groups)
+    f.settle(1)
+    // How near the nearest ones to the left and to the right of him come, and the nearest to the middle of the trail half a second after he has left the line.
+    let (left, right, after) = (99.0f32, 99.0f32, 99.0f32)
+    let comers: [Comer; 6] = [NOBODY; 6]
+    for i in 0..720u32 {
+        let along = f.great - 60.0 + i.to_f32() * ride.STEP * 20.0
+        let p = l.trail.at(along)
+        comers[0] = Comer { at: space.v3(p.x, p.y + 0.8, p.z), going: space.v3(p.hx * 20.0, 0.0, p.hz * 20.0), here: true }
+        f.step(l, comers, i)
+        for s in f.all {
+            if !s.flows { continue }
+            let n = l.trail.find(s.at.x, s.at.z)
+            if std.f32.abs(n.along - along) < 1.0 { if n.side < 0.0 { left = std.f32.min(left, -n.side) } else { right = std.f32.min(right, n.side) } }
+            if along > n.along + 10.0 && along < n.along + 11.0 { after = std.f32.min(after, std.f32.abs(n.side)) }
+        }
+    }
+    assert left > 0.8 && left < 2.0 && right > 0.8 && right < 2.0
+    assert after < 0.8
+}
+
+test "a brush with a bighorn counts without knocking the bike over or moving its feet off the ledge" {
+    let g = ground.Slope { top: 0.0, drop: 0.0 }
+    let r = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 14.0 }, 1)
+    let f = none()
+    let at = space.v3(0.1, 0.0, -0.9)
+    f.perch(Route { stops: [Footing { at }] }, 0.0, 3, 1.0)
+    f.settle(0)
+    f.meet(mut r)
+    assert f.hits == 1 && f.all[0].at.minus(at).long() == 0.0
+    assert r.speed() > 13.4 && r.phase is .Riding
+}
+
+test "a sheep that is ridden into hardly slows the bike, and runs" {
+    let g = ground.Slope { top: 0.0, drop: 0.0 }
+    let r = ride.Ride.new(g, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 14.0 }, 1)
+    let f = none()
+    f.all.push(one(space.v3(0.1, 0.0, -0.9), 0.0, 0, false, 3, 1.0))
+    f.meet(mut r)
+    assert r.speed() < 14.0 && r.speed() > 13.4 && r.phase is .Riding
+    assert f.all[0].fear > 1.0 && f.all[0].speed > 3.0
+}
+
+@tag("native")
+test "the great line crosses the trail and climbs far up the slope beside it, and nobody in it stands on a cliff" {
+    let l = works.make(dolomites.all())
+    let f = make(l, dolomites.LINES, dolomites.sights(l.trail).line, dolomites.sights(l.trail).groups)
+    let (left, right, many) = (0.0f32, 0.0f32, 0u32)
+    for s in f.first {
+        if s.group.to_u64() != dolomites.SHEEP.len() + 1 { continue }
+        let n = l.trail.find(s.at.x, s.at.z)
+        left = std.f32.min(left, n.side)
+        right = std.f32.max(right, n.side)
+        many += 1
+        assert ground.Ground.spot(l, s.at.x, s.at.z).ny > 0.55
+    }
+    assert many >= 30 && left < -3.0 && right > 15.0
+}
+
+@tag("native")
+test "a sheep that turns takes steps for it, and never swivels" {
+    let l = works.make(dolomites.all())
+    let f = make(l, dolomites.LINES, dolomites.sights(l.trail).line, dolomites.sights(l.trail).groups)
+    f.settle(1)
+    let from = dolomites.seen_from(l.trail, "spur") - 40.0
+    let comers: [Comer; 6] = [NOBODY; 6]
+    let turned: f32 = 0.0
+    for i in 0..600u32 {
+        let p = l.trail.at(from + i.to_f32() * ride.STEP * 18.0)
+        comers[0] = Comer { at: space.v3(p.x, p.y + 0.8, p.z), going: space.v3(p.hx * 18.0, 0.0, p.hz * 18.0), here: true }
+        let was = f.all.clone()
+        f.step(l, comers, i)
+        for k in 0..f.all.len() {
+            let round = std.f32.abs(ride.wrapped(f.all[k].heading - was[k].heading)) / ride.STEP
+            turned = std.f32.max(turned, round)
+            // The legs move whenever it turns.
+            if round > 0.2 { assert f.all[k].gait != was[k].gait && f.all[k].swings != 0.0 }
+        }
+    }
+    assert turned > 0.5 && turned < 4.0
+}
+
+test "a sheep looks at the bike beside it, and no farther than its neck goes" {
+    let s = one(space.ZERO, 0.0, 0, true, 3, 1.0)
+    s.head = 0.0
+    let comers: [Comer; 6] = [NOBODY; 6]
+    comers[0] = Comer { at: space.v3(8.0, 0.0, -1.0), going: space.ZERO, here: true }
+    for _ in 0..240 { s.watch(comers) }
+    assert s.looks > 1.0 && s.looks <= NECK
+    // Nobody there: it looks where it goes.
+    comers[0].here = false
+    for _ in 0..240 { s.watch(comers) }
+    assert std.f32.abs(s.looks) < 0.01
+}
+
+test "a walker crossing again hops clear of the next wheel even while turning away from another bike" {
+    let s = one(space.ZERO, std.f32.HALF_PI, 0, true, 3, 1.0)
+    let bikes: [Comer; 6] = [NOBODY; 6]
+    for i in 0..48u32 {
+        let far = 9.0 - i.to_f32() * ride.STEP * 25.0
+        bikes[0] = Comer { at: space.v3(0.1, 0.8, far), going: space.v3(0.0, 0.0, -25.0), here: true }
+        bikes[1] = Comer { at: space.v3(-1.5, 0.8, far + 10.0), going: bikes[0].going, here: true }
+        s.live(bikes)
+        if far < 1.4 { assert s.at.x < -0.7 }
+    }
+    for _ in 0..32 { s.live([NOBODY; 6]) }
+    assert s.up == 0.0
+}
+
+test "the flock makes one gap when two bikes pass too close together for a sheep between them" {
+    let s = one(space.ZERO, std.f32.HALF_PI, 0, true, 3, 1.0)
+    let bikes: [Comer; 6] = [NOBODY; 6]
+    for i in 0..48u32 {
+        let far = 7.0 - i.to_f32() * ride.STEP * 18.0
+        bikes[0] = Comer { at: space.v3(-0.65, 0.8, far), going: space.v3(0.0, 0.0, -18.0), here: true }
+        bikes[1] = Comer { at: space.v3(0.65, 0.8, far), going: bikes[0].going, here: true }
+        flock_stream.NOWHERE.live(mut s, bikes)
+    }
+    assert s.at.x.abs() > 0.65 + 0.6
+}

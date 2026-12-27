@@ -1,0 +1,455 @@
+// The trail: one line down the mountain, and everything worth knowing about each meter of it. Distances are meters along the ground from the start line;
+// what lies behind the start is negative. Making it allocates; asking never does.
+namespace trail
+
+/// What the trail is like at one distance.
+@derive(Copy)
+pub struct Stretch {
+    pub x: f32
+    /// Height of the middle, without what is built on it: `land` knows the real ground.
+    pub y: f32
+    pub z: f32
+    /// Which way it runs on the map, length 1.
+    pub hx: f32
+    pub hz: f32
+    /// Meters down for every meter along.
+    pub fall: f32
+    /// Radians of turn for every meter, positive to the right.
+    pub bend: f32
+    pub wide: f32
+    /// How much the ground tips into the turn: meters down for every meter to the right.
+    pub bank: f32
+    /// 0 smooth, 1 a rock garden.
+    pub rough: f32
+    /// A good speed here on the fast line, in meters a second.
+    pub speed: f32
+    /// How far right of the middle the two lines run.
+    pub fast: f32
+    pub short: f32
+    /// The bare earth: how far right of the middle it runs, and half its width. The rest of the trail is worn turf.
+    pub lane: f32 = 0.0
+    pub bare: f32 = 0.0
+    /// How the bare earth bends, its own swinging and the bend of the trail together, right is more than 0.
+    pub turns: f32 = 0.0
+    /// How high the earth is thrown up outside of the bend here, in meters. See `surface.rim`.
+    pub rim: f32 = 0.0
+    /// How closely riders keep to it, 0 to 1. Not at all where the fast line, a rock or a jump asks for something else.
+    pub kept: f32 = 0.0
+    /// How much broken stone lies about, 0 to 1.
+    pub stony: f32 = 0.0
+    /// Which of the course's parts. What lies behind the start belongs to the first.
+    pub part: u64
+}
+
+/// Where something is on the trail.
+@derive(Copy)
+pub struct Near {
+    pub along: f32
+    /// Meters right of the middle; negative is left.
+    pub side: f32
+}
+
+pub const BEND: u32 = 0
+pub const HAIRPIN: u32 = 1
+pub const JUMP: u32 = 2
+pub const ROCKS: u32 = 3
+pub const NARROW: u32 = 4
+pub const SHEEP: u32 = 5
+pub const STEEP: u32 = 6
+pub const FINISH: u32 = 7
+
+/// Something worth calling out before it comes.
+@derive(Copy)
+pub struct Call {
+    pub what: u32
+    /// Where it begins.
+    pub along: f32
+    /// Which way it goes: 1 right, -1 left, 0 straight.
+    pub way: f32
+    /// The radius of a bend, the length of anything else, in meters.
+    pub size: f32
+}
+
+/// What is kept for every meter.
+@derive(Copy)
+pub struct Bit {
+    priv wide: f32
+    priv bank: f32
+    priv rough: f32
+    priv chop: f32
+    priv speed: f32
+    priv fast: f32
+    priv short: f32
+    priv back: f32
+    priv lane: f32 = 0.0
+    priv bare: f32 = 0.0
+    priv turns: f32 = 0.0
+    priv kept: f32 = 0.0
+    priv rim: f32 = 0.0
+    priv stony: f32 = 0.0
+    priv part: u32
+    priv hop: u32
+    priv call: u32
+}
+
+pub struct Trail {
+    /// The numbers it was laid through.
+    pub course: course.Course
+    priv line: path.Path
+    priv bits: Vec<Bit>
+    priv hop: Vec<hops.Set>
+    priv calls: Vec<Call>
+    /// Meters of line before the start.
+    priv lead: f32
+    priv marks: Vec<f32>
+    /// Where the pale wall begins and ends, a little more than its part, and where there is room to stand outside of a bend. Far behind everything when the course has none.
+    pub wall: (f32, f32)
+    pub stand: f32
+    pub fork: f32
+    /// Rock that stands up beside the trail.
+    pub teeth: Vec<towers.Block>
+}
+
+/// No hop here.
+priv const NONE: u32 = 0xffffffff
+
+/// Lays the trail of a course.
+pub fn make(move c: course.Course) -> Trail {
+    let points: Vec<path.Point> = Vec.with_capacity(c.marks.len())
+    let y = c.top
+    for i in 0..c.marks.len() {
+        let m = c.marks[i]
+        if i > 0 { y -= m.fall * (m.x - c.marks[i - 1].x).hypot(m.z - c.marks[i - 1].z) }
+        points.push(path.Point { x: m.x, y, z: m.z })
+    }
+    let line = path.Path.through(points, 1.0)
+    let marks: Vec<f32> = Vec.with_capacity(points.len())
+    // The line is a little longer than the straight ways between its marks, so the last mark and that way make a good guess at the next.
+    let guess: f32 = 0.0
+    for i in 0..points.len() {
+        let p = points[i]
+        if i > 0 { guess += (p.x - points[i - 1].x).hypot(p.z - points[i - 1].z) }
+        guess = line.near(p.x, p.z, guess).along
+        marks.push(guess)
+    }
+    let hop: Vec<hops.Set> = Vec.with_capacity(c.hops.len())
+    for h in c.hops {
+        hop.push(hops.Set { from: marks[h.mark] + h.after, kind: h.kind, up: h.up, flat: h.flat, down: h.down, high: h.high })
+    }
+    let bits = plain(c, line, marks, hop)
+    let lead = marks[c.start]
+    draw_lines(c, mut bits, line, hop)
+    pace(c, mut bits, line, hop, lead)
+    let calls = call_out(c, mut bits, line, hop, marks)
+    keep_back(mut bits, line, hop, lead)
+    wear_through(c, mut bits, line, hop, marks)
+    let teeth = stand_teeth(c, bits, line, marks)
+    let t = Trail { course: c, line, bits, hop, calls, lead, marks, wall: (99999.0, 100000.0), stand: -99999.0, fork: -99999.0, teeth }
+    for i in 0..t.course.parts.len() { if t.course.parts[i].wall { t.wall = (t.part_from(i) - 14.0, t.part_to(i) - 8.0) } }
+    if t.course.stand is .Some(m) { t.stand = t.mark(m) }
+    if t.course.fork is .Some(m) { t.fork = t.mark(m) }
+    t
+}
+
+/// The longer arc around a fin, in meters right of the middle. It starts well before the rock to carry speed into the turn.
+pub fn Trail.outside(t: Trail, along: f32) -> f32 {
+    let d = along - t.fork
+    // Leave room for the direct line on the landing. A rider still leaning at the lip sails over the left edge.
+    let landing = 1.4 * grain.step(0.0, 38.0, d) * (1.0 - grain.step(55.0, 82.0, d))
+    5.55 * (1.0 - grain.step(1.0, 52.0, d.abs())) + landing
+}
+
+priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Width, part, roughness and hops: what the course says outright.
+priv fn plain(c: course.Course, line: path.Path, marks: [f32], hop: [hops.Set]) -> Vec<Bit> {
+    let n = line.length().to_u64() + 1
+    let bits: Vec<Bit> = Vec.with_capacity(n)
+    let m: u64 = 0
+    let part: u64 = 0
+    for i in 0..n {
+        let s = i.to_f32()
+        while m + 2 < marks.len() && s >= marks[m + 1] { m += 1 }
+        while part + 1 < c.parts.len() && s >= marks[c.parts[part + 1].mark] { part += 1 }
+        let f = ease(((s - marks[m]) / (marks[m + 1] - marks[m])).clamp(0.0, 1.0))
+        let wide = c.marks[m].wide + (c.marks[m + 1].wide - c.marks[m].wide) * f
+        let on: u32 = NONE
+        for k in 0..hop.len() { if s + 1.0 >= hop[k].from && s <= hop[k].from + hop[k].long() + 1.0 { on = k.to_u32() } }
+        bits.push(Bit {
+            wide, bank: 0.0, rough: c.parts[part].rough, chop: 0.0, speed: 0.0, fast: 0.0, short: 0.0, back: 0.0, part: part.to_u32(), hop: on, call: 0
+        })
+    }
+    // Rough ground does not begin at a line.
+    let before: Vec<f32> = [b.rough for b in bits]
+    for i in 6..n - 6 {
+        let sum: f32 = 0.0
+        for k in 0..13 { sum += before[i + k - 6] }
+        bits[i].rough = sum / 13.0
+    }
+    bits
+}
+
+priv fn draw_lines(c: course.Course, mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set]) {
+    let n = (line.length() / lines.GAP).to_u64() + 1
+    let fast: Vec<lines.Rung> = Vec.with_capacity(n)
+    let short: Vec<lines.Rung> = Vec.with_capacity(n)
+    for i in 0..n {
+        let s = i.to_f32() * lines.GAP
+        let p = line.at(s)
+        let b = bits[s.to_u64()]
+        let room = (b.wide * 0.5 - 0.5).max(0.15)
+        // Off a broken edge everybody goes straight and in the middle: in the air nobody steers.
+        for h in hop { if h.kind == course.BREAK && s > h.from - 14.0 && s < h.lip() + h.flat + 6.0 { room = 0.10 } }
+        let r = lines.Rung { x: p.x, z: p.z, rx: -p.hz, rz: p.hx, left: -room, right: room }
+        short.push(r)
+        // In the rocks the smooth way is the narrow lane along the wall, on the left.
+        if c.parts[b.part.to_u64()].wall { r.right = -room + 0.5 }
+        // In a hairpin it stays up on the outside, where the berm holds it, and leaves the inside to the short line.
+        let berm = ease(((p.bend.abs() - 0.02) / 0.02).clamp(0.0, 1.0))
+        let inner = room - (room + 0.4) * berm
+        if p.bend > 0.0 { r.right = r.right.min(inner) } else { r.left = r.left.max(-inner) }
+        fast.push(r)
+    }
+    let a = lines.pull(fast, false, 500)
+    let b = lines.pull(short, true, 200)
+    for i in 0..bits.len() {
+        let t = i.to_f32() / lines.GAP
+        let k = std.num.min(t.to_u64(), n - 2)
+        let f = (t - k.to_f32()).min(1.0)
+        bits[i].fast = a[k] + (a[k + 1] - a[k]) * f
+        bits[i].short = b[k] + (b[k + 1] - b[k]) * f
+        // How much the fast line bends, kept here until the speed is known.
+        let e = lines.bend(fast, a, k)
+        bits[i].speed = e + (lines.bend(fast, a, k + 1) - e) * f
+    }
+}
+
+/// Banks and speeds. A bank leans on how fast it is ridden, and the speed on the bank.
+priv fn pace(c: course.Course, mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set], start: f32) {
+    let n = bits.len()
+    let raw: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let bend = line.at(i.to_f32()).bend
+        raw.push((bend * c.parts[bits[i].part.to_u64()].bank).clamp(-0.32, 0.32))
+    }
+    let hold: Vec<lines.Hold> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sum: f32 = 0.0
+        for k in 0..13 { sum += raw[std.num.clamp(i + k, 6, n + 5) - 6] }
+        // Where a wheel leaves the ground and where it comes back, the trail is level across.
+        let level: f32 = 1.0
+        for h in hop {
+            if h.throws() {
+                let s = i.to_f32()
+                let off = (h.from - s).max(s - h.from - h.long()).max(0.0)
+                level = level.min(ease((off / 12.0).min(1.0)))
+            }
+        }
+        bits[i].bank = sum / 13.0 * level
+        let bend = bits[i].speed.abs().max(0.0005)
+        let berm = ease(((line.at(i.to_f32()).bend.abs() - 0.02) / 0.02).clamp(0.0, 1.0))
+        // On a steep way part of the grip only keeps the bike from running away, and cannot turn it.
+        let falls = -7.8 * line.at(i.to_f32()).climb.min(0.0)
+        let holds = 5.6 * (1.0 - 0.3 * bits[i].rough)
+        let grip = (holds * holds - falls * falls).max(4.0).sqrt() + 9.81 * (bits[i].bank.abs() + 0.12 * berm)
+        let most = (grip / bend).sqrt().min(27.0 - 12.0 * bits[i].rough).min(8.0 + 5.4 * bits[i].wide)
+        hold.push(lines.Hold { most, fall: -line.at(i.to_f32()).climb })
+    }
+    for h in hop {
+        let i = h.lip().to_u64()
+        for k in 0..4 { hold[i + k - 2].most = hold[i + k - 2].most.min(h.most()) }
+    }
+    let v = lines.ride(hold, start.to_u64())
+    for i in 0..n {
+        bits[i].speed = v[i]
+        // Where everybody brakes, the ground is beaten into short waves.
+        let later = v[std.num.min(i + 6, n - 1)]
+        let slow = (v[i] * v[i] - later * later) / 12.0
+        bits[i].chop = ((slow - 0.8) / 2.5).clamp(0.0, 1.0)
+    }
+}
+
+priv fn call_out(of: course.Course, mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set], marks: [f32]) -> Vec<Call> {
+    let calls: Vec<Call> = Vec.with_capacity(96)
+    let n = bits.len()
+    let start = marks[of.start]
+    let i = start.to_u64()
+    while i < n {
+        let b = line.at(i.to_f32()).bend
+        if b.abs() > 0.011 {
+            let from = i
+            let most = b
+            while i < n && line.at(i.to_f32()).bend * b > 0.0 && line.at(i.to_f32()).bend.abs() > 0.008 {
+                let c = line.at(i.to_f32()).bend
+                if c.abs() > most.abs() { most = c }
+                i += 1
+            }
+            let size = 1.0 / most.abs()
+            calls.push(Call { what: if size < 28.0 { HAIRPIN } else { BEND }, along: from.to_f32() - start, way: if b > 0.0 { 1.0 } else { -1.0 }, size })
+        } else { i += 1 }
+    }
+    for h in hop { if h.throws() { calls.push(Call { what: JUMP, along: h.lip() - start, way: 0.0, size: h.flat }) } }
+    for k in 0..of.parts.len() {
+        let .Some(what) = of.parts[k].call else { continue }
+        let from = marks[of.parts[k].mark]
+        let to = marks[if k + 1 < of.parts.len() { of.parts[k + 1].mark } else { of.finish }]
+        calls.push(Call { what, along: from - start, way: 0.0, size: to - from })
+    }
+    let end = marks[of.finish] - start
+    calls.retain { a => a.along < end }
+    calls.push(Call { what: FINISH, along: end, way: 0.0, size: 0.0 })
+    calls.sort_by { a, b => if a.along < b.along { Ordering.Less } else if a.along > b.along { Ordering.Greater } else { Ordering.Equal } }
+    let next: u32 = 0
+    for k in 0..n {
+        while next.to_u64() + 1 < calls.len() && calls[next.to_u64()].along <= k.to_f32() - start { next += 1 }
+        bits[k].call = next
+    }
+    calls
+}
+
+/// The last place behind each meter where a rider can be put down and just go: straight, not too rough, and with a run at whatever comes next.
+priv fn keep_back(mut bits: Vec<Bit>, line: path.Path, hop: [hops.Set], start: f32) {
+    let last = start
+    for i in 0..bits.len() {
+        bits[i].back = last
+        let s = i.to_f32()
+        if s < start || line.at(s).bend.abs() > 0.022 || bits[i].rough > 0.6 { continue }
+        let clear = true
+        for h in hop { if h.throws() && s > h.from - 30.0 && s < h.from + h.long() + 3.0 { clear = false } }
+        if clear { last = s }
+    }
+}
+
+/// From the start line to the finish.
+pub fn Trail.length(t: Trail) -> f32 { t.marks[t.course.finish] - t.lead }
+
+/// How much trail there is behind the start line, as a negative number, and where it ends past the finish.
+pub fn Trail.ends(t: Trail) -> (f32, f32) { (-t.lead, t.line.length() - t.lead) }
+
+/// Where a mark of the course lies.
+pub fn Trail.mark(t: Trail, i: u64) -> f32 { t.marks[i] - t.lead }
+
+/// Where a part begins.
+pub fn Trail.part_from(t: Trail, part: u64) -> f32 { if part == 0 { 0.0 } else { t.marks[t.course.parts[part].mark] - t.lead } }
+
+/// Where it ends: at the next one, or at the finish.
+pub fn Trail.part_to(t: Trail, part: u64) -> f32 { if part + 1 < t.course.parts.len() { t.part_from(part + 1) } else { t.length() } }
+
+priv fn bit(t: Trail, s: f32) -> (u64, f32) {
+    let last = t.bits.len() - 2
+    let c = s.clamp(0.0, last.to_f32())
+    let i = c.to_u64()
+    (i, c - i.to_f32())
+}
+
+pub fn Trail.at(t: Trail, along: f32) -> Stretch {
+    let s = along + t.lead
+    let p = t.line.at(s)
+    let (i, f) = bit(t, s)
+    let a = t.bits[i]
+    let b = t.bits[i + 1]
+    Stretch {
+        x: p.x
+        y: p.y
+        z: p.z
+        hx: p.hx
+        hz: p.hz
+        fall: -p.climb
+        bend: p.bend
+        wide: a.wide + (b.wide - a.wide) * f
+        bank: a.bank + (b.bank - a.bank) * f
+        rough: a.rough + (b.rough - a.rough) * f
+        speed: a.speed + (b.speed - a.speed) * f
+        fast: a.fast + (b.fast - a.fast) * f
+        short: a.short + (b.short - a.short) * f
+        lane: a.lane + (b.lane - a.lane) * f
+        bare: a.bare + (b.bare - a.bare) * f
+        turns: a.turns + (b.turns - a.turns) * f
+        kept: a.kept + (b.kept - a.kept) * f
+        rim: a.rim + (b.rim - a.rim) * f
+        stony: a.stony + (b.stony - a.stony) * f
+        part: a.part.to_u64()
+    }
+}
+
+/// How hard the ground is beaten into waves by braking, 0 to 1.
+pub fn Trail.chop(t: Trail, along: f32) -> f32 {
+    let (i, f) = bit(t, along + t.lead)
+    t.bits[i].chop + (t.bits[i + 1].chop - t.bits[i].chop) * f
+}
+
+/// Where a place on the map is on the trail, from a guess of how far along: the last answer will do. Always the same small amount of work.
+pub fn Trail.near(t: Trail, x: f32, z: f32, hint: f32) -> Near {
+    let n = t.line.near(x, z, hint + t.lead)
+    Near { along: n.along - t.lead, side: n.side }
+}
+
+/// The same without a guess, by looking at the whole trail.
+pub fn Trail.find(t: Trail, x: f32, z: f32) -> Near {
+    let n = t.line.nearest(x, z)
+    Near { along: n.along - t.lead, side: n.side }
+}
+
+/// How much the ground is raised here by what is built into the trail.
+pub fn Trail.lift(t: Trail, along: f32, side: f32) -> f32 {
+    let s = along + t.lead
+    let (i, _) = bit(t, s)
+    let h = t.bits[i].hop
+    if h == NONE { return 0.0 }
+    t.hop[h.to_u64()].lift(s - t.hop[h.to_u64()].from, side)
+}
+
+/// How far behind a broken edge a place is, in meters, less than nothing before it, or 99 where there is none.
+pub fn Trail.behind(t: Trail, along: f32) -> f32 {
+    let s = along + t.lead
+    let (i, _) = bit(t, s)
+    let h = t.bits[i].hop
+    if h == NONE || t.hop[h.to_u64()].kind != course.BREAK { return 99.0 }
+    s - t.hop[h.to_u64()].lip()
+}
+
+/// Whether a wall of rock stands beside a part of it.
+pub fn Trail.walled(t: Trail) -> bool { t.wall.0 < t.line.length() }
+
+/// How many hops there are, and one of them: where its lip is, and its shape.
+pub fn Trail.hops(t: Trail) -> u64 { t.hop.len() }
+
+pub fn Trail.hop(t: Trail, i: u64) -> hops.Set { hops.Set { from: t.hop[i].from - t.lead, ..t.hop[i] } }
+
+/// What comes next, from here. After the finish it stays the finish.
+pub fn Trail.next(t: Trail, along: f32) -> Call {
+    let (i, _) = bit(t, along + t.lead)
+    t.calls[t.bits[i].call.to_u64()]
+}
+
+/// Everything that is called out, in order.
+pub fn Trail.calls(t: Trail) -> [Call] { t.calls.view_of() }
+
+/// Where to put a rider back who fell here.
+pub fn Trail.back(t: Trail, along: f32) -> Stretch {
+    let (i, _) = bit(t, along + t.lead)
+    t.at(t.bits[i].back - t.lead)
+}
+
+/// Seconds from one place to another at a good speed.
+pub fn Trail.time(t: Trail, from: f32, to: f32) -> f32 {
+    let sum: f32 = 0.0
+    let s = from
+    while s < to {
+        sum += 1.0 / t.at(s + 0.5).speed.max(1.0)
+        s += 1.0
+    }
+    sum
+}
+
+/// Sixteen numbers for the meter `i` of the whole line, counted from its own beginning, for whoever keeps the trail as a picture: place and climb, heading,
+/// bend and width, then bank, roughness, chop, the rim outside of a bend and how the bare earth bends, which hop is there, or -1, with how stony it is behind the point, and where the bare earth runs and half its width.
+pub fn Trail.kept(t: Trail, i: u64) -> [f32; 16] {
+    let p = t.line.at(i.to_f32())
+    let b = t.bits[std.num.min(i, t.bits.len() - 1)]
+    let hop: f32 = if b.hop == NONE { -1.0 } else { b.hop.to_f32() }
+    [p.x, p.y, p.z, p.climb, p.hx, p.hz, p.bend, b.wide, b.bank, b.rough, b.chop, b.rim, b.turns, hop + 0.02 + 0.9 * b.stony, b.lane, b.bare]
+}
+
+/// How many meters `kept` knows.
+pub fn Trail.meters(t: Trail) -> u64 { t.bits.len() }

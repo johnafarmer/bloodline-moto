@@ -1,0 +1,75 @@
+// What happens once a round and is never the same twice: the spark, and the fuel that lights in the pipe instead of the cylinder.
+namespace motor
+
+/// Rounds in a stutter at the limit, and how many of them are left without a spark.
+const STUTTER: u32 = 5
+const SILENT: u32 = 2
+
+/// The spark. How much burns depends on what was breathed in: with the throttle shut it is mostly old smoke, which burns badly or not at all.
+fn spark(mut m: Motor, t: Told, revs: f32, open: f32) {
+    m.count += 1
+    let fresh = m.raw / m.gas
+    let l = m.b.loose
+    let slow = 1500.0 / std.f32.max(revs, 900.0)
+    let silent = t.cut || t.limit && m.count % STUTTER < SILENT
+    let good = if silent { 0.0 } else { tone.ramp(0.22, 0.60, fresh + (0.05 + 0.11 * slow) * l * m.luck.odd()) * (1.0 + 0.035 * l * m.luck.odd()) * (1.0 - 0.8 * m.coast) }
+    let burns = m.raw * tone.within(good, 0.0, 1.0)
+    m.raw -= burns
+    m.fire = burns * 7.6
+    m.burn = 0.0
+    // Thin mixture burns slowly, and no two flames run alike.
+    let long = (62.0 + 45.0 * (1.0 - fresh)) * (1.0 + 0.10 * l * m.luck.odd())
+    m.pace = 6.0 / long
+    m.lump = 0.16 * slow * slow * (0.4 + tone.within(burns * 4.0, 0.0, 1.2))
+    m.drift = m.drift * 0.7 + 0.0035 * l * m.luck.odd() * (1.0 + 3.0 * slow) - (if silent { 0.006 } else { 0.0 })
+    // Fuel lies on the walls of the intake, and comes off when the throttle shuts.
+    let wet = open * revs * 0.0001
+    if wet >= m.film { m.film += (wet - m.film) * 0.2 } else {
+        let off = (m.film - wet) * 0.018
+        m.film -= off
+        m.fuel += off * 5.0
+    }
+    // Rolling downhill on a shut throttle the engine sucks air past the slide, and there is too little fuel in it to burn well.
+    let past = 1.0 / slow
+    m.leak = 9.0 * past * std.f32.sqrt(past)
+    m.coast = tone.ramp(1.4, 3.0, past) * (1.0 - tone.ramp(0.02, 0.15, open))
+    m.rich = 1.0 - 0.6 * m.coast
+    // The pipe is swept clean by every blow.
+    m.fuel *= 0.86
+    let ready = m.fuel * (if silent { 1.0 } else { 1.0 - 0.96 * open }) * (0.2 + 0.8 * tone.ramp(1.1, 2.0, past)) * m.b.pops
+    if m.wait <= 0.0 && m.luck.some() < 1.0 - std.f32.exp(-ready * ready * 18.0) { soon(mut m, 0.009, ready) }
+}
+
+/// Some of the fuel will light within `most` seconds.
+fn soon(mut m: Motor, most: f32, ready: f32) {
+    m.wait = (0.0004 + m.luck.some() * most) * m.rate
+    let some = m.luck.some()
+    // Most are cracks. Now and then nearly everything goes at once.
+    m.blow = std.f32.min(std.f32.sqrt(ready) * (0.40 + 2.0 * some * some * some), 2.2)
+    m.fuel *= 1.0 - 0.75 * some
+}
+
+/// The push of burning fuel in the pipe, now. It rises within a tenth of a millisecond, and a big one lasts longer.
+fn pop(mut m: Motor) -> f32 {
+    if m.wait > 0.0 {
+        m.wait -= 1.0
+        if m.wait <= 0.0 {
+            m.crack = m.blow
+            m.fade = 1.0 - tone.reach(0.0004 + 0.0011 * m.blow, m.rate)
+            if m.luck.some() < 0.45 { soon(mut m, 0.035, m.fuel + 0.12 * m.blow) }
+        }
+    }
+    m.crack *= m.fade
+    m.flash += (m.crack - m.flash) * 0.35 + tone.FAINT
+    m.flash
+}
+
+/// What the metal answers to the blow inside it and to the valves falling shut.
+@inline
+fn ring(mut m: Motor) -> f32 {
+    let blow = m.knock.high(m.press) * 0.004
+    let tap = m.tap
+    m.tap *= 0.6
+    let hit = blow * 0.4 + tap
+    m.thud.middle(m.press * 0.003) * 0.5 + m.fins[0].strike(hit) + m.fins[1].strike(hit) * 0.8 + m.fins[2].strike(tap) * 0.6
+}

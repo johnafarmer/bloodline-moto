@@ -1,0 +1,16 @@
+Package {
+    name: "bloodline"
+    deps: [
+        Dep { name: "heart" }
+        Dep { name: "liquid" }
+        Dep { name: "pace" }
+        Dep { name: "path" }
+        Dep { name: "shade" }
+        Dep { name: "shape" }
+        Dep { name: "space" }
+        Dep { name: "stage" }
+        Dep { name: "tone" }
+        Dep { name: "type" }
+    ]
+    ffi: Ffi { symbols: ["line_*", "sound_*"] }
+}

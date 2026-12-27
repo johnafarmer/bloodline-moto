@@ -1,0 +1,87 @@
+// The bike under the rider: the pipe behind on the right, the airbox between the knees, and the metal in front of them.
+namespace ears
+
+struct Own {
+    engine: motor.Motor
+    told: motor.Told
+    // How loud the pipe is lately, and what is done about it: standing still a real one is thirty times quieter than wide open, too much for a speaker.
+    heard: tone.Follow
+    level: tone.Soft
+    want: f32
+    chest: tone.Band
+    snarl: tone.Band
+    honk: tone.Band
+    pull: tone.Soft
+    rush: tone.Soft
+    edge: tone.Soft
+    dull: tone.Soft
+    airbox: tone.Band
+    path: tone.Line
+    floor: tone.Soft
+    // The gearbox and the chain.
+    luck: tone.Luck
+    clack: f32
+    thump: tone.Ring
+    steel: tone.Ring
+    chain: tone.Ring
+    slaps: f32
+    // The card on the bars claps against the others: a short knock, and tin that hardly rings after it.
+    tin: f32
+    knock: tone.Ring
+    sheet: tone.Ring
+    rim: tone.Ring
+}
+
+fn own(rate: f32, seed: u32, build: motor.Build) -> Own {
+    Own {
+        engine: motor.new(build, rate, seed), told: motor.Told {},
+        heard: tone.follow(0.012, 0.22, rate), level: tone.glide(0.03, rate, 1.0), want: 1.0,
+        chest: tone.band(190.0, 0.8, rate), edge: tone.soft(7500.0, rate), dull: tone.soft(4200.0, rate), snarl: tone.band(1750.0, 0.55, rate), honk: tone.band(640.0, 0.8, rate), pull: tone.glide(0.03, rate, 0.0), rush: tone.soft(1400.0, rate), airbox: tone.band(310.0, 0.6, rate),
+        path: tone.line(1024), floor: tone.soft(2200.0, rate),
+        luck: tone.luck(seed + 77), clack: 0.0, thump: tone.ring(142.0, 0.09, rate), steel: tone.ring(1130.0, 0.05, rate),
+        chain: tone.ring(2350.0, 0.03, rate), slaps: 0.0, tin: 0.0, knock: tone.ring(1300.0, 0.012, rate), sheet: tone.ring(2870.0, 0.16, rate), rim: tone.ring(4730.0, 0.09, rate)
+    }
+}
+
+fn Own.clunk(mut o: Own) { o.clack = 0.10 + 0.05 * o.luck.some() }
+
+fn Own.look(mut o: Own, told: [f32], rate: f32) {
+    o.told = motor.Told {
+        revs: tone.within(told[REVS], 600.0, 12000.0), throttle: tone.within(told[THROTTLE], 0.0, 1.0) * (if told[SHIFTING] > 0.5 { 0.2 } else { 1.0 }),
+        cut: told[SHIFTING] > 0.5, limit: told[LIMITER] > 0.5
+    }
+    // Pushed by the road with the throttle shut it is held down, so that its pops stand alone.
+    let coast = tone.ramp(2200.0, 3800.0, told[REVS]) * (1.0 - tone.ramp(0.02, 0.2, o.told.throttle))
+    o.want = std.f32.pow(0.11 / (o.heard.y + 0.004), 0.42) * (1.0 - 0.5 * coast)
+    // A slack chain slaps when the bike shakes and nothing pulls on it.
+    let slack = 1.0 - tone.ramp(0.05, 0.3, told[THROTTLE])
+    o.slaps = slack * tone.within(told[FORK] * 6.0 + told[SPEED] * 0.25, 0.0, 14.0) * tone.ramp(1.0, 5.0, told[SPEED]) / rate
+}
+
+fn Own.sample(mut o: Own) -> Both {
+    let v = o.engine.step(o.told)
+    let raw = v.pipe * 3.0
+    o.heard.hear(raw)
+    let x = o.edge.low(raw * o.level.low(o.want))
+    let pull = o.pull.low(o.told.throttle)
+    // Too much in the middle and a big single sounds like something that cuts grass.
+    x -= o.honk.middle(x) * 0.5
+    // The push in the chest that a small speaker leaves out, the snarl of a pipe under load, and then the way anything this loud bends in the air and in the ear.
+    let blow = tone.squash((x + o.chest.low(x) * 1.1 + o.snarl.middle(x) * 0.75 * pull) * 1.45)
+    // Air tears at the slide while the engine draws it in, and that is what keeps a gulp from being a note.
+    let gulp = v.intake * 1.5
+    let breath = gulp * 0.35 + o.airbox.middle(gulp) * 0.8 + o.rush.low(o.luck.hiss()) * std.f32.abs(gulp) * 1.3
+    if o.luck.some() < o.slaps { o.clack += 0.04 * o.luck.some() }
+    let clack = o.clack
+    o.clack *= 0.8
+    let box = o.thump.strike(clack) * 0.9 + o.steel.strike(clack) * 0.22 + o.chain.strike(clack * (0.6 + 0.4 * o.luck.hiss())) * 0.18
+    let tin = o.tin * (0.6 + 0.4 * o.luck.hiss())
+    o.tin *= 0.86
+    let clap = o.knock.strike(tin) * 0.57 + o.sheet.strike(tin) * 0.22 + o.rim.strike(tin) * 0.14
+    let near = breath + v.metal * 0.8 + box
+    // It reaches the ears straight, and once more off the ground a little later. The left ear is a hand's breadth farther from the pipe.
+    o.path.put(blow)
+    let ground = o.floor.low(o.path.whole(171)) * 0.34
+    let farther = o.dull.low(o.path.whole(9))
+    Both { left: farther * 0.54 + ground + near * 0.9 + clap, right: blow * 0.60 + ground + near * 0.82 + clap * 0.6, send: blow + near * 0.25 }
+}

@@ -1,0 +1,83 @@
+// The other riders. Air swallows the highest part of what they send, so their engines run at half the rate, and what is between two samples is read off a curve.
+// Their sound takes as long to arrive as it does in the open, so one who comes closer sounds higher and one who leaves sounds lower.
+namespace ears
+
+const SOUND: f32 = 343.0
+
+struct Other {
+    engine: motor.Motor
+    told: motor.Told
+    way: tone.Line
+    away: Away
+    side: tone.Soft
+    lean: f32 = 0.0
+    hidden: tone.Soft
+    veil: f32 = 0.0
+    air_left: tone.Soft
+    air_right: tone.Soft
+    ridge: tone.Soft
+    thin: tone.Soft
+    ghost: bool
+    farthest: f32
+    odd: bool
+}
+
+/// No two riders ride the same bike.
+const PIPES: [f32; 6] = [0.62, 0.80, 0.52, 0.72, 0.90, 0.68]
+const HOLES: [f32; 6] = [1050.0, 1200.0, 900.0, 1000.0, 1260.0, 1130.0]
+const SIZES: [f32; 6] = [0.40, 0.45, 0.35, 0.42, 0.50, 0.449]
+
+fn other(i: u64, rate: f32, seed: u32) -> Other {
+    let half = rate * 0.5
+    let way = tone.line((half * 0.95).to_u32())
+    Other {
+        engine: motor.new(motor.Build { pipe: PIPES[i], hole: HOLES[i], sweep: SIZES[i], taps: 9, near: false }, half, seed + 1000 + i.to_u32() * 31), told: motor.Told {},
+        farthest: std.f32.min(way.long() / half * SOUND, 320.0) - 4.0, way,
+        away: away(0.12, rate), side: tone.glide(0.06, rate, 0.0), hidden: tone.glide(0.25, rate, 0.0),
+        air_left: tone.soft(9000.0, rate), air_right: tone.soft(9000.0, rate), ridge: tone.soft(420.0, rate), thin: tone.soft(420.0, rate),
+        ghost: i == GHOST, odd: false
+    }
+}
+
+fn Other.here(o: Other) -> bool { o.away.want > 0.0 || o.away.here.y > 0.0005 }
+
+fn Other.look(mut o: Other, told: [f32], rate: f32) {
+    let far = told[FAR]
+    o.away.want = if far <= 0.0 || far > o.farthest { 0.0 } else { std.f32.max(far, 1.5) }
+    if !o.here() { return }
+    o.told = motor.Told { revs: tone.within(told[THEIR_REVS], 600.0, 12000.0), throttle: tone.within(told[THEIR_THROTTLE], 0.0, 1.0), limit: told[THEIR_REVS] >= 9450.0 }
+    // Air swallows the high first, and a head is in the way of the far ear.
+    let clear = 15000.0 / (1.0 + o.away.meters.y / 45.0) * (1.0 - 0.25 * tone.within(-told[AHEAD], 0.0, 1.0))
+    let s = tone.within(told[SIDE], -1.0, 1.0)
+    o.air_left.k = tone.below(clear * (1.0 - 0.55 * std.f32.max(s, 0.0)), rate)
+    o.air_right.k = tone.below(clear * (1.0 + 0.55 * std.f32.min(s, 0.0)), rate)
+    o.lean = s
+    o.veil = tone.within(told[HIDDEN], 0.0, 1.0)
+}
+
+fn Other.sample(mut o: Other, rate: f32) -> Both {
+    o.odd = !o.odd
+    if o.odd {
+        let v = o.engine.step(o.told)
+        o.way.put(tone.squash((v.pipe * 3.4 + v.intake * 0.8) * 0.9))
+    }
+    let meters = o.away.go()
+    let side = o.side.low(o.lean)
+    let veil = o.hidden.low(o.veil)
+    let back = std.f32.min(meters / SOUND * rate * 0.5, o.way.long() - 20.0) + (if o.odd { 8.0 } else { 7.5 })
+    // The far ear hears it up to a third of a millisecond later.
+    let gap = side * 3.5
+    let loud = o.away.here.y * 2.4 / (3.0 + meters) * (1.0 - 0.55 * veil)
+    let l = o.air_left.low(o.way.get(back + gap)) * loud * (1.0 - 0.45 * side)
+    let r = o.air_right.low(o.way.get(back - gap)) * loud * (1.0 + 0.45 * side)
+    // Over a ridge only the low comes round.
+    let both = o.ridge.low((l + r) * 0.5) * 1.4
+    l = tone.mix(l, both, veil)
+    r = tone.mix(r, both, veil)
+    if o.ghost {
+        // The best run is only a memory: far, thin, and more echo than bike.
+        let high = o.thin.high((l + r) * 0.5) * 0.5
+        return Both { left: high, right: high, send: high * 1.6 }
+    }
+    Both { left: l, right: r, send: (l + r) * 0.6 }
+}

@@ -1,0 +1,164 @@
+// What every program may know about a frame: where the eye is, the sun, and where its shade falls.
+namespace light
+
+// The passes of a picture. Each has a frame block of its own, which differs in what `see` does.
+pub const SUN_WORLD: u32 = 0
+pub const SUN_NEAR: u32 = 1
+pub const SUN_MID: u32 = 2
+pub const FAR: u32 = 3
+pub const NEAR: u32 = 4
+pub const COCKPIT: u32 = 5
+pub const PASSES: u32 = 6
+
+/// The far pass begins a little before the near one ends, so nothing falls between them.
+pub const NEAR_ENDS: f32 = 112.0
+pub const FAR_BEGINS: f32 = 100.0
+pub const FAR_ENDS: f32 = 60000.0
+
+// Meters to each side that the pictures of the sun's shade cover, and how many points they have.
+pub const NEAR_WIDE: f32 = 26.0
+pub const MID_WIDE: f32 = 190.0
+pub const WORLD_WIDE: f32 = 3600.0
+pub const NEAR_POINTS: u32 = 2048
+pub const WORLD_POINTS: u32 = 4096
+/// The middle of what the world's shade covers.
+pub const WORLD_MIDDLE: space.V3 = space.V3 { x: 0.0, y: 2100.0, z: -1700.0 }
+
+// Numbers of this file and of the last passes.
+pub const FRAMES: u32 = 100
+pub const SHADE_NEAR: u32 = 110
+pub const SHADE_WORLD: u32 = 111
+const TARGET_NEAR: u32 = 110
+const TARGET_MID: u32 = 111
+const TARGET_WORLD: u32 = 112
+
+/// Where the numbers of the frame block go.
+@derive(Copy)
+pub struct Places {
+    see: u32
+    eye: u32
+    sun: u32
+    lens: u32
+    size: u32
+    wind: u32
+    near: u32
+    mid: u32
+    world: u32
+    words: u32
+}
+
+fn block() -> (shade.Block, Places) {
+    let b = shade.Block.new("B0_frame")
+    let see = b.turn("see")
+    // Where the eye is in the world, and the time in seconds.
+    let eye = b.four("eye")
+    // Toward the sun, and how open the eye is.
+    let sun = b.four("sun")
+    // Half the picture's width and height one meter ahead, and where this pass begins and ends.
+    let lens = b.four("lens")
+    // The picture in points, and one point as a part of it.
+    let size = b.four("size")
+    // Which way the wind goes, whether this is the view from the stand, and how far the wind has gone.
+    let wind = b.four("wind")
+    let _ = b.four("to_rider")
+    let near = b.turn("shade_near")
+    let mid = b.turn("shade_mid")
+    let world = b.turn("shade_world")
+    let words = b.words
+    (b, Places { see, eye, sun, lens, size, wind, near, mid, world, words })
+}
+
+/// The frame block as text. A place in the world is `from + eye.xyz`, where `from` is measured from the eye.
+pub fn frame() -> shade.Piece {
+    let p = block().0.piece()
+    p.text = "${p.text}\n#define ON_STAND (wind.z > 0.5)"
+    p
+}
+
+/// For anything that only throws shade.
+pub fn dark() -> shade.Piece { shade.piece("dark", [], shade.Glsl"""
+    void main() {}
+    """) }
+
+/// The eye and all it can see.
+pub struct Seen {
+    /// Toward the sun, with length 1.
+    pub sun: space.V3
+    pub eye: space.V3
+    pub look: space.Turn
+    /// The angle from the top to the bottom of the picture.
+    pub high: f32
+    /// How much wider than high.
+    pub across: f32
+    pub time: f32
+    /// How open the eye is. 1 in the sun.
+    pub open: f32
+    /// The view from the stand, including the picture kept of the other place.
+    pub cover: bool = false
+    /// From the eye to the rider being followed. Zero from the saddle and on the stand.
+    pub to_rider: space.V3 = space.ZERO
+    /// How the eye moves and turns, a second.
+    pub speed: space.V3
+    pub spin: space.V3
+    /// How plain the picture should be, for a machine that cannot keep up with all of it: 0 is everything, up to `pace.PLAINER`.
+    pub plain: u32 = 0
+    /// Where the middle of the wider shade was when it was last drawn, for a picture that does not draw it.
+    pub held: Option<space.V3> = .None
+}
+
+pub fn make() needs { stage.Card } {
+    let bytes = block().1.words * 4
+    for i in 0..PASSES { stage.Card.room(FRAMES + i, stage.BLOCK, bytes) }
+    stage.Card.picture(SHADE_NEAR, stage.DEPTH16, stage.SMOOTH + stage.COMPARE, NEAR_POINTS, NEAR_POINTS, 2, 1)
+    stage.Card.picture(SHADE_WORLD, stage.DEPTH16, stage.SMOOTH + stage.COMPARE, WORLD_POINTS, WORLD_POINTS, 0, 1)
+    stage.Card.target(TARGET_NEAR, [], [SHADE_NEAR, 0, 0])
+    stage.Card.target(TARGET_MID, [], [SHADE_NEAR, 1, 0])
+    stage.Card.target(TARGET_WORLD, [], [SHADE_WORLD, 0, 0])
+}
+
+/// How the sun sees a square around `middle`, for places measured from the eye. It moves by whole points, so edges of shade stand still.
+fn sunward(sun: space.V3, middle: space.V3, eye: space.V3, wide: f32, deep: f32, points: u32) -> space.Grid {
+    let t = space.facing(sun.times(-1.0), space.UP)
+    let p = t.back().apply(middle)
+    let one = 2.0 * wide / points.to_f32()
+    let held = t.apply(space.v3(std.f32.round(p.x / one) * one, std.f32.round(p.y / one) * one, p.z))
+    let off = t.back().apply(eye.minus(held))
+    space.straight(wide, wide, -deep, deep).after(space.placed(t.back(), off, 1.0))
+}
+
+/// The middle of the wider shade: some way ahead of the eye.
+pub fn wider(s: Seen) -> space.V3 {
+    let ahead = s.look.apply(space.v3(0.0, 0.0, -1.0))
+    s.eye.along(space.v3(ahead.x, 0.0, ahead.z).unit(), MID_WIDE * 0.7)
+}
+
+/// Fills the frame blocks of every pass.
+pub fn fill(mut l: stage.List, s: Seen, width: u32, height: u32) {
+    let at = block().1
+    let up = std.f32.tan(s.high * 0.5)
+    let ahead = s.look.apply(space.v3(0.0, 0.0, -1.0))
+    let level = space.v3(ahead.x, 0.0, ahead.z).unit()
+    let near = sunward(s.sun, s.eye.along(level, NEAR_WIDE * 0.55), s.eye, NEAR_WIDE, 260.0, NEAR_POINTS)
+    let mid = sunward(s.sun, s.held ?? wider(s), s.eye, MID_WIDE, 700.0, NEAR_POINTS)
+    let world = sunward(s.sun, WORLD_MIDDLE, s.eye, WORLD_WIDE, 6000.0, WORLD_POINTS)
+    let turned = space.view(s.look)
+    let cover: f32 = if s.cover { 1.0 } else { 0.0 }
+    for pass in 0..PASSES {
+        let (from, to): (f32, f32) = match pass { FAR => (FAR_BEGINS, FAR_ENDS), NEAR => (0.25, NEAR_ENDS), COCKPIT => (0.04, 6.0), _ => (0.0, 1.0) }
+        let see = match pass { SUN_WORLD => world, SUN_NEAR => near, SUN_MID => mid, _ => space.lens(s.high, s.across, from, to).after(turned) }
+        let b = FRAMES + pass
+        l.fill(b, at.see * 4, see.m)
+        l.fill(b, at.eye * 4, [s.eye.x, s.eye.y, s.eye.z, s.time, s.sun.x, s.sun.y, s.sun.z, s.open, up * s.across, up, from, to])
+        l.fill(b, at.size * 4, [width.to_f32(), height.to_f32(), 1.0 / width.to_f32(), 1.0 / height.to_f32(), 0.8, 0.6, cover, s.time, s.to_rider.x, s.to_rider.y, s.to_rider.z, s.to_rider.dot(s.to_rider)])
+        l.fill(b, at.near * 4, near.m)
+        l.fill(b, at.mid * 4, mid.m)
+        l.fill(b, at.world * 4, world.m)
+    }
+}
+
+/// Begins one of the three pictures of the sun's shade, wiped or going on.
+pub fn begin_shade(mut l: stage.List, pass: u32, wiped: bool) {
+    l.pass(match pass { SUN_WORLD => TARGET_WORLD, SUN_NEAR => TARGET_NEAR, _ => TARGET_MID }, if wiped { stage.DEEP } else { 0 })
+    l.tie(0, FRAMES + pass)
+    l.how(stage.TEST + stage.WRITE + stage.BLIND + stage.PUSHED)
+}

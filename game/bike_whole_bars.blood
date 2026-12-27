@@ -1,0 +1,174 @@
+// The bars and all that is on them: grips, hand guards, levers, the round gauge, the pad on the crossbar, and the cables. Same frame as bike_whole_front.
+namespace bike_whole_bars
+
+/// The middle of the bars, over the fork.
+const MIDDLE: space.V3 = space.V3 { x: 0.0, y: 1.062, z: -0.312 }
+/// Where the right hand holds: the middle of the grip, and which way the grip goes outward.
+pub const HAND: space.V3 = space.V3 { x: 0.350, y: 1.115, z: -0.241 }
+pub const GRIP: space.V3 = space.V3 { x: 0.9356, y: -0.0416, z: 0.3508 }
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+@inline
+fn on(x: f32, y: f32, z: f32) -> space.V3 { MIDDLE.plus(space.v3(x, y, z)) }
+
+/// As it is seen from ahead: low where it begins, beside the lever's clamp, and widest at its outer end. It goes against the clock.
+const GUARD: [[f32; 2]; 11] = [[0.280, 0.012], [0.330, 0.000], [0.400, -0.024], [0.450, -0.030], [0.476, -0.008], [0.488, 0.046], [0.482, 0.106], [0.456, 0.124], [0.405, 0.112], [0.335, 0.090], [0.280, 0.080]]
+const SLOT: [[f32; 2]; 4] = [[0.292, 0.037], [0.418, 0.032], [0.418, 0.060], [0.292, 0.064]]
+const INSIDE: [f32; 2] = [0.352, 0.049]
+
+/// How far ahead the guard stands: close before the fingers, and back round the end of the bar.
+@inline
+fn guard_deep(x: f32, y: f32) -> f32 { 0.013 + 0.375 * (x - 0.350) + 12.0 * std.f32.max(x - 0.425, 0.0) * std.f32.max(x - 0.425, 0.0) + 1.6 * (y - 0.047) * (y - 0.047) }
+
+/// How far an outline is from the middle of the slot, toward the angle `a`.
+fn reach(all: [[f32; 2]], r: f32, a: f32) -> f32 {
+    let (s, c) = std.f32.sin_cos(a)
+    let (low, high): (f32, f32) = (0.004, 0.20)
+    for _ in 0..12 {
+        let far = (low + high) * 0.5
+        if shape.rounded(INSIDE[0] + c * far, INSIDE[1] + s * far, all, r) < 0.0 { low = far } else { high = far }
+    }
+    low
+}
+
+/// The right guard: a sheet from the edge of its slot to its outer edge, all the way round.
+fn guard(mut m: bike_whole_build.Maker) {
+    let around = m.many(52)
+    let near: Vec<f32> = []
+    let far: Vec<f32> = []
+    for i in 0..around {
+        // More of them where the slot has its ends.
+        let a = i.to_f32() * std.f32.TAU / around.to_f32()
+        let a = a - 0.36 * std.f32.sin(2.0 * a)
+        near.push(reach(SLOT, 0.011, a))
+        far.push(reach(GUARD, 0.011, a))
+    }
+    shape.sheet(mut m.s, around, m.many(6), 0.0036, { u, w =>
+        let at = u * around.to_f32()
+        let i = std.num.min(at.to_u64(), around.to_u64() - 1)
+        let f = at - i.to_f32()
+        let one = guard_place(near, far, i, around, w)
+        one.toward(guard_place(near, far, i + 1, around, w), f)
+    })
+}
+
+fn guard_place(near: Vec<f32>, far: Vec<f32>, number: u64, around: u32, w: f32) -> space.V3 {
+    let i = number % around.to_u64()
+    let a = i.to_f32() * std.f32.TAU / around.to_f32()
+    let (s, c) = std.f32.sin_cos(a - 0.36 * std.f32.sin(2.0 * a))
+    let r = std.f32.lerp(far[i], near[i], w)
+    let (x, y) = (INSIDE[0] + c * r, INSIDE[1] + s * r)
+    // Its outer edge rolls back a little.
+    let roll = 0.004 * std.f32.pow(1.0 - w, 6.0)
+    on(x, y, guard_deep(x, y) + roll)
+}
+
+pub fn make(mut m: bike_whole_build.Maker) {
+    use_steer(mut m)
+    small(mut m)
+}
+
+fn use_steer(mut m: bike_whole_build.Maker) {
+    let part = bike_whole_build.STEER
+    m.tube([on(-0.425, 0.050, 0.098), on(-0.330, 0.054, 0.063), on(-0.235, 0.056, 0.030), on(-0.175, 0.038, 0.010), on(-0.115, 0.005, 0.0), on(-0.050, 0.0, 0.0), on(0.050, 0.0, 0.0), on(0.115, 0.005, 0.0),
+        on(0.175, 0.038, 0.010), on(0.235, 0.056, 0.030), on(0.330, 0.054, 0.063), on(0.425, 0.050, 0.098)], 0.0135, 0.0135, 14, 5)
+    // The crossbar.
+    m.bar(on(-0.165, 0.036, 0.008), on(0.165, 0.036, 0.008), 0.0065, 8)
+    m.is(bike_whole_build.BLACK, part)
+    for x in [-0.150f32, 0.150f32] { m.bar(on(x - 0.012, 0.035, 0.008), on(x + 0.012, 0.035, 0.008), 0.0125, 10) }
+    m.is(bike_whole_build.BRUSHED, part)
+    shape.turned(mut m.s, on(-0.098, 0.040, 0.008), space.RIGHT, [[0.0, 0.010], [0.0, 0.020], [0.003, 0.0255], [0.010, 0.0275], [0.186, 0.0275], [0.193, 0.0255], [0.196, 0.020], [0.196, 0.010]], m.sides(24))
+    m.is(bike_whole_build.PAD, part)
+    // The clear line from the nose of the tank, over the bars and down before the left leg of the fork.
+    if m.plain < 2 {
+        m.tube([v(-0.040, 0.925, -0.250), on(-0.072, -0.040, 0.070), on(-0.080, 0.050, 0.045), on(-0.082, 0.082, 0.004), on(-0.084, 0.060, -0.050), on(-0.100, -0.050, -0.098), on(-0.130, -0.220, -0.140), bike_whole_front.holds()], 0.0074, 0.0074, 9, 4)
+        // The middle turns with the bars. One end stays with the tank, the other slides with the fork.
+        while m.stuff.len() < m.s.places.len() {
+            let p = m.s.places[m.stuff.len()]
+            let tank = p.z > -0.32
+            let other = if tank { bike_whole_build.FRAME } else { bike_whole_build.FORK }
+            let turns = if tank { std.f32.smoothstep(0.94, 1.04, p.y) } else { std.f32.smoothstep(0.64, 0.94, p.y) }
+            m.stuff.push(bike_whole_build.HOSE | part << 8 | other << 16 | (turns * 255.0).to_u32() << 24)
+        }
+    }
+    // Risers from the upper clamp.
+    for x in [-0.044f32, 0.044f32] {
+        m.beam(on(x, -0.055, -0.030), on(x, 0.004, 0.0), 0.014, 0.017, 0.004)
+        m.brick(x, MIDDLE.y + 0.006, MIDDLE.z, 0.015, 0.016, 0.019, 0.005)
+    }
+    m.is(bike_whole_build.BLACK, part)
+    for x in [-0.044f32, 0.044f32] { for z in [-0.013f32, 0.013f32] { m.bolt(on(x, 0.021, z), space.UP, 0.0048) } }
+    m.is(bike_whole_build.STEEL, part)
+    // The gauge, seen from behind it.
+    let way = v(0.0, 0.52, 0.85).unit()
+    let from = on(0.012, 0.062, -0.075)
+    shape.turned(mut m.s, from.along(way, -0.026), way, [[0.0, 0.0], [0.0, 0.034], [0.003, 0.040], [0.012, 0.0455], [0.024, 0.0460], [0.0275, 0.0440], [0.0275, 0.0385], [0.0235, 0.0375]], m.sides(30))
+    m.beam(from.along(way, -0.012), on(0.0, 0.0, -0.032), 0.030, 0.008, 0.003)
+    m.is(bike_whole_build.BLACK, part)
+    shape.turned(mut m.s, from.along(way, -0.0030), way, [[0.0, 0.0380], [0.0, 0.0]], m.sides(30))
+    m.is(bike_whole_build.DIAL, part)
+}
+
+fn small(mut m: bike_whole_build.Maker) {
+    let part = bike_whole_build.STEER
+    let (corner, face) = (m.s.places.len(), m.s.faces.len())
+    let first = m.stuff.len()
+    // The grip, with its ribs.
+    let ribs: Vec<[f32; 2]> = [[-0.075, 0.014], [-0.075, 0.0235], [-0.071, 0.0245], [-0.067, 0.0235], [-0.066, 0.0165]]
+    if m.plain == 0 {
+        for i in 0u32..10u32 {
+            let x = -0.060 + i.to_f32() * 0.0132
+            ribs.push([x, 0.0172])
+            ribs.push([x + 0.0098, 0.0172])
+            ribs.push([x + 0.0103, 0.0156])
+            ribs.push([x + 0.0127, 0.0156])
+        }
+    }
+    ribs.push([0.074, 0.0172])
+    ribs.push([0.080, 0.0160])
+    ribs.push([0.080, 0.0])
+    shape.turned(mut m.s, HAND, GRIP, ribs, m.sides(14))
+    m.is(bike_whole_build.SOFT, part)
+    let ahead = space.UP.cross(GRIP).unit()
+    let up = ahead.cross(GRIP).unit().times(-1.0)
+    let hold = HAND.along(GRIP, -0.112)
+    // What the lever turns on, clamped to the bar, and the can of brake fluid over it.
+    m.beam(hold.along(GRIP, -0.014), hold.along(GRIP, 0.014), 0.019, 0.019, 0.005)
+    m.beam(hold.along(ahead, 0.012), hold.along(ahead, 0.066).along(GRIP, 0.004), 0.011, 0.012, 0.004)
+    m.is(bike_whole_build.BRUSHED, part)
+    let can = hold.along(GRIP, -0.030).along(ahead, 0.022).plus(space.UP.times(0.031))
+    let t = space.facing(ahead, space.UP)
+    shape.brick(mut m.s, can, t, v(0.029, 0.0165, 0.020), 0.004, 0.96)
+    shape.brick(mut m.s, can.along(space.UP, 0.0195), t, v(0.031, 0.0045, 0.022), 0.002, 1.0)
+    m.bar(can.along(space.UP, -0.026).along(GRIP, -0.035), can.along(space.UP, -0.026).along(GRIP, 0.030), 0.0125, 10)
+    // The housing beside the grip.
+    m.bar(HAND.along(GRIP, -0.098), HAND.along(GRIP, -0.077), 0.0215, 14)
+    m.is(bike_whole_build.BLACK, part)
+    for x in [-0.022f32, 0.022f32] { m.bolt(can.along(space.UP, 0.0235).along(GRIP, x), space.UP, 0.0034) }
+    m.is(bike_whole_build.STEEL, part)
+    // The lever: flat, bent, with a ball at its end. It runs before the guard, so the hand reaches it through the slot.
+    let l = hold.along(ahead, 0.066).along(GRIP, 0.004)
+    let path = shape.line([l, l.along(GRIP, 0.034).along(ahead, 0.016).along(up, -0.006), l.along(GRIP, 0.085).along(ahead, 0.020).along(up, -0.026), l.along(GRIP, 0.138).along(ahead, 0.013).along(up, -0.048), l.along(GRIP, 0.172).along(ahead, 0.016).along(up, -0.060)], m.many(5).to_u64())
+    shape.flat_tube(mut m.s, path, 0.0100, 0.0062, 0.55, up, m.sides(10))
+    shape.turned(mut m.s, path[path.len() - 1], GRIP, [[-0.009, 0.0], [-0.0065, 0.0062], [0.0, 0.0094], [0.0065, 0.0062], [0.009, 0.0]], m.sides(10))
+    m.bolt(l.along(up, 0.006), up, 0.0070)
+    m.is(bike_whole_build.BRUSHED, part)
+    if m.plain < 2 {
+        m.tube([can.along(space.UP, -0.026).along(GRIP, -0.034), on(0.150, 0.062, -0.055), on(0.085, 0.020, -0.090), on(0.050, -0.060, -0.080), on(0.045, -0.150, -0.030)], 0.0048, 0.0048, 7, 6)
+        m.tube([hold.along(ahead, 0.030).along(GRIP, -0.010), on(0.175, 0.020, -0.050), on(0.100, -0.020, -0.075), on(0.055, -0.100, -0.045)], 0.0036, 0.0036, 6, 5)
+        m.is(bike_whole_build.SOFT, part)
+    }
+    // The guard and the metal that carries it.
+    guard(mut m)
+    m.is(bike_whole_build.TRIM, part)
+    let strut = shape.line([hold.along(ahead, 0.020), on(0.290, 0.070, 0.000), on(0.350, 0.074, 0.022), on(0.430, 0.068, 0.052), on(0.456, 0.054, 0.090), on(0.425, 0.050, 0.098)], m.many(4).to_u64())
+    shape.flat_tube(mut m.s, strut, 0.0075, 0.0075, 0.45, ahead, m.sides(8))
+    m.is(bike_whole_build.BRUSHED, part)
+    for (x, y) in [(0.300f32, 0.076f32), (0.436f32, 0.072f32), (0.464f32, 0.056f32)] { m.bolt(on(x, y, guard_deep(x, y) - 0.004), v(-0.3, 0.0, -1.0).unit(), 0.0050) }
+    m.is(bike_whole_build.STEEL, part)
+    m.pair(corner, face)
+    let many = m.stuff.len()
+    for i in first..many { m.stuff.push(m.stuff[i]) }
+}

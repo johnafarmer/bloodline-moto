@@ -1,0 +1,14 @@
+namespace space
+
+fn bar(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> Bar { Bar { a: v3(ax, ay, az), b: v3(bx, by, bz), round: 0.1 } }
+
+test "bars that cross, lie side by side or stand end to end" {
+    let flat = bar(-1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    assert std.f32.abs(flat.gap(bar(0.0, 1.0, -1.0, 0.0, 1.0, 1.0)) - 0.8) < 0.0001
+    assert std.f32.abs(flat.gap(bar(-1.0, 0.0, 0.5, 1.0, 0.0, 0.5)) - 0.3) < 0.0001
+    assert std.f32.abs(flat.gap(bar(2.0, 0.0, 0.0, 3.0, 0.0, 0.0)) - 0.8) < 0.0001
+    assert std.f32.abs(flat.gap(bar(1.0, 1.0, 0.0, 1.0, 1.0, 0.0)) - 0.8) < 0.0001
+    assert flat.gap(flat) < -0.19
+    // From the second to the first.
+    assert flat.between(bar(0.0, 1.0, -1.0, 0.0, 1.0, 1.0)).y < -0.99
+}

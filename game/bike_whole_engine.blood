@@ -1,0 +1,188 @@
+// The engine: an upright single cooled by air, its fins, covers and pipes, the plate that guards it from below, and the exhaust. Same frame as bike_whole_front.
+namespace bike_whole_engine
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+/// The cylinder leans ahead a little.
+const LEAN: f32 = 0.115
+const FOOT: space.V3 = space.V3 { x: 0.0, y: 0.505, z: -0.138 }
+
+fn leaning() -> space.Turn { space.turn(space.RIGHT, -LEAN) }
+
+/// A place on the cylinder: right, up along it, and behind its middle.
+fn on(x: f32, up: f32, back: f32) -> space.V3 { FOOT.plus(leaning().apply(v(x, up, back))) }
+
+/// A thin plate with round corners, square to the cylinder: its two faces, then its bright edge.
+fn fin(mut m: bike_whole_build.Maker, up: f32, hx: f32, hz: f32, half: f32) {
+    let t = leaning()
+    let corner = 0.020
+    let n: u32 = if m.plain == 0 { 4 } else { 1 }
+    let ring: Vec<(f32, f32, f32, f32)> = []
+    for q in 0u32..4u32 {
+        for i in 0..=n {
+            let (s, c) = std.f32.sin_cos((q.to_f32() + i.to_f32() / n.to_f32()) * std.f32.HALF_PI)
+            let (sx, sz): (f32, f32) = match q { 0 => (1.0, 1.0), 1 => (-1.0, 1.0), 2 => (-1.0, -1.0), _ => (1.0, -1.0) }
+            ring.push((sx * (hx - corner) + c * corner, sz * (hz - corner) + s * corner, c, s))
+        }
+    }
+    let many = ring.len().to_u32()
+    for side in [1.0f32, -1.0f32] {
+        let k = m.s.places.len().to_u32()
+        for i in 0..ring.len() {
+            let (x, z, _, _) = ring[i]
+            m.s.places.push(on(x, up + side * half, z))
+            m.s.ways.push(t.apply(v(0.0, side, 0.0)))
+        }
+        for j in 1..many - 1 { for i in if side < 0.0 { [k, k + j, k + j + 1] } else { [k, k + j + 1, k + j] } { m.s.faces.push(i) } }
+    }
+    m.is(bike_whole_build.FIN, bike_whole_build.FRAME)
+    let k = m.s.places.len().to_u32()
+    for i in 0..ring.len() {
+        let (x, z, c, s) = ring[i]
+        for side in [1.0f32, -1.0f32] {
+            m.s.places.push(on(x, up + side * half, z))
+            m.s.ways.push(t.apply(v(c, side * 0.45, s).unit()))
+        }
+    }
+    for i in 0..many {
+        let (a, b) = (k + i * 2, k + (i + 1) % many * 2)
+        for c in [a, b, b + 1, a, b + 1, a + 1] { m.s.faces.push(c) }
+    }
+    m.is(bike_whole_build.BRUSHED, bike_whole_build.FRAME)
+}
+
+/// The two covers of the valves.
+fn covers(p: space.V3) -> f32 {
+    let q = leaning().back().apply(p.minus(FOOT))
+    let a = shape.block(q.minus(v(0.0, 0.219, -0.047)), v(0.070 - 0.35 * std.f32.max(q.y - 0.215, 0.0), 0.034, 0.036), 0.013)
+    let b = shape.block(q.minus(v(0.0, 0.216, 0.046)), v(0.066 - 0.35 * std.f32.max(q.y - 0.215, 0.0), 0.031, 0.034), 0.013)
+    let ridge = shape.block(q.minus(v(0.0, 0.246, -0.047)), v(0.040, 0.012, 0.012), 0.006)
+    shape.melt(shape.join(a, b), ridge, 0.010)
+}
+
+const CASE: [[f32; 2]; 10] = [[-0.215, 0.345], [0.020, 0.345], [0.110, 0.385], [0.122, 0.470], [0.105, 0.530], [0.010, 0.545], [-0.060, 0.525], [-0.205, 0.520], [-0.238, 0.470], [-0.238, 0.385]]
+const COVER: [[f32; 2]; 6] = [[0.000, 0.425], [0.072, 0.402], [0.108, 0.440], [0.106, 0.530], [0.018, 0.536], [-0.008, 0.500]]
+
+/// The cases, with the covers over clutch, sparks and small sprocket.
+fn cases(p: space.V3) -> f32 {
+    let x = std.f32.abs(p.x)
+    let body = shape.raised(shape.outline(p.z, p.y, CASE), p.x, 0.086, 0.018)
+    let r = std.f32.hypot(p.y - 0.447, p.z + 0.105)
+    // The big round one, wide at its foot, with a broken edge.
+    let round = shape.both_round(shape.both_round(r - 0.100, x - 0.124, 0.006), (r + x - 0.196) * 0.7071, 0.004)
+    let small = shape.both_round(std.f32.hypot(p.y - 0.533, p.z + 0.036) - 0.038, x - 0.118, 0.006)
+    let flat = shape.raised(shape.rounded(p.z, p.y, COVER, 0.014), p.x, 0.122, 0.006)
+    // The neck of the cylinder.
+    let neck = shape.block(p.minus(v(0.0, 0.515, -0.138)), v(0.075, 0.030, 0.078), 0.014)
+    let d = shape.melt(body, round, 0.012)
+    d = shape.melt(d, small, 0.008)
+    d = shape.melt(d, flat, 0.006)
+    d = shape.melt(d, neck, 0.012)
+    // Fine grooves where the halves meet.
+    shape.carve(d, std.f32.max(std.f32.abs(x - 0.086) - 0.0012, -(d + 0.003)), 0.002)
+}
+
+pub fn skins(mut m: bike_whole_build.Maker) {
+    let part = bike_whole_build.FRAME
+    m.lay(v(-0.160, 0.330, -0.255), v(0.160, 0.590, 0.135), 0.0122, { p => cases(p) })
+    // The lid of the round cover: a step, a broken edge, a flat face with a ring in it.
+    for s in [-1.0f32, 1.0f32] {
+        shape.turned(mut m.s, v(s * 0.120, 0.447, -0.105), space.RIGHT.times(s), [[0.0, 0.0860], [0.006, 0.0860], [0.008, 0.0840], [0.008, 0.0815], [0.026, 0.0805], [0.0345, 0.0700], [0.0350, 0.0205], [0.0336, 0.0195], [0.0336, 0.0175], [0.0350, 0.0165], [0.0350, 0.0]], m.sides(48))
+        shape.turned(mut m.s, v(s * 0.114, 0.533, -0.036), space.RIGHT.times(s), [[0.0, 0.0330], [0.006, 0.0330], [0.010, 0.0285], [0.0104, 0.0]], m.sides(26))
+    }
+    m.lay(v(-0.080, 0.670, -0.270), v(0.080, 0.785, -0.055), 0.0092, { p => covers(p) })
+    m.is(bike_whole_build.BLACK, part)
+}
+
+pub fn parts(mut m: bike_whole_build.Maker) {
+    let part = bike_whole_build.FRAME
+    // The barrel between its fins.
+    let t = leaning()
+    shape.brick(mut m.s, on(0.0, 0.095, 0.0), t, v(0.064, 0.100, 0.066), 0.010, 1.0)
+    shape.brick(mut m.s, on(0.0, 0.184, 0.0), t, v(0.079, 0.007, 0.090), 0.004, 0.96)
+    m.is(bike_whole_build.FIN, part)
+    let fins: u32 = if m.plain == 2 { 5 } else { 11 }
+    let apart = 0.160 / fins.to_f32()
+    for i in 0..fins {
+        let up = 0.026 + i.to_f32() * apart
+        // The fins of the head stand out further.
+        let more: f32 = if up > 0.110 { 0.008 } else { 0.0 }
+        fin(mut m, up, 0.084 + more, 0.088 + more, 0.0021 * (if m.plain == 2 { 2.0 } else { 1.0 }))
+    }
+    for (x, z) in [(-0.056f32, -0.012f32), (0.056f32, -0.012f32), (-0.046f32, 0.090f32), (0.046f32, -0.094f32)] { m.bolt(on(x, 0.192, z), t.apply(space.UP), 0.0075) }
+    // Bolts around the covers, on both sides.
+    let (corner, face) = (m.s.places.len(), m.s.faces.len())
+    let first = m.stuff.len()
+    for i in 0u32..7u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.86 + 0.3)
+        m.bolt(v(0.122, 0.447 + s * 0.0905, -0.105 + c * 0.0905), space.RIGHT, 0.0056)
+    }
+    for (z, y) in [(0.026f32, 0.522f32), (0.094f32, 0.518f32), (0.070f32, 0.414f32), (-0.064f32, 0.553f32), (-0.014f32, 0.560f32)] { m.bolt(v(0.119, y, z), space.RIGHT, 0.0050) }
+    m.is(bike_whole_build.STEEL, part)
+    m.pair(corner, face)
+    let many = m.stuff.len()
+    for i in first..many { m.stuff.push(m.stuff[i]) }
+    // The throttle body, where blood goes in: bright, with a clamp and a cable wheel.
+    m.bar(on(-0.020, 0.128, 0.080), on(-0.025, 0.128, 0.135), 0.0240, 18)
+    m.bar(v(-0.050, 0.612, -0.044), v(-0.112, 0.612, -0.044), 0.0165, 16)
+    m.bar(v(-0.075, 0.612, -0.044), v(-0.084, 0.612, -0.044), 0.0205, 16)
+    m.bar(v(-0.106, 0.612, -0.034), v(-0.118, 0.612, -0.060), 0.0130, 12)
+    m.is(bike_whole_build.BRUSHED, part)
+    m.bar(on(-0.022, 0.128, 0.130), v(-0.010, 0.660, 0.110), 0.0290, 16)
+    m.brick(-0.060, 0.640, -0.030, 0.010, 0.016, 0.016, 0.004)
+    m.is(bike_whole_build.SOFT, part)
+    m.bolt(v(-0.120, 0.612, -0.047), space.RIGHT.times(-1.0), 0.0070)
+    // The shift lever.
+    m.beam(v(-0.150, 0.396, -0.045), v(-0.138, 0.392, 0.050), 0.0052, 0.0070, 0.002)
+    m.bar(v(-0.142, 0.394, -0.048), v(-0.172, 0.394, -0.048), 0.0090, 12)
+    m.is(bike_whole_build.BRUSHED, part)
+    // The brake pedal on the other side.
+    m.beam(v(0.150, 0.376, -0.070), v(0.140, 0.366, 0.060), 0.0055, 0.0080, 0.002)
+    m.brick(0.158, 0.384, -0.075, 0.016, 0.004, 0.012, 0.001)
+    m.is(bike_whole_build.BRUSHED, part)
+    pipes(mut m)
+    guard(mut m)
+}
+
+/// Copper out of the head, down before the engine, then steel along the right side into the can.
+fn pipes(mut m: bike_whole_build.Maker) {
+    let part = bike_whole_build.FRAME
+    for x in [-0.030f32, 0.030f32] {
+        m.tube([on(x, 0.120, -0.070), on(x * 1.3, 0.112, -0.110), v(x * 1.45, 0.575, -0.305), v(x * 1.4, 0.505, -0.322), v(x * 1.2, 0.435, -0.292), v(x, 0.385, -0.232), v(x + 0.012, 0.352, -0.170)], 0.0190, 0.0190, 18, 6)
+        m.is(bike_whole_build.COPPER, part)
+        m.bar(on(x * 1.05, 0.118, -0.084), on(x * 1.1, 0.116, -0.096), 0.0270, 16)
+        m.is(bike_whole_build.BLACK, part)
+    }
+    m.tube([v(0.020, 0.345, -0.180), v(0.075, 0.330, -0.060), v(0.128, 0.345, 0.040), v(0.142, 0.420, 0.150), v(0.140, 0.540, 0.260), v(0.128, 0.630, 0.400), v(0.120, 0.690, 0.530)], 0.0190, 0.0205, 16, 6)
+    m.is(bike_whole_build.PIPE, part)
+    let (a, b) = (v(0.118, 0.690, 0.520), v(0.118, 0.884, 1.060))
+    let way = b.minus(a).unit()
+    let l = b.minus(a).long()
+    shape.turned(mut m.s, a, way, [[0.0, 0.021], [0.010, 0.030], [0.050, 0.0500], [0.054, 0.0512], [0.064, 0.0512], [0.066, 0.0490], [l - 0.105, 0.0490], [l - 0.103, 0.0512], [l - 0.092, 0.0512], [l - 0.090, 0.0490], [l - 0.025, 0.0370], [l - 0.004, 0.0350], [l, 0.0335], [l, 0.0275]], m.sides(34))
+    m.is(bike_whole_build.PIPE, part)
+    shape.turned(mut m.s, a, way, [[l, 0.0275], [l - 0.060, 0.0265], [l - 0.060, 0.0]], m.sides(24))
+    m.is(bike_whole_build.HOLLOW, part)
+    m.beam(a.along(way, 0.30).plus(v(-0.044, 0.010, 0.0)), a.along(way, 0.30).plus(v(-0.070, 0.050, 0.0)), 0.004, 0.012, 0.001)
+    m.is(bike_whole_build.BRUSHED, part)
+}
+
+/// Along the skid plate, from before the pipes to under the engine: its middle, and its upper edge at the sides.
+const KEEL: [[f32; 2]; 6] = [[-0.352, 0.462], [-0.334, 0.405], [-0.285, 0.350], [-0.200, 0.312], [-0.090, 0.298], [0.010, 0.298]]
+const EDGE: [[f32; 2]; 6] = [[-0.300, 0.472], [-0.250, 0.455], [-0.205, 0.415], [-0.150, 0.366], [-0.085, 0.345], [0.010, 0.343]]
+
+fn guard(mut m: bike_whole_build.Maker) {
+    shape.sheet(mut m.s, m.many(30), m.many(26), 0.0042, { u, w =>
+        let k = bike_whole_front.along(KEEL, 1.0 - w)
+        let e = bike_whole_front.along(EDGE, 1.0 - w)
+        let s = (u - 0.5) * 2.0
+        let a = std.f32.abs(s)
+        // Flat below, folded up along each side.
+        let flat = std.f32.min(a / 0.52, 1.0)
+        let x = 0.092 * flat + 0.040 * std.f32.smoothstep(0.42, 1.0, a) + 0.012 * std.f32.max(a - 0.52, 0.0)
+        let t = std.f32.clamp((a - 0.46) / 0.54, 0.0, 1.0)
+        let rise = std.f32.min(t * t * 1.6, t * 1.18 - 0.18 * t * t * t)
+        v(if s < 0.0 { -x } else { x }, k[1] + (e[1] - k[1]) * rise, k[0] + (e[0] - k[0]) * t)
+    })
+    m.is(bike_whole_build.SKID, bike_whole_build.FRAME)
+}

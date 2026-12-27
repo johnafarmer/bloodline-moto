@@ -1,0 +1,24 @@
+// A lizard waits on a warm patch of bare stone and shoots for a crack. Its escape follows the rock, even when a bike is in the air.
+namespace burrow
+
+pub struct Lizard {
+    pub path: Vec<space.V3>
+    pub ran: u32 = 0
+}
+
+pub fn Burrow.bask(mut b: Burrow, l: land.Land, along: f32, side: f32) {
+    let path: Vec<space.V3> = Vec.with_capacity(17)
+    for i in 0..17u32 {
+        let t = i.to_f32() / 16.0
+        path.push(grounds.look(l, along + 0.87 * t + 0.17 * (t * 6.28).sin(), side * (1.0 + 1.24 * t)).at)
+    }
+    b.lizards.push(Lizard { path })
+}
+
+pub fn Lizard.runs(a: Lizard, seconds: f32) -> (space.V3, f32, f32) {
+    let t = (seconds * 30.0).clamp(0.0, 16.0)
+    let i = std.num.min(t.to_u64(), 15)
+    let at = a.path[i].toward(a.path[i + 1], t - i.to_f32())
+    let d = a.path[i + 1].minus(a.path[i])
+    (at, ride.heading_of(d), std.f32.atan2(d.y, d.x.hypot(d.z)))
+}

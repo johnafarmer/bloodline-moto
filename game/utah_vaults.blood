@@ -1,0 +1,103 @@
+// Terraces spilling down the sides of each arch and cells tapering along its soffit.
+namespace utah
+
+fn plot(mut p: city_plan.Plan, at: space.V3, n: space.V3, w: f32, h: f32, wall: bool, mut luck: u32) {
+    parts.next(mut luck)
+    let up = space.UP.minus(n.times(n.y)).unit()
+    let kind = if wall { city_district.SIDES + (luck >> 5) % 4 } else { city_district.UNDERS + 1 + (luck >> 7) % 3 }
+    let near = at.x.abs() < 1030.0 && at.y > 1600.0
+    let t = city_plan.Tile {
+        at: at.along(n, 0.62), turn: space.facing(up, n), kind, luck: luck >> 6
+        open: if wall { 0.62 } else { 0.26 }, near, twice: false
+        bent: (w / city_district.SIZE, h / city_district.SIZE)
+    }
+    if near { p.near.push(t) } else { p.far.push(t) }
+}
+
+/// Only the crossing is low enough to hear over the bike. More streets are near enough to see individual houses.
+pub fn plan() -> city_plan.Plan {
+    let all = city()
+    for b in mut all {
+        let d = b.at.minus(point(0.0, 0.0, 0.0))
+        let u = d.dot(EAST)
+        b.fitted = true
+        b.low = !b.stands && b.at.y < 1600.0
+        b.close = if b.stands { u.abs() < 600.0 && d.dot(NORTH).abs() < 2000.0 } else { u >= -100.0 && !b.low }
+    }
+    let p = city_plan.make(all)
+    for t in mut p.near {
+        // The public walk starts and ends a little way either side of the trail.
+        if t.kind >= city_district.SIDES && t.kind < city_district.UNDERS && (t.at.y - 2213.0).abs() < 1.0 && t.at.minus(point(1020.0, -298.0, 2213.0)).long() < 221.0 {
+            t.kind = city_district.SIDES + if t.luck % 2 == 0 { 6 } else { 9 }
+        }
+        // Keep the avenue open along the middle of the two streets that meet below the rim.
+        if t.kind >= city_district.SIDES || (t.at.y - 2176.0).abs() > 1.0 { continue }
+        let d = t.at.minus(point(0.0, -1410.0, 2176.0))
+        if d.dot(t.turn.apply(space.RIGHT).cross(space.UP)).abs() < 30.0 { t.kind = 7 }
+    }
+    vaults(mut p)
+    p
+}
+
+fn vaults(mut p: city_plan.Plan) {
+    let luck: u32 = 409
+    // A few real roofs break the long, flat outline of the far streets.
+    for t in p.far {
+        if t.kind >= city_district.SIDES { continue }
+        let lot = (t.luck >> 4) % 6
+        if lot > 1 { continue }
+        let kind = if lot == 0 { city_district.TOWER } else { city_district.BELLS }
+        // Like other edge houses, turn the outside toward the canyon so the skyline shows from below.
+        let along = t.turn.apply(space.RIGHT)
+        let way = if t.at.dot(along.cross(space.UP)) < 0.0 { along } else { along.times(-1.0) }
+        p.near.push(city_plan.Tile { kind, turn: space.facing(way, space.UP), bent: (t.bent.1, t.bent.0), near: true, ..t })
+    }
+    // A continuous climb. Its corners meet on the outside of the parapet.
+    let n = EAST
+    for side in 0u32..26u32 {
+        let x = space.UP.cross(n)
+        for i in 0u32..5u32 {
+            let y = 1450.0 + (side * 5 + i).to_f32() * 18.0
+            let at = point(0.0, 0.0, y).along(n, 175.0).along(x, (i.to_f32() - 2.0) * 81.6)
+            p.near.push(city_plan.Tile {
+                at, turn: space.facing(space.UP, n), kind: city_district.RIB, luck: side * 115 + i
+                open: 0.76, near: true, twice: false, bent: (81.6 / city_district.SIZE, 1.0)
+            })
+        }
+        n = x
+    }
+    for b in bends() {
+        let r = b.reach
+        let across = b.way.cross(space.UP)
+        // Each lower street gets shorter as the curve turns down to meet the pillar.
+        let rows = (r / 29.0).ceil().to_u32()
+        let h = r / rows.to_f32()
+        for i in 0..rows {
+            let down = h * (i.to_f32() + 0.5)
+            let run = r - (down * (2.0 * r - down)).sqrt()
+            if run < 11.0 { continue }
+            let many = (run / 64.0).ceil().to_u32()
+            let w = run / many.to_f32()
+            for sign in [-1.0f32, 1.0] {
+                let n = across.times(sign)
+                let start = b.foot.along(n, b.half).along(space.UP, -down)
+                for j in 0..many {
+                    plot(mut p, start.along(b.way, (j.to_f32() + 0.5) * w), n, w, h, true, mut luck)
+                }
+            }
+        }
+        let count = (std.f32.HALF_PI * r / 61.0).ceil().to_u32()
+        let step = std.f32.HALF_PI / count.to_f32()
+        let many = (b.half / 32.0).round().to_u32()
+        let w = b.half * 2.0 / many.to_f32()
+        for i in 0..count {
+            let (sn, cs) = ((i.to_f32() + 0.5) * step).sin_cos()
+            let n = b.way.times(cs).along(space.UP, -sn)
+            let start = b.foot.along(b.way, r * (1.0 - cs)).along(space.UP, r * (sn - 1.0))
+            for j in 0..many {
+                let at = start.along(across, (j.to_f32() + 0.5) * w - b.half).along(n, r * (1.0 - (step * 0.5).cos()))
+                plot(mut p, at, n, w, 2.0 * r * (step * 0.5).sin(), sn < 0.35, mut luck)
+            }
+        }
+    }
+}

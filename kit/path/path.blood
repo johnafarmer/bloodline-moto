@@ -1,0 +1,216 @@
+// A smooth line through points in space, with places along it by distance. The line, its heading and its bend are all without a break, so what follows
+// it never jerks. Distances are measured along the ground, as on a map: `y` is up and does not count.
+namespace path
+
+@derive(Copy)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+/// What the line is like at one distance.
+@derive(Copy)
+pub struct Place {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    /// Which way it runs on the map, length 1.
+    pub hx: f32
+    pub hz: f32
+    /// Meters up for every meter along. Negative goes down.
+    pub climb: f32
+    /// Radians of turn for every meter along, positive to the right. One divided by it is the radius.
+    pub bend: f32
+}
+
+/// Where something is as seen from the line: how far along, and how far to the right of it (negative is left).
+@derive(Copy)
+pub struct Near {
+    pub along: f32
+    pub side: f32
+}
+
+pub struct Path {
+    priv places: Vec<Place>
+    priv gap: f32
+}
+
+/// The curve between points: position, and first and second change, for one of x, y and z.
+@derive(Copy)
+priv struct Turn {
+    v: f64
+    d: f64
+    dd: f64
+}
+
+/// The second change at every point, so that the curve through them has no break in its bend and runs straight at both ends.
+priv fn seconds(at: [f64], v: [f64]) -> Vec<f64> {
+    let n = at.len()
+    let up: Vec<f64> = Vec.with_capacity(n)
+    let out: Vec<f64> = Vec.with_capacity(n)
+    up.push(0.0)
+    out.push(0.0)
+    for i in 1..n - 1 {
+        let a = at[i] - at[i - 1]
+        let b = at[i + 1] - at[i]
+        let pull = 6.0 * ((v[i + 1] - v[i]) / b - (v[i] - v[i - 1]) / a)
+        let under = 2.0 * (a + b) - a * up[i - 1]
+        up.push(b / under)
+        out.push((pull - a * out[i - 1]) / under)
+    }
+    out.push(0.0)
+    let i = n - 1
+    while i > 1 {
+        i -= 1
+        out[i] = out[i] - up[i] * out[i + 1]
+    }
+    out
+}
+
+priv fn turn(at: [f64], v: [f64], m: [f64], i: u64, t: f64) -> Turn {
+    let h = at[i + 1] - at[i]
+    let b = (t - at[i]) / h
+    let a = 1.0 - b
+    Turn {
+        v: a * v[i] + b * v[i + 1] + ((a * a * a - a) * m[i] + (b * b * b - b) * m[i + 1]) * h * h / 6.0
+        d: (v[i + 1] - v[i]) / h + ((3.0 * b * b - 1.0) * m[i + 1] - (3.0 * a * a - 1.0) * m[i]) * h / 6.0
+        dd: a * m[i] + b * m[i + 1]
+    }
+}
+
+/// Lays a line through at least two points and marks a place every `gap` meters. This is the only part that allocates.
+pub fn Path.through(points: [Point], gap: f32) -> Path requires points.len() >= 2 && gap > 0.0 {
+    let n = points.len()
+    let at: Vec<f64> = Vec.with_capacity(n)
+    let xs: Vec<f64> = Vec.with_capacity(n)
+    let ys: Vec<f64> = Vec.with_capacity(n)
+    let zs: Vec<f64> = Vec.with_capacity(n)
+    let far: f64 = 0.0
+    for i in 0..n {
+        let p = points[i]
+        if i > 0 {
+            let dx = p.x.to_f64() - xs[i - 1]
+            let dz = p.z.to_f64() - zs[i - 1]
+            far += (dx * dx + dz * dz).sqrt()
+        }
+        at.push(far)
+        xs.push(p.x.to_f64())
+        ys.push(p.y.to_f64())
+        zs.push(p.z.to_f64())
+    }
+    let mx = seconds(at, xs)
+    let my = seconds(at, ys)
+    let mz = seconds(at, zs)
+    let places: Vec<Place> = Vec.with_capacity((far * 1.2 / gap.to_f64()).to_u64() + 16)
+    let step = gap.to_f64()
+    let gone: f64 = 0.0
+    let next: f64 = 0.0
+    // Small stretches, added up with Simpson's rule, so a kilometer is right to a millimeter.
+    let parts: u64 = 48
+    for i in 0..n - 1 {
+        let h = (at[i + 1] - at[i]) / parts.to_f64()
+        for k in 0..parts {
+            let t = at[i] + h * k.to_f64()
+            let a = speed(at, xs, zs, mx, mz, i, t)
+            let long = h * (a + 4.0 * speed(at, xs, zs, mx, mz, i, t + h * 0.5) + speed(at, xs, zs, mx, mz, i, t + h)) / 6.0
+            while next <= gone + long + 0.000001 {
+                let u = t + h * (next - gone) / long
+                places.push(place(turn(at, xs, mx, i, u), turn(at, ys, my, i, u), turn(at, zs, mz, i, u)))
+                next += step
+            }
+            gone += long
+        }
+    }
+    let last = places[places.len() - 1]
+    if places.len() < 2 { places.push(on(last, gap)) }
+    Path { places, gap }
+}
+
+priv fn speed(at: [f64], xs: [f64], zs: [f64], mx: [f64], mz: [f64], i: u64, t: f64) -> f64 {
+    let x = turn(at, xs, mx, i, t).d
+    let z = turn(at, zs, mz, i, t).d
+    (x * x + z * z).sqrt()
+}
+
+priv fn place(x: Turn, y: Turn, z: Turn) -> Place {
+    let v = (x.d * x.d + z.d * z.d).sqrt().max(0.000001)
+    Place {
+        x: x.v.to_f32()
+        y: y.v.to_f32()
+        z: z.v.to_f32()
+        hx: (x.d / v).to_f32()
+        hz: (z.d / v).to_f32()
+        climb: (y.d / v).to_f32()
+        bend: ((x.d * z.dd - z.d * x.dd) / (v * v * v)).to_f32()
+    }
+}
+
+/// Straight on from a place, for whoever leaves the line at its ends.
+priv fn on(p: Place, far: f32) -> Place {
+    Place { x: p.x + p.hx * far, y: p.y + p.climb * far, z: p.z + p.hz * far, bend: 0.0, ..p }
+}
+
+/// How long the line is, up to its last mark.
+pub fn Path.length(p: Path) -> f32 { (p.places.len() - 1).to_f32() * p.gap }
+
+/// The place `along` meters from the start. Before the start and past the end the line runs straight on.
+pub fn Path.at(p: Path, along: f32) -> Place {
+    let last = p.places.len() - 1
+    let t = along / p.gap
+    if !(t > 0.0) { return on(p.places[0], if along < 0.0 { along } else { 0.0 }) }
+    let i = t.to_u64()
+    if i >= last { return on(p.places[last], along - p.length()) }
+    let a = p.places[i]
+    let b = p.places[i + 1]
+    let f = t - i.to_f32()
+    let g = 1.0 - f
+    // Between two marks: a curve that leaves the first and reaches the second in their own directions.
+    let to = f * f * (3.0 - 2.0 * f)
+    let out = f * g * g * p.gap
+    let into = -f * f * g * p.gap
+    let hx = a.hx * g + b.hx * f
+    let hz = a.hz * g + b.hz * f
+    let long = (hx * hx + hz * hz).sqrt()
+    Place {
+        x: a.x + (b.x - a.x) * to + a.hx * out + b.hx * into
+        y: a.y + (b.y - a.y) * to + a.climb * out + b.climb * into
+        z: a.z + (b.z - a.z) * to + a.hz * out + b.hz * into
+        hx: hx / long
+        hz: hz / long
+        climb: a.climb * g + b.climb * f
+        bend: a.bend * g + b.bend * f
+    }
+}
+
+/// The nearest place on the line, starting from a guess of how far along it is. The guess may be off by about a quarter of a turn, or by any
+/// distance on a straight. Always the same small amount of work.
+pub fn Path.near(p: Path, x: f32, z: f32, hint: f32) -> Near {
+    let along = hint
+    let side: f32 = 0.0
+    for _ in 0..4 {
+        let q = p.at(along)
+        let dx = x - q.x
+        let dz = z - q.z
+        side = dz * q.hx - dx * q.hz
+        // Inside a bend a step along the line is a smaller step for whoever stands beside it.
+        along += (dx * q.hx + dz * q.hz) / (1.0 - q.bend * side).max(0.4)
+    }
+    Near { along, side }
+}
+
+/// The nearest place on the whole line, without a guess. Looks at every mark, so it is for the start and for whoever is lost.
+pub fn Path.nearest(p: Path, x: f32, z: f32) -> Near {
+    let best: f32 = std.f32.MAX
+    let found: u64 = 0
+    for i in 0..p.places.len() {
+        let dx = p.places[i].x - x
+        let dz = p.places[i].z - z
+        let d = dx * dx + dz * dz
+        if d < best {
+            best = d
+            found = i
+        }
+    }
+    p.near(x, z, found.to_f32() * p.gap)
+}

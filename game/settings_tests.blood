@@ -1,0 +1,37 @@
+namespace settings
+
+test "everything that can be chosen comes back as it was kept" {
+    for line in [Line.Full, Line.Braking, Line.Off] {
+        for view in [View.Saddle, View.Chase, View.Far] {
+            for sound in [0u32, 4u32, LOUDEST] {
+                let s = Settings { line, helps: sound == 4, view, sound, music: LOUDEST - sound }
+                assert unpack(s.pack()) == .Some(s)
+            }
+        }
+    }
+}
+
+test "nonsense is not taken for a choice" {
+    let good = Settings {}.pack()
+    assert unpack(good) == .Some(Settings {})
+    for i in 0..LONG {
+        let bad = good
+        bad[i] = 200
+        assert unpack(bad).is_none()
+    }
+    assert unpack([]).is_none() && unpack([66u8, 83u8, 1u8]).is_none()
+}
+
+test "each goes round" {
+    assert Line.Full.next().next().next() == Line.Full
+    assert View.Saddle.next().next().next() == View.Saddle && View.Saddle.next() == View.Chase
+}
+
+test "seven bytes keep every choice and leave the song at its first level" {
+    let old: [u8; 7] = [66, 83, 1, 2, 1, 1, 0]
+    assert unpack(old) == .Some(Settings { line: .Off, view: .Chase, helps: true, sound: 0, music: 6 })
+    let last = Settings {}.pack()
+    assert unpack(last[0..7]).is_none()
+    last[2] = 1
+    assert unpack(last).is_none()
+}

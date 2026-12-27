@@ -1,0 +1,179 @@
+// The race: waiting at the start, three, two, one, the ride, the finish, and again. Time is counted in steps.
+namespace race
+
+@derive(Copy, Eq)
+pub enum Phase {
+    /// Your bike stands on the trail, and nobody else is there yet.
+    Waiting
+    Counting
+    Riding
+    /// Over the line. Your bike rolls out by itself.
+    Done
+}
+
+/// Steps from one number of the countdown to the next.
+pub const BEAT: u32 = 100
+const COUNTED: u32 = 3 * BEAT
+/// How many steps the card with the place takes to turn over.
+pub const TURNS: u32 = 66
+/// The card takes a moment to turn. It begins this many seconds before two bikes are level, so that the new number is there when they are: when you pass somebody, and
+/// when somebody passes you, which shows only as the card comes down.
+const PASSING: f32 = 0.12
+const PASSED: f32 = 0.24
+/// Two bikes side by side change places all the time. For so many steps after they did, one has to be this many meters ahead to change them again.
+const FRESH: u32 = 480
+const CLEAR: f32 = 2.2
+/// Steps before the card turns back to the number it has just shown.
+const BACK: u32 = 360
+const OTHERS: u64 = 5
+
+pub struct Race {
+    pub phase: Phase
+    /// Steps since this phase began.
+    pub clock: u32
+    /// Steps since the start, and at the finish the time.
+    pub time: u32
+    /// Your place from 1 to 6, the one before it, and steps since it last changed.
+    pub place: u32
+    pub place_before: u32
+    pub place_age: u32
+    /// For each of the others: whether you are past him on the card, and steps since that changed.
+    priv past: [bool; 5]
+    priv since: [u32; 5]
+    /// The gate you come to next.
+    priv gate: u64
+    /// Your last split against your best, in steps, more than 0 when you were slower, and steps since. `has_split` is false when there was nothing to hold it against.
+    pub split: i32
+    pub split_age: u32
+    pub has_split: bool
+    /// The run that is being ridden, and the best one there is. This is the ghost.
+    priv now: ghost.Run
+    pub best: ghost.Run
+    /// The best time before this run, 0 for none, and whether this run beat it.
+    pub before: u32
+    pub record: bool
+    /// How often the race was begun.
+    pub begun: u32
+    /// Set when `best` should be kept for the next visit.
+    pub keep: bool
+    priv print: u32
+}
+
+/// The splits go quiet after so many steps.
+pub const SPLIT_SHOWS: u32 = 420
+
+pub fn new() -> Race {
+    Race {
+        phase: .Waiting, clock: 0, time: 0, place: 1, place_before: 1, place_age: 1000, past: [false; 5], since: [FRESH; 5], gate: 0, split: 0, split_age: SPLIT_SHOWS, has_split: false, now: ghost.blank(), best: ghost.blank(),
+        before: 0, record: false, begun: 0, keep: false, print: 0,
+    }
+}
+
+/// Told once, when the trail is there.
+pub fn Race.on(mut r: Race, l: land.Land) { r.print = ghost.print(l) }
+
+/// Takes the best run of an earlier visit, if it was ridden on this trail.
+pub fn Race.remember(mut r: Race, kept: [u8]) { r.best.unpack(r.print, kept) }
+
+pub fn Race.pack(r: Race, mut to: std.bytes.Bytes) { r.best.pack(r.print, mut to) }
+
+/// Back to the bike on its stand.
+pub fn Race.wait(mut r: Race) {
+    r.phase = .Waiting
+    r.clock = 0
+}
+
+/// Everybody is on the line, and the counting begins.
+pub fn Race.count(mut r: Race) {
+    r.phase = .Counting
+    r.clock = 0
+    r.time = 0
+    r.place = 6
+    r.place_before = 6
+    r.place_age = 1000
+    r.past = [false; 5]
+    r.since = [FRESH; 5]
+    r.gate = 0
+    r.split_age = SPLIT_SHOWS
+    r.has_split = false
+    r.now.clear()
+    r.record = false
+    r.begun += 1
+}
+
+/// The number that is called just now, 3 to 1, and 0 when it is time to go.
+pub fn Race.count_left(r: Race) -> u32 { if r.clock >= COUNTED { 0 } else { 3 - r.clock / BEAT } }
+
+/// One step while everybody waits for the last number. Answers whether this is the step in which they are let go.
+pub fn Race.tick(mut r: Race) -> bool {
+    r.clock += 1
+    if r.phase != .Counting || r.clock < COUNTED { return false }
+    r.phase = .Riding
+    r.clock = 0
+    true
+}
+
+/// Steps since the start, for those who are still on their way when you are not.
+pub fn Race.gone(r: Race) -> u32 { if r.phase is .Done { r.time + r.clock } else { r.time } }
+
+/// One step of the ride, after everybody has moved. `you` is where you are, `down` that you are not on your bike.
+pub fn Race.follow(mut r: Race, l: land.Land, p: rivals.Pack, pose: ride.Pose, along: f32, down: bool) {
+    r.now.write(pose, r.time)
+    r.time += 1
+    r.split_age = std.num.min(r.split_age + 1, 100000)
+    r.place_age = std.num.min(r.place_age + 1, 100000)
+    let place: u32 = 1
+    for i in 0..std.num.min(p.all.len(), OTHERS) {
+        let o = p.all[i]
+        if !r.passes(i, if o.done > 0 { -1000.0 } else { along - o.along }, pose.speed - o.pose.speed) { place += 1 }
+    }
+    // One card has to lie before the next one turns, and longer before it turns back to the number it has just shown.
+    if r.place_age >= (if place == r.place_before { BACK } else { TURNS }) { r.stand(place) }
+    if down { return }
+    if r.gate < std.num.min(l.trail.course.gates.len(), ghost.SPLITS) && along >= l.trail.part_from(l.trail.course.gates[r.gate]) {
+        r.now.splits[r.gate] = r.time
+        if r.best.whole() {
+            r.split = r.time.to_i32() - r.best.splits[r.gate].to_i32()
+            r.has_split = true
+            r.split_age = 0
+        }
+        r.gate += 1
+    }
+    if along < l.trail.length() { return }
+    r.phase = .Done
+    r.clock = 0
+    r.stand(standing(p, r.time))
+    r.now.time = r.time
+    r.before = r.best.time
+    if r.now.whole() && (!r.best.whole() || r.now.time < r.best.time) {
+        r.best.become(r.now)
+        r.record = true
+        r.keep = true
+    }
+}
+
+/// Your place at the finish: one behind everybody who was over the line sooner than in `done` steps.
+fn standing(p: rivals.Pack, done: u32) -> u32 {
+    let place: u32 = 1
+    for i in 0..p.all.len() { if p.all[i].done > 0 && p.all[i].done < done { place += 1 } }
+    place
+}
+
+/// One step for one of the others: how many meters you are ahead of him, and how many more every second. Answers whether you are past.
+fn Race.passes(mut r: Race, i: u64, lead: f32, gains: f32) -> bool {
+    r.since[i] = std.num.min(r.since[i] + 1, 100000)
+    let clear = if r.since[i] < FRESH { CLEAR } else { 0.0 }
+    let changes = if r.past[i] { lead + std.f32.min(gains, 0.0) * PASSED < -clear } else { lead + std.f32.max(gains, 0.0) * PASSING > clear }
+    if changes {
+        r.past[i] = !r.past[i]
+        r.since[i] = 0
+    }
+    r.past[i]
+}
+
+fn Race.stand(mut r: Race, place: u32) {
+    if place == r.place { return }
+    r.place_before = r.place
+    r.place = place
+    r.place_age = 0
+}

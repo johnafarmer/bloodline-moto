@@ -1,0 +1,133 @@
+// The one door for every word on the picture before, after and between rides. Who writes says what kind of word it is, where it stands and how high its capitals are. How it looks is decided
+// here and nowhere else, so other letters can take the place of these. What is on the bike is written by bike_timer.
+namespace words
+
+/// A piece of the picture that is kept free for something: its lower left corner and its size, with the height of the picture 1.
+@derive(Copy)
+pub struct Room {
+    pub x: f32
+    pub y: f32
+    pub wide: f32
+    pub high: f32
+}
+
+/// How much wider than high a plate with the name of the game is, and one with the name of a trail.
+pub const TITLE: f32 = 1.54
+pub const TRAIL: f32 = 4.4
+
+pub fn Room.meets(a: Room, b: Room) -> bool { a.x < b.x + b.wide && b.x < a.x + a.wide && a.y < b.y + b.high && b.y < a.y + a.high }
+
+const IVORY: [f32; 3] = [1.0, 0.93, 0.735]
+const BLACK: [f32; 3] = [0.022, 0.030, 0.043]
+
+/// Letters in the open air lean a little forward, with a dark edge against the sky.
+pub fn small(high: f32, solid: f32) -> ink.Pen { ink.Pen { high, solid, color: IVORY, lean: 0.192, apart: 0.006, stretch: 0.92 } }
+
+/// Keeps a line of small words inside its allotted width.
+pub fn say(mut k: ink.Ink, text: type.Line, x: f32, y: f32, high: f32, solid: f32, part: f32, room: f32) {
+    if text.many == 0 || solid <= 0.0 { return }
+    let pen = small(high, solid)
+    pen.stretch *= std.f32.min(1.0, (room - pen.lean * high) / k.wide(text, pen))
+    let _ = k.write(ink.FLAT, text, ink.flat(x - part * pen.lean * high, y), pen, part)
+}
+
+/// Presses a line into the plate, in the coordinates of the die.
+pub fn stamp(mut k: ink.Ink, p: tin.Plate, text: type.Line, x: f32, y: f32, high: f32, wide: f32, lean: f32 = 0.0) {
+    let pen = ink.Pen { high, color: BLACK, solid: p.solid, apart: -0.008, lean }
+    pen.stretch = wide / k.wide(text, pen)
+    let _ = k.write(ink.FLAT, text, p.at(x - lean * high * 0.5, y), pen, 0.5)
+}
+
+/// A keycap has a little draft and a thick lower edge.
+pub fn cap(mut k: ink.Ink, text: str, x: f32, y: f32, w: f32, high: f32, solid: f32) {
+    let p = tin.plate(x, y + high, w, high, solid)
+    p.key = true
+    p.centre.up.x = 0.136 * high
+    k.plates.push(p)
+    let line = ink.words(text)
+    let width = std.f32.min(p.half * 2.0 - 0.40, k.wide(line, small(0.68, solid)))
+    stamp(mut k, p, line, 0.0, 0.225, 0.57, width, 0.065)
+}
+
+pub fn prompt(mut k: ink.Ink, x: f32, y: f32, high: f32, solid: f32, holds: title.Holds, again: bool, part: f32) {
+    if solid <= 0.0 { return }
+    let press = if holds == .Glass { "" } else { "Press" }
+    let key = match holds { .Glass => "Tap", .Keys => "Enter", .Pad => "Start" }
+    let after = if again { "to go again" } else { "to race" }
+    let pen = small(high,solid)
+    let a = if holds == .Glass { 0.0 } else { k.wide(ink.words(press), pen) + high * 0.57 }
+    let b = high * (if holds == .Glass { 2.71 } else { 3.55 })
+    let c = k.wide(ink.words(after), pen) + high * 0.55
+    let left = x - (a + b + c) * part
+    let _ = k.write(ink.FLAT, ink.words(press), ink.flat(left, y + high * 0.34), pen)
+    cap(mut k, key, left + a + 0.5 * b, y, b, high * 1.58, solid)
+    let _ = k.write(ink.FLAT, ink.words(after), ink.flat(left + a + b + high * 0.38, y + high * 0.34), pen)
+}
+
+const KEYS: [(str, str); 6] = [("W", "Go"), ("S", "Brake"), ("A D", "Steer"), ("Arrows", "Body"), ("Space", "Slide"), ("R", "Reset")]
+const PADS: [(str, str); 6] = [("Right trigger", "Go"), ("Left trigger", "Brake"), ("Left stick", "Steer"), ("Right stick", "Body"), ("A", "Slide"), ("B", "Reset")]
+
+pub fn keys(mut k: ink.Ink, x: f32, y: f32, z: f32, solid: f32, pad: bool, part: f32) {
+    if solid <= 0.0 { return }
+    let all = if pad { PADS } else { KEYS }
+    let high = (if pad { 0.021 } else { 0.027 }) * z
+    let key = high * 1.82
+    let gap = high * (if pad { 0.82 } else { 1.18 })
+    let total = gap * 5.0
+    let widths: [f32; 6] = [0.0; 6]
+    let caps: [f32; 6] = [0.0; 6]
+    for i in 0..6 {
+        let w = k.wide(ink.words(all[i].0), small(high, solid)) + 0.66 * key
+        caps[i] = if !pad && i == 2 { key * 2.21 } else { std.f32.max(key * 1.13, w) }
+        widths[i] = std.f32.max(caps[i], k.wide(ink.words(all[i].1), small(high, solid)) + high * 0.19)
+        total += widths[i]
+    }
+    let at = x - total * part
+    for i in 0..6 {
+        let mid = at + widths[i] * 0.5
+        let up = y + high * 1.46
+        if !pad && i == 2 {
+            cap(mut k, "A", mid - key * 0.59, up, key, key, solid)
+            cap(mut k, "D", mid + key * 0.59, up, key, key, solid)
+        } else { cap(mut k, all[i].0, mid, up, caps[i], key, solid) }
+        say(mut k, ink.words(all[i].1), mid, y, high, solid, 0.5, widths[i])
+        at += widths[i] + gap
+    }
+}
+
+fn capitals(text: str) -> type.Line {
+    let l = type.EMPTY
+    for v in text.chars() { l.sign(if v >= 'a' && v <= 'z' { v - 32 } else { v }) }
+    l
+}
+
+/// A plate for either trail. The chosen one rises and shows its gauge.
+pub fn trail(mut k: ink.Ink, at: Room, name: str, right: bool, on: f32, solid: f32, clock: u32) {
+    let text = capitals(name)
+    let w = if text.many > 5 { at.wide } else { at.high * 3.09 }
+    let left = if right { at.x + at.wide - w } else { at.x }
+    let p = tin.plate(left + w * 0.5, at.y + at.high, w, at.high, solid, 0.006)
+    if on > 0.04 {
+        p.time = clock.to_f32() * ride.STEP
+        p.gauge = 0.169
+        p.glass = p.half - 0.291
+        p.radius = 0.083 * on
+        p.level = 0.53
+    }
+    k.plates.push(p)
+    stamp(mut k, p, text, 0.0, 0.210 + 0.116 * on, 0.626 - 0.118 * on, p.half * 2.0 - 0.78)
+}
+
+/// The clock has a fixed width beside the place, whatever the digits.
+pub fn time(mut k: ink.Ink, l: type.Line, at: f32, top: f32, z: f32, solid: f32) {
+    let timer = ink.Pen { high: 0.139 * z, color: IVORY, solid }
+    timer.stretch = 0.794 * z / k.wide(l,timer)
+    let _ = k.write(ink.FLAT, l, ink.flat(at, top - 0.157 * z), timer)
+}
+
+/// The plate that stays while the bike waits for both thumbs.
+pub fn paused(mut k: ink.Ink, x: f32, top: f32, high: f32, solid: f32) {
+    let p = tin.plate(x + 2.08 * high, top, 4.12 * high, high, solid, 0.008)
+    k.plates.push(p)
+    stamp(mut k, p, ink.words("Paused"), 0.0, 0.182, 0.638, 3.2, 0.135)
+}

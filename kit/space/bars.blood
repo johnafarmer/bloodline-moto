@@ -1,0 +1,24 @@
+// Rounded bars in space, and how near two of them come: a line between two places, thick all round.
+namespace space
+
+@derive(Copy)
+pub struct Bar {
+    pub a: V3
+    pub b: V3
+    pub round: f32
+}
+
+/// The way from the nearest place on `b` to the nearest place on `a`. Its length less both thicknesses is what lies between them.
+pub fn Bar.between(a: Bar, b: Bar) -> V3 {
+    let (u, v, w) = (a.b.minus(a.a), b.b.minus(b.a), a.a.minus(b.a))
+    let (uu, vv, uv, uw, vw) = (u.dot(u), v.dot(v), u.dot(v), u.dot(w), v.dot(w))
+    let whole = uu * vv - uv * uv
+    // Side by side every place is as near as the next.
+    let s = if whole > 0.000001 { std.f32.clamp((uv * vw - vv * uw) / whole, 0.0, 1.0) } else { 0.5 }
+    let t = if vv > 0.000001 { std.f32.clamp((uv * s + vw) / vv, 0.0, 1.0) } else { 0.0 }
+    let s = if uu > 0.000001 { std.f32.clamp((uv * t - uw) / uu, 0.0, 1.0) } else { 0.0 }
+    w.along(u, s).along(v, -t)
+}
+
+/// Meters between two bars, less than 0 when they are in each other.
+pub fn Bar.gap(a: Bar, b: Bar) -> f32 { a.between(b).long() - a.round - b.round }

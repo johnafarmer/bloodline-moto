@@ -1,0 +1,47 @@
+// Where chips of stone lie beside the bare earth: in uneven clusters, where the turf is broken (`worn_through` in `land_field.blood`). They are for the eye
+// alone: the biggest lie flat, no higher than a thumb is long, and give way under a wheel.
+namespace chips
+
+/// So many places are tried along each meter of trail. Most stay empty.
+const TRIES: f32 = 20.0
+
+/// How many tries there are for a stretch so long.
+pub fn tries(long: f32) -> i32 { (long * TRIES).to_i32() }
+
+/// The chip for one try in the stretch of `long` meters that begins at `from`, if any lies there.
+pub fn of(t: trail.Trail, from: f32, long: f32, n: i32) -> Option<surface.Stone> {
+    let a = grain.hash(n, from.floor().to_i32(), 94)
+    let b = grain.hash(n, from.floor().to_i32(), 99)
+    let along = from + long * grain.unit(a, 0)
+    let p = t.at(along)
+    let right = grain.unit(b, 0) < 0.5
+    let many = grain.step(0.22, 0.75, p.bare)
+    // The same places as the broken turf: a few meters on one side, then on the other.
+    let s = along - t.ends().0
+    let way: f32 = if right { 4.5 } else { 11.5 }
+    let uneven = grain.step(-0.10, 0.50, grain.at(s / 8.3, way, 304) + 0.45 * grain.at(s / 2.9, way, 311))
+    let out = p.bare + 0.04 + (0.25 + 1.7 * many + 0.6 * p.stony) * grain.unit(a, 1) * grain.unit(b, 1)
+    let side = p.lane + if right { out } else { -out }
+    let heap = grain.step(-0.15, 0.40, grain.at(along / 1.7, side / 0.8, 97))
+    if grain.unit(a, 2) >= (uneven * (0.10 + 0.75 * many + 0.4 * p.stony) + 0.5 * p.stony) * heap || t.lift(along, side) > 0.05 { return .None }
+    let wide = 0.014 + (0.046 + 0.075 * p.stony) * grain.unit(a, 3) * grain.unit(b, 2)
+    .Some(surface.Stone { along, side, wide, high: (wide * (0.5 + 0.4 * grain.unit(b, 3))).min(0.055), seed: b })
+}
+
+@tag("native")
+test "chips lie beside the bare earth and never on it, more where it is wide, and always the same" {
+    let t = trail.make(dolomites.line())
+    let thin: u64 = 0
+    let broad: u64 = 0
+    for k in 0..400 {
+        let from = k.to_f32() * 8.0
+        for n in 0..tries(8.0) {
+            let .Some(s) = of(t, from, 8.0, n) else { continue }
+            let p = t.at(s.along)
+            assert (s.side - p.lane).abs() > p.bare && s.high < 0.06 && s.along >= from && s.along < from + 8.0
+            if p.bare < 0.22 { thin += 1 } else if p.bare > 0.6 { broad += 1 }
+            assert of(t, from, 8.0, n).is_some()
+        }
+    }
+    assert thin > 20 && broad > thin
+}

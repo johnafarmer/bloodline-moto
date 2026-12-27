@@ -1,0 +1,81 @@
+// A plain slope of grass with a short straight trail, one round wave in it, an arch to ride through and a wall that leans over. It is there for tests alone:
+// whatever rides here needs nothing that only a real place has.
+namespace slope
+
+const TOP: f32 = 1200.0
+const FALL: f32 = 0.12
+
+pub fn all() -> place.Place { place.Place { course: line(), strokes: strokes() } }
+
+pub fn line() -> course.Course {
+    course.Course {
+        top: TOP, marks: [course.Mark { x: 0.0, z: 120.0 - 60.0 * i.to_f32(), fall: FALL, wide: 5.0 } for i in 0..11], start: 2, finish: 8
+        parts: [course.Part { name: "The Slope", mark: 2, rough: 0.05, earth: 0.6 }, course.Part { name: "The Foot", mark: 6, rough: 0.05, earth: 0.6 }], gates: [1]
+        hops: [course.Hop { mark: 5, after: 10.0, kind: course.ROLLER, up: 11.0, flat: 0.0, down: 11.0, high: 0.5 }]
+        worked: [], rims: [], teeth: [], edge: (0, 1), sheep: [], fair: 0.945
+    }
+}
+
+pub fn strokes() -> form.Strokes {
+    form.Strokes {
+        name: .Slope, floor: 250.0, rocks: [], great: 0, grows: life.Grows { trees: -9000.0, crest: -9000.0, pines: (-9000.0, -8000.0, -7000.0, -6000.0), larches: 0.0 }
+        ribs: [form.Rib { x: 0.0, z, y: TOP - FALL * (120.0 - z), lw: 200.0, lg: 0.05, lk: 0.4, rw: 200.0, rg: 0.05, rk: 0.4 } for z in [720.0f32, 120.0, -480.0, -1080.0]]
+    }
+}
+
+/// How far along the arch stands, and from where to where the wall goes.
+pub const ARCH: f32 = 60.0
+pub const LEANS: (f32, f32) = (110.0, 150.0)
+
+fn beside(p: trail.Stretch, side: f32, up: f32) -> space.V3 { space.v3(p.x - p.hz * side, p.y + up, p.z + p.hx * side) }
+
+pub fn bodies(t: trail.Trail) -> body.Bodies {
+    let b = body.none()
+    // A square bent over the trail: two legs six meters out and a span seven meters up.
+    let p = t.at(ARCH)
+    let way = space.v3(p.hx, 0.0, p.hz)
+    for (k, side, up, thick) in [(0u32, -6.0f32, -4.0f32, 1.0f32), (1, -6.0, 7.0, 1.0), (2, 6.0, 7.0, -1.0), (3, 6.0, -4.0, -1.0)] {
+        let a = b.next()
+        let over = if up > 0.0 { 1.0 } else { 0.0 }
+        for (out, along) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { b.put(beside(p, side + out * thick, up - out * over).along(way, along), 0.0, 0.0) }
+        if k > 0 { b.join(a - 4, 4, true) }
+    }
+    b.part(beside(p, 0.0, 2.0), 11.0, false)
+    for side in [-6.0f32, 6.0] { b.bar(beside(p, side, 0.0), beside(p, side, 0.0), 1.0, p.y - 4.0, p.y + 8.0) }
+    b.bar(beside(p, -6.0, 0.0), beside(p, 6.0, 0.0), 1.0, p.y + 6.0, p.y + 8.0)
+    // A wall on the left whose foot is seven meters out and whose top hangs over the middle of the trail.
+    let from = b.next()
+    for k in 0..5u32 {
+        let q = t.at(LEANS.0 + (LEANS.1 - LEANS.0) * k.to_f32() / 4.0)
+        for (side, up) in [(-7.0f32, -2.0f32), (-7.0, 2.0), (0.0, 9.0), (-12.0, 11.0), (-14.0, -2.0)] { b.put(beside(q, side, up), 1.0, 0.0) }
+        if k == 0 { continue }
+        b.join(from + 5 * (k - 1), 5, false)
+        // Three bars for each stretch: the foot, and two where it hangs over, too high for anybody's head.
+        let a = t.at(LEANS.0 + (LEANS.1 - LEANS.0) * (k - 1).to_f32() / 4.0)
+        for (side, low, high) in [(-7.8f32, -6.0f32, 2.0f32), (-5.0, 4.0, 5.0), (-2.0, 7.0, 8.0)] { b.bar(beside(a, side, 0.0), beside(q, side, 0.0), 0.8, q.y + low, a.y + high) }
+    }
+    b.part(beside(t.at((LEANS.0 + LEANS.1) * 0.5), -6.0, 4.0), 24.0, false)
+    b
+}
+
+pub fn skin() -> shade.Piece {
+    shade.piece("skin", [sky.surface(), body.way()], shade.Glsl"""
+        in vec3 from;
+        in float stuff;
+        in vec4 looks;
+        out vec4 color;
+        void main() {
+          vec3 n = way_of(from, looks.xyz), c = mix(vec3(0.40, 0.30, 0.22), vec3(0.24, 0.26, 0.30), stuff);
+          color = vec4(air(lit(c, n, sunlit(from, n), 0.55 + 0.45 * n.y), from), length(from));
+        }
+        """)
+}
+
+/// A low bank on the right of the trail, for the wheels and for the card.
+pub fn rise(side: f32, out: f32) -> f32 { if side < 0.0 { 0.0 } else { 0.7 * grain.step(1.5, 4.0, out) * (1.0 - grain.step(8.0, 20.0, out)) } }
+
+pub fn bank() -> shade.Piece {
+    shade.piece("bank", [], shade.Glsl"""
+        float bank(vec2 near, float past, float y, float high) { return near.y < 0.0 ? high : high + 0.7 * smoothstep(1.5, 4.0, past) * (1.0 - smoothstep(8.0, 20.0, past)); }
+        """)
+}

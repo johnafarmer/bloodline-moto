@@ -1,0 +1,67 @@
+// The shape of what is built into the trail: how much higher (or lower) the ground is than the even fall of the trail, by distance and side.
+namespace hops
+
+/// A hop at its place on the trail.
+@derive(Copy)
+pub struct Set {
+    pub from: f32
+    pub kind: u32
+    pub up: f32
+    pub flat: f32
+    pub down: f32
+    pub high: f32
+}
+
+pub fn Set.long(h: Set) -> f32 { h.up + h.flat + h.down }
+
+/// Where wheels leave the ground.
+pub fn Set.lip(h: Set) -> f32 { h.from + h.up }
+
+/// Whether it can throw a bike, and so wants a straight run and a straight landing.
+pub fn Set.throws(h: Set) -> bool { h.kind == course.TABLETOP || h.kind == course.DOUBLE || h.kind == course.STEP || h.kind == course.BREAK }
+
+priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// How much of its height is left at the foot of a broken edge, and how far below the trail's even fall the ground goes behind it, as shares of the height.
+pub const FOOT: f32 = 0.45
+pub const SUNK: f32 = 0.35
+
+/// How much the ground is raised `u` meters into the hop, `side` meters right of the middle.
+pub fn Set.lift(h: Set, u: f32, side: f32) -> f32 {
+    if u <= 0.0 || u >= h.long() { return 0.0 }
+    if h.kind == course.ROLLER || h.kind == course.HOLLOW {
+        let t = if u < h.up { u / h.up } else { (h.long() - u) / h.down }
+        return if h.kind == course.HOLLOW { -h.high * ease(t) } else { h.high * ease(t) }
+    }
+    if u < h.up {
+        let t = u / h.up
+        return h.high * t * t
+    }
+    let v = u - h.up
+    if h.kind == course.BREAK {
+        if v >= h.flat { return -SUNK * h.high * (1.0 - ease((v - h.flat) / h.down)) }
+        let low = FOOT - (FOOT + SUNK) * ease(v / h.flat)
+        return h.high * (low + (1.0 - low) * (1.0 - ease((v / 0.8).min(1.0))))
+    }
+    if v < h.flat {
+        if h.kind != course.DOUBLE { return h.high }
+        // The gap: straight down behind the lip, and up again to the landing. The left half is filled, all but a hand's depth.
+        let deep = h.high * 0.8 * ease((v / 2.5).min((h.flat - v) / 5.0).clamp(0.0, 1.0))
+        return h.high - deep * (0.15 + 0.85 * ease((side / 0.7 + 0.5).clamp(0.0, 1.0)))
+    }
+    // A landing starts to fall at once and flattens out at the foot.
+    let t = (v - h.flat) / h.down
+    h.high * (1.0 - t) * (1.0 - t) * (1.0 + t * 1.2)
+}
+
+/// The speed whose flight comes down on the upper half of the landing, where it is steepest. A bike leaves along the last of the rise, and everything
+/// here is seen from the trail's own even fall, so the flight is the same as over flat ground.
+pub fn Set.most(h: Set) -> f32 {
+    if !h.throws() { return 99.0 }
+    let steep = 2.0 * h.high / h.up
+    // Behind a ledge the trail simply goes on, so only how hard the bike comes down counts: the throw and the drop together.
+    if h.kind == course.STEP { return (17.6 - 19.62 * h.high).max(1.0).sqrt() / steep }
+    let far = if h.kind == course.BREAK { h.flat } else { h.flat + h.down * 0.42 }
+    let drop = h.high - h.lift(h.up + far, 1.0)
+    far * (4.905 / (steep * far + drop)).sqrt()
+}

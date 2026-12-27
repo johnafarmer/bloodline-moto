@@ -1,0 +1,73 @@
+namespace title
+
+const EDGES: [f32; 4] = [0.0; 4]
+
+test "one lift of the blood per number, full before the start" {
+    let last: f32 = 0.0
+    for i in 0..(race.BEAT * 3) {
+        let now = third(i)
+        assert now >= last && now <= 1.0
+        if i % race.BEAT == 0 { assert now == (i / race.BEAT).to_f32() / 3.0 }
+        last = now
+    }
+    assert last == 1.0
+}
+
+@budget(max_heap_allocs: 0)
+fn pages(mut k: ink.Ink, mut r: race.Race, across: f32, holds: Holds) {
+    k.begin()
+    opening(mut k, across, 0.37, 1.0)
+    assert k.plates.len() == 1 && k.plates[0].run == 0.37
+    k.begin()
+    waiting(mut k, across, 240, 26000, holds, EDGES)
+    let .Some((x,y)) = mouth(k) else { assert false
+        return
+    }
+    assert x > 0.0 && x < across && y > 0.5 && y < 1.0
+    for p in k.plates {
+        for side in [-p.half, p.half] {
+            let at = p.at(side,0.5).at
+            assert at.x > 0.0 && at.x < across * (1.0 + at.z)
+        }
+    }
+    for here in 0..2u32 {
+        k.begin()
+        choose.write(mut k, across, choose.between(0, 1, here), 240, 22200, holds, EDGES)
+        assert k.plates.len() >= 4
+        assert k.plates[1].gauge >= 0.0 || k.plates[2].gauge >= 0.0
+    }
+    r.phase = .Counting
+    for at in [1u32, 54u32, 140u32, 220u32, 296u32] {
+        r.clock = at
+        k.begin()
+        shake(mut k, r)
+        counting(mut k, across, r, EDGES)
+        assert k.plates.len() == 1 && k.plates[0].run == third(at)
+        let .Some((a,b)) = mouth(k) else { assert false
+            return
+        }
+        assert a > 0.0 && a < across && b > 0.5 && b < 1.0
+    }
+    k.begin()
+    assert k.plates.len() == 0 && mouth(k).is_none()
+    r.phase = .Done
+    let _ = done(mut k, across, r, holds, EDGES, true)
+    assert k.plates.len() == 2 && k.plates[0].level > 0.0 && k.plates[0].run < 0.0
+}
+
+@tag("native")
+test "opening, both trail plates, count and result use only the room already there" {
+    let k = ink.blank()
+    k.load()
+    let r = race.new()
+    r.record = true
+    r.place = 3
+    r.before = 26070
+    r.time = 25926
+    for across in [360.0f32 / 780.0f32, 1.0f32, 1.78f32] {
+        for holds in [Holds.Glass, Holds.Keys, Holds.Pad] { pages(mut k, mut r, across, holds) }
+    }
+    assert k.fuel.waves > 0.0
+    let a = cap_from(bike_whole_move.Stance {}, space.ZERO)
+    assert a.y > 0.988 && a.y < 0.992 && a.z < -0.15
+}

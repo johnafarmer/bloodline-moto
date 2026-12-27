@@ -1,0 +1,187 @@
+// The same plates for a key, a controller, a mouse and a thumb. Nothing here turns the wheels.
+namespace menu
+
+pub const VIEWS: bool = true
+
+@derive(Copy, Eq)
+pub enum Page {
+    Pause
+    Settings
+    Help
+}
+
+@derive(Copy, Eq)
+pub enum Row {
+    Resume
+    Restart
+    Settings
+    Help
+    Quit
+    Line
+    Speed
+    View
+    Sound
+    Music
+    Back
+}
+
+@derive(Copy)
+pub struct Board {
+    pub page: Page = .Pause
+    pub choice: u32 = 0
+    pub age: u32 = 0
+    pub holds: title.Holds = .Keys
+    priv selected: u32 = 0
+    priv buttons: u32 = 0
+    priv mouse: Option<Point> = .None
+}
+
+pub fn Page.last(p: Page) -> u32 {
+    match p { .Pause => 4, .Settings => if VIEWS { 5 } else { 4 }, .Help => 0 }
+}
+
+pub fn Page.row(p: Page, i: u32) -> Row {
+    match p {
+        .Pause => match i { 0 => .Resume, 1 => .Restart, 2 => .Settings, 3 => .Help, _ => .Quit },
+        .Settings => match i {
+            0 => .Line, 1 => .Speed, 2 if VIEWS => .View,
+            n if n == p.last() => .Back, n if n == p.last() - 1 => .Music, _ => .Sound,
+        },
+        .Help => .Back,
+    }
+}
+
+pub fn blank() -> Board { Board {} }
+
+/// Stick and cross count alike. Only a fresh push counts, even when held through a change of page.
+const UP: u32 = 1
+const DOWN: u32 = 2
+const LEFT: u32 = 4
+const RIGHT: u32 = 8
+const TAKE: u32 = 16
+const BACK: u32 = 32
+
+fn buttons(raw: stage.Raw) -> u32 {
+    let b: u32 = 0
+    if raw.pad[stage.STICK_Y] < -0.5 || raw.pad[16] > 0.5 { b |= UP }
+    if raw.pad[stage.STICK_Y] > 0.5 || raw.pad[17] > 0.5 { b |= DOWN }
+    if raw.pad[stage.STICK_X] < -0.5 || raw.pad[stage.PAD_LEFT] > 0.5 { b |= LEFT }
+    if raw.pad[stage.STICK_X] > 0.5 || raw.pad[stage.PAD_RIGHT] > 0.5 { b |= RIGHT }
+    if raw.pad[stage.PAD_A] > 0.5 { b |= TAKE }
+    if raw.pad[stage.PAD_B] > 0.5 { b |= BACK }
+    b
+}
+
+pub fn open(mut raw: stage.Raw, holds: title.Holds) -> Board {
+    raw.forget()
+    Board { holds, buttons: buttons(raw) }
+}
+
+@derive(Copy)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+    pub take: bool
+}
+
+/// A click between pictures counts even if the pointer has moved since.
+pub fn Board.point(mut b: Board, at: Point) {
+    if b.mouse is .Some(old) && old.take { return }
+    b.mouse = .Some(at)
+}
+
+fn Board.show(mut b: Board, page: Page, choice: u32) {
+    if page != b.page || choice != b.choice { b.selected = b.age }
+    b.page = page
+    b.choice = choice
+}
+
+fn Board.back(mut b: Board) -> Option<Row> {
+    if b.page == .Pause { return .Some(.Resume) }
+    let row: u32 = if b.page == .Settings { 2 } else { 3 }
+    b.show(.Pause, row)
+    .None
+}
+
+fn level(now: u32, left: bool, at: Option<f32>, take: bool) -> u32 {
+    if at is .Some(x) {
+        if x >= GLASS_LEFT - 0.024 && x <= GLASS_RIGHT + 0.024 {
+            let fill = std.f32.clamp((x - GLASS_LEFT) / (GLASS_RIGHT - GLASS_LEFT), 0.0, 1.0)
+            return (fill * settings.LOUDEST.to_f32() + 0.5).to_u32()
+        }
+    } else if take && now == settings.LOUDEST { return 0 }
+    if left { return if now > 0 { now - 1 } else { 0 } }
+    std.num.min(now + 1, settings.LOUDEST)
+}
+
+fn adjust(mut s: settings.Settings, row: Row, left: bool, at: Option<f32>, take: bool) {
+    match row {
+        .Line => s.line = if left { s.line.next().next() } else { s.line.next() },
+        .Speed => s.helps = !s.helps,
+        .View => s.view = if left { s.view.next().next() } else { s.view.next() },
+        .Sound => s.sound = level(s.sound, left, at, take),
+        .Music => s.music = level(s.music, left, at, take),
+        _ => {},
+    }
+}
+
+/// A navigation key pressed here cannot move the rider when the board closes.
+fn pressed(mut raw: stage.Raw, which: u64, name: str) -> bool {
+    if !raw.pressed(which) { return false }
+    raw.key(name, false)
+    true
+}
+
+/// One step while the world waits. Only Resume, Restart and Quit leave it.
+pub fn Board.step(mut b: Board, mut raw: stage.Raw, mut s: settings.Settings, across: f32, start: bool, touch: Option<Point>) -> Option<Row> {
+    b.age += 1
+    let now = buttons(raw)
+    let fresh = now & ~b.buttons
+    b.buttons = now
+    let mouse = b.mouse
+    b.mouse = .None
+    let up = pressed(mut raw, stage.UP, "ArrowUp") || pressed(mut raw, stage.key('W'), "KeyW")
+    let down = pressed(mut raw, stage.DOWN, "ArrowDown") || pressed(mut raw, stage.key('S'), "KeyS")
+    let left = pressed(mut raw, stage.LEFT, "ArrowLeft")
+    let right = pressed(mut raw, stage.RIGHT, "ArrowRight")
+    let take = raw.pressed(stage.ENTER)
+    let back = raw.pressed(stage.ESCAPE)
+    raw.forget()
+    if start || fresh != 0 { b.holds = .Pad }
+    if up || down || left || right || take || back { b.holds = .Keys }
+    if start || back || fresh & BACK != 0 { return b.back() }
+    let (page, last, choice) = (b.page, b.page.last(), b.choice)
+    if up || fresh & UP != 0 { b.show(page, if choice == 0 { last } else { choice - 1 }) }
+    if down || fresh & DOWN != 0 { b.show(page, if choice == last { 0 } else { choice + 1 }) }
+    let use = take || fresh & TAKE != 0
+    let minus = left || fresh & LEFT != 0
+    let change = minus || right || fresh & RIGHT != 0
+    let at: Option<f32> = .None
+    if touch.is_some() { b.holds = .Glass }
+    let point = if touch.is_some() { touch } else { mouse }
+    if point is .Some(p) {
+        let g = layout(across, raw.touch, b.holds, b.page)
+        if g.split && p.x >= g.title.edge && p.x < g.left && p.take {
+            let f = raw.touch
+            if grips.on_line(f, (1.0 - p.y) * f.high, across, grips.leaves_paused(across, f)) { return .Some(.Quit) }
+        }
+        if g.hit(p) is .Some((row, x)) {
+            b.show(page, row)
+            use = p.take
+            let where_ = if page == .Settings && row == choice { x - 0.028 } else { x }
+            minus = where_ < 0.5
+            at = .Some(where_)
+        }
+    }
+    let row = b.page.row(b.choice)
+    if use {
+        match row {
+            .Resume | .Restart | .Quit => return .Some(row),
+            .Settings => b.show(.Settings, 0),
+            .Help => b.show(.Help, 0),
+            .Back => return b.back(),
+            _ => adjust(mut s, row, minus, at, true),
+        }
+    } else if change { adjust(mut s, row, minus, .None, false) }
+    .None
+}

@@ -1,0 +1,308 @@
+// The engine's voice. No wave is played here: a cylinder breathes through its valves and a real length of pipe, sample by sample, and what leaves the pipe,
+// the airbox and the metal is the sound. Pressure is in atmospheres, volume in liters, heat in times 300 kelvin, and gas is counted as pressure times
+// volume over heat, so that the air in one liter outdoors is 1.
+namespace motor
+
+/// What makes one engine different from the next.
+@derive(Copy)
+pub struct Build {
+    /// Liters the piston sweeps, and how many times it squeezes them.
+    pub sweep: f32 = 0.449
+    pub squeeze: f32 = 10.5
+    /// The pipe from the port to the silencer, in meters, and its hole, in square millimeters.
+    pub pipe: f32 = 0.68
+    pub hole: f32 = 1130.0
+    /// The silencer: meters, how many times wider than the pipe, and the pitch above which its wool swallows sound.
+    pub can: f32 = 0.40
+    pub wide: f32 = 2.8
+    pub wool: f32 = 4600.0
+    /// How much loud sound runs ahead of itself in the pipe, 1 as in real gas.
+    pub bite: f32 = 1.15
+    /// What is left of a push after each turn at an end of the pipe.
+    pub keep: f32 = 0.82
+    /// The rush of torn gas at the mouth.
+    pub tear: f32 = 1.6
+    /// How different one firing is from the next.
+    pub loose: f32 = 1.35
+    /// How willingly fuel lights in the pipe.
+    pub pops: f32 = 1.0
+    /// In how many places along the way the pipe bends the sound. Fewer cost less and crack less cleanly.
+    pub taps: u32 = 18
+    /// Close enough to hear its metal. Without that it gives no `metal`.
+    pub near: bool = true
+}
+
+/// What the engine is told.
+@derive(Copy)
+pub struct Told {
+    pub revs: f32 = 1500.0
+    /// 0 shut, 1 wide open.
+    pub throttle: f32 = 0.0
+    /// The spark is held back, as while a gear changes.
+    pub cut: bool = false
+    /// It has reached the revs where every few firings are left out.
+    pub limit: bool = false
+}
+
+/// One sample from each place an engine is heard at.
+@derive(Copy)
+pub struct Voice {
+    pub pipe: f32
+    pub intake: f32
+    pub metal: f32
+}
+
+pub struct Motor {
+    priv b: Build
+    priv rate: f32
+    priv tick: f32
+    priv small: f32
+    priv snout_long: u32
+    priv luck: tone.Luck
+    // The crank. A whole round of four strokes is 1, and the spark's top is 0.
+    priv at: f32 = 0.0
+    priv revs: tone.Ease
+    priv open: tone.Soft
+    priv lump: f32 = 0.0
+    priv drift: f32 = 0.0
+    // The cylinder: pressure, gas, how much of it can burn, volume.
+    priv press: f32 = 1.0
+    priv gas: f32
+    priv raw: f32 = 0.0
+    priv volume: f32
+    // The burn: how far it is, how fast, and what it gives.
+    priv burn: f32 = 1.0
+    priv pace: f32 = 0.0
+    priv fire: f32 = 0.0
+    priv count: u32 = 0
+    // Between throttle and valve, and before the throttle.
+    priv inlet: f32 = 0.6
+    priv horn: f32 = 1.0
+    priv film: f32 = 0.0
+    /// What a shut throttle still lets by, and how much of the air has fuel in it.
+    priv leak: f32 = 9.0
+    priv rich: f32 = 1.0
+    /// 1 while it is pushed along by the road with the throttle shut.
+    priv coast: f32 = 0.0
+    // Behind the exhaust valve.
+    priv port: f32 = 1.0
+    priv port_gas: f32
+    priv hot: tone.Soft
+    // The pipe and the silencer, each there and back.
+    priv out: tone.Pipe
+    priv back: tone.Line
+    priv can_out: tone.Pipe
+    priv can_back: tone.Line
+    priv wool_out: tone.Soft
+    priv wool_back: tone.Soft
+    priv mouth: tone.Soft
+    priv tip: f32 = 0.0
+    // The way in.
+    priv snout: tone.Line
+    priv snout_back: tone.Line
+    priv lip: tone.Soft
+    // Torn gas.
+    priv rush: tone.Band
+    priv spit: tone.Band
+    priv hiss: tone.Soft
+    // Fuel in the pipe, and the next time some of it lights.
+    priv fuel: f32 = 0.0
+    priv wait: f32 = 0.0
+    priv crack: f32 = 0.0
+    priv blow: f32 = 0.0
+    priv flash: f32 = 0.0
+    priv fade: f32 = 0.0
+    // The metal.
+    priv knock: tone.Soft
+    priv thud: tone.Band
+    priv fins: [tone.Ring; 3]
+    priv tap: f32 = 0.0
+}
+
+const GAMMA: f32 = 1.35
+/// Liters a second through a square millimeter when gas at 300 kelvin runs as fast as it can.
+const RUSH: f32 = 0.2
+const PIPE_SPEED: f32 = 340.0
+/// Where in the round things happen: the spark, the exhaust valve, the intake valve.
+const SPARK: f32 = 0.964
+const OUT_FROM: f32 = 0.176
+const OUT_TO: f32 = 0.532
+const IN_FROM: f32 = 0.470
+const IN_TO: f32 = 0.826
+const INLET: f32 = 0.14
+const HORN: f32 = 0.07
+const PORT: f32 = 0.085
+const SNOUT_HOLE: f32 = 1500.0
+
+pub fn new(b: Build, rate: f32, seed: u32) -> Motor {
+    let small = b.sweep / (b.squeeze - 1.0)
+    // The shortest the pipe is, when its gas is hottest.
+    let slow = PIPE_SPEED / rate
+    let short = (b.pipe / (slow * 1.95)).to_u32()
+    let short_can = (b.can / (slow * 1.8)).to_u32()
+    let cold = (b.pipe / slow).to_u32() + 8
+    let ahead = b.bite * 0.87
+    Motor {
+        b, rate, tick: 1.0 / rate, small, snout_long: (rate * 0.00068).to_u32(), luck: tone.luck(seed),
+        revs: tone.ease(0.035, rate, 1500.0), open: tone.glide(0.012, rate, 0.0),
+        gas: small, volume: small, port_gas: PORT / 2.0, hot: tone.glide(0.4, rate, 2.0),
+        out: tone.pipe(short, cold, ahead * b.pipe / (slow * 1.7), b.taps), back: tone.line(cold),
+        can_out: tone.pipe(short_can, cold, ahead * b.can / (slow * 1.6), std.num.max(b.taps / 4, 1)), can_back: tone.line(cold),
+        wool_out: tone.soft(b.wool, rate), wool_back: tone.soft(b.wool, rate), mouth: tone.soft(2900.0, rate),
+        snout: tone.line(256), snout_back: tone.line(256), lip: tone.soft(2300.0, rate),
+        rush: tone.band(1250.0, 0.6, rate), spit: tone.band(3400.0, 0.7, rate), hiss: tone.soft(5200.0, rate),
+        knock: tone.soft(420.0, rate), thud: tone.band(105.0, 1.6, rate),
+        fins: [tone.ring(1730.0, 0.0065, rate), tone.ring(2950.0, 0.005, rate), tone.ring(4630.0, 0.004, rate)]
+    }
+}
+
+/// Gas through a hole of `area` from `p` to `q`, in gas a second; back when `q` is the higher. Near an even balance it grows evenly instead of all at once.
+@inline
+fn through(p: f32, ph: f32, q: f32, qh: f32, area: f32) -> f32 {
+    if p >= q { RUSH * area * p * choke(q / p, ph) } else { -RUSH * area * q * choke(p / q, qh) }
+}
+
+/// How fast it runs. Once the pressure behind is little more than half of that in front it stays the same: gas cannot run faster than sound, and sound is
+/// faster in hot gas.
+@inline
+fn choke(r: f32, heat: f32) -> f32 {
+    let s = std.f32.max(r - 0.53, 0.0) * 2.1277
+    let v = 1.0 - s * s
+    v * 1.14 / std.f32.sqrt((v + 0.3) * heat)
+}
+
+/// How far a valve is open, 0 to 1, between two places in the round.
+@inline
+fn lift(at: f32, from: f32, to: f32) -> f32 {
+    if at <= from || at >= to { return 0.0 }
+    let s = tone.sine((at - from) / (to - from) * 0.5)
+    let l = s * s
+    l * (2.0 - l)
+}
+
+/// One sample later.
+pub fn Motor.step(mut m: Motor, t: Told) -> Voice {
+    let dt = m.tick
+    let open = m.open.low(t.throttle)
+    let revs = m.revs.to(t.revs) * (1.0 + m.drift)
+    // The piston is pushed after the spark and pulls against the squeeze before it, and a slow crank shows it.
+    let sway = if m.at < 0.2 { m.at * 10.0 - 1.0 } else { 1.0 - (m.at - 0.2) * 2.5 }
+    let was = m.at
+    m.at += revs * (1.0 + sway * m.lump) * dt * 0.0083333
+    if m.at >= 1.0 { m.at -= 1.0 }
+    let at = m.at
+    if was < SPARK && at >= SPARK { spark(mut m, t, revs, open) }
+    if was < IN_TO && at >= IN_TO || was < OUT_TO && at >= OUT_TO { m.tap += 0.045 * (0.7 + 0.6 * m.luck.some()) }
+
+    // The cylinder grows and shrinks.
+    let c = tone.sine(at * 2.0 + 0.25)
+    let volume = m.small + m.b.sweep * 0.5 * (1.0 - c + 0.145 * (1.0 - c * c))
+    let grow = GAMMA * (volume - m.volume) / (volume + m.volume)
+    m.press *= (1.0 - grow) / (1.0 + grow)
+    m.volume = volume
+    let heat = m.press * volume / m.gas
+
+    if m.burn < 1.0 {
+        let to = std.f32.min(m.burn + m.pace * revs * dt, 1.0)
+        let done = to * to * (3.0 - 2.0 * to) - m.burn * m.burn * (3.0 - 2.0 * m.burn)
+        m.burn = to
+        m.press += m.fire * done / volume
+    }
+    // The walls take a little heat all the time.
+    m.press -= (m.press - m.gas * 1.5 / volume) * 45.0 * dt
+
+    let puff = m.breathe(at, open, heat, volume, dt)
+    m.exhale(at, heat, volume, puff, dt)
+}
+
+/// Air through the throttle and the intake valve. Gives what is heard at the airbox.
+@inline
+fn Motor.breathe(mut m: Motor, at: f32, open: f32, heat: f32, volume: f32, dt: f32) -> f32 {
+    let area = 850.0 * lift(at, IN_FROM, IN_TO)
+    if area > 0.0 {
+        let flow = through(m.inlet, 1.1, m.press, heat, area) * dt
+        if flow > 0.0 {
+            m.press += GAMMA * 1.1 * flow / volume
+            m.raw += flow * m.rich
+        } else {
+            m.press += GAMMA * heat * flow / volume
+            m.raw += flow * m.raw / m.gas
+        }
+        m.gas += flow
+        m.inlet -= GAMMA * 1.1 * flow / INLET
+    }
+    let slide = m.leak + 1050.0 * open * (0.35 + 0.65 * open)
+    let in = through(m.horn, 1.0, m.inlet, 1.1, slide) * dt
+    m.inlet += GAMMA * in / INLET
+    // The short way to the open air, with its own pushes back and forth.
+    let come = m.snout_back.whole(m.snout_long)
+    let go = m.horn - 1.0 - come
+    let yield = SNOUT_HOLE * 0.001 * PIPE_SPEED / GAMMA
+    m.horn += GAMMA * (-in - yield * (go - come) * dt) / HORN
+    m.snout.put(go)
+    let end = m.snout.whole(m.snout_long)
+    let turn = -0.86 * m.lip.low(end)
+    // Air torn at the edge of the slide.
+    let torn = in / dt * 0.0009
+    m.snout_back.put(turn + torn * torn * m.luck.hiss() * 0.02)
+    end + turn
+}
+
+/// Burnt gas through the exhaust valve, the pipe, the silencer and out.
+@inline
+fn Motor.exhale(mut m: Motor, at: f32, heat: f32, volume: f32, intake: f32, dt: f32) -> Voice {
+    let b = m.b
+    let port_heat = m.port * PORT / m.port_gas
+    let area = 640.0 * lift(at, OUT_FROM, OUT_TO) * (1.0 - 0.5 * m.coast)
+    let hiss = m.luck.hiss()
+    let flow: f32 = 0.0
+    if area > 0.0 {
+        flow = through(m.press, heat, m.port, port_heat, area)
+        let part = flow * dt
+        let warm = if part > 0.0 { heat } else { port_heat }
+        m.press -= GAMMA * warm * part / volume
+        if part > 0.0 {
+            m.fuel += part * m.raw / m.gas
+            m.raw -= part * m.raw / m.gas
+        }
+        m.gas -= part
+        m.port += GAMMA * warm * part / PORT
+        m.port_gas += part
+    }
+    let sound = PIPE_SPEED * std.f32.sqrt(m.hot.y)
+    let speed = 1.0 / (sound * m.tick)
+    let come = m.back.get(b.pipe * speed)
+    let go = m.port - 1.0 - come
+    // How much gas a push moves through the pipe's hole.
+    let yield = b.hole * 0.001 / GAMMA * sound
+    let leave = yield * (go - come) * dt
+    m.port -= GAMMA * m.port * leave / PORT
+    if leave > 0.0 {
+        m.port_gas -= m.port * leave / port_heat
+        m.hot.low(tone.within(port_heat, 1.4, 3.6))
+    } else {
+        m.port_gas -= m.port * leave / m.hot.y
+    }
+
+    let lit = pop(mut m)
+    let edge = m.hiss.low(hiss)
+    m.out.put(go + lit + edge * std.f32.abs(flow) * 0.0000008 * b.tear)
+    let first = m.out.get(b.pipe * speed)
+    // Where the pipe opens into the silencer some of it turns back, and again where the silencer narrows to the mouth.
+    let can = b.can * speed * 1.064
+    let home = m.wool_back.low(m.can_back.get(can))
+    let r = (1.0 - b.wide) / (1.0 + b.wide)
+    m.back.put((r * first + (1.0 - r) * home) * b.keep + lit * 0.5)
+    // Most of it lights where the pipe opens and air gets at it.
+    m.can_out.put((1.0 + r) * first - r * home + lit * 0.7)
+    let far = m.wool_out.low(m.can_out.get(can))
+    let push = (1.0 - r) * far + r * m.tip
+    // At the open end a push comes back as a pull. Only what is quick gets away.
+    let turn = -m.mouth.low(push) * b.keep
+    m.can_back.put(-r * far + (1.0 + r) * m.tip)
+    m.tip = turn
+    let gale = std.f32.max(push - turn, 0.0) * 0.74
+    let torn = (m.rush.middle(hiss) * 0.24 + m.spit.middle(hiss) * 0.09) * gale * gale * b.tear
+    let voice = push + turn + torn
+    Voice { pipe: voice, intake, metal: if b.near { ring(mut m) } else { 0.0 } }
+}

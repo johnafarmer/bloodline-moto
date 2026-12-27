@@ -1,0 +1,258 @@
+// One surface from the brisket to the hocks. The shoulder blade rises above the ribs.
+// The belly lifts as the flank narrows, then broadens again over the hindquarters.
+namespace beasts
+
+fn muscle(b: Breed, p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let w = b.wide
+    let x = b.apart
+    let a = b.stands(false)
+    let z = b.stands(true)
+    let leg: f32 = 1.0
+    if p.y < 0.67 {
+        let back = q.z > 0.0
+        let k = if back { v(x, 0.242, z + 0.097) } else { v(x, 0.24, a - 0.024) }
+        let foot = if back { v(x, 0.075, z + 0.062) } else { v(x, 0.075, a - 0.01) }
+        let elbow = if back { v(x, 0.446, z - 0.049) } else { v(x, 0.44, a + 0.023) }
+        let fat = 0.019 + 0.005 * b.legs
+        let forearm = shape.cone(q, elbow, k, if back { w * 0.42 } else { w * 0.30 }, fat * 1.09)
+        let knee = shape.egg(q.minus(k), v(fat * 1.16, 0.047, fat * 1.41))
+        let shin = shape.cone(q, k, foot, fat, fat * 0.91)
+        let ankle = shape.egg(q.minus(foot), v(0.030, 0.036, 0.035))
+        let hoof = shape.both(shape.cone(q, foot, foot.plus(v(0.0, -0.066, -0.032)), 0.022, 0.040), 0.003 - p.y)
+        let toes = shape.carve(hoof, shape.block(q.minus(v(x, 0.0, foot.z - 0.06)), v(0.004, 0.036, 0.027), 0.003), 0.004)
+        leg = shape.melt(shape.melt(forearm, knee, 0.018), shape.melt(shin, shape.melt(ankle, toes, 0.01), 0.013), 0.017)
+        if p.y < 0.30 { return leg }
+    }
+    let top = b.back - 0.047 * grain.step(a, 0.12, p.z)
+    let under = b.belly - 0.054 + 0.12 * grain.step(a + 0.04, z - 0.03, p.z)
+    let half = (top - under) * 0.5
+    let ribs = shape.block(v(p.x * (1.0 + 0.14 * grain.step(-0.02, z, p.z)), p.y - top + half, p.z + 0.036), v(w, half, b.long * 0.845), w * 0.91)
+    let blade = shape.cone(p, v(0.0, b.back - 0.060, a + 0.035), v(0.0, b.back - 0.148, 0.10), 0.115, 0.099)
+    let shoulder = shape.cone(q, v(0.53 * w, b.back - 0.090, a + 0.060), v(0.55 * w, 0.571, a - 0.030), 0.43 * w, 0.63 * w)
+    let arm = shape.cone(q, v(0.55 * w, 0.582, a - 0.035), v(x, 0.434, a + 0.022), 0.58 * w, 0.32 * w)
+    let loin = shape.block(p.minus(v(0.0, b.back - 0.205, z)), v(0.92 * w, 0.188, 0.376 * b.long), w * 0.59)
+    let thigh = shape.cone(q, v(w * 0.52, b.back - 0.205, z + 0.03), v(x, 0.439, z - 0.045), w * 0.63, w * 0.435)
+    let rear = shape.melt(loin, thigh, 0.067)
+    let front = shape.melt(shape.melt(blade, shoulder, 0.066), arm, 0.048)
+    let torso = shape.melt(shape.melt(ribs, rear, 0.085), front, 0.074)
+    let tail = v(0.0, b.back - 0.11, b.long * 0.955)
+    let tuft = shape.cone(p, tail, tail.plus(v(0.0, -0.137, 0.078)), 0.042, 0.021)
+    let neck = shape.cone(p, b.root.plus(v(0.0, -0.043, -0.006)), b.poll.plus(v(0.0, -0.056, 0.019)), b.neck, b.nape * 0.94)
+    let throat = shape.melt(neck, b.throat(p), 0.055)
+    shape.melt(shape.melt(shape.melt(torso, throat, 0.091), tuft, 0.015), leg, 0.044)
+}
+
+/// A long plane above the nose and the masseter under the cheek. The brow covers the upper lid.
+fn buck_skull(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let cranium = shape.egg(q.minus(v(0.0, -0.032, -0.026)), v(0.079, 0.081, 0.097))
+    let jaw = shape.cone(q, v(0.016, -0.077, -0.056), v(0.0, -0.149, -0.168), 0.052, 0.036)
+    let nose = shape.cone(p, v(0.0, -0.023, -0.071), v(0.0, -0.118, -0.183), 0.061, 0.038)
+    let snout = shape.egg(p.minus(v(0.0, -0.138, -0.182)), v(0.045, 0.048, 0.044))
+    let brow = shape.cone(q, v(0.059, -0.008, -0.066), v(0.054, -0.026, -0.110), 0.023, 0.013)
+    let face = shape.melt(shape.melt(cranium, jaw, 0.034), shape.melt(nose, snout, 0.021), 0.028)
+    let lid = shape.melt(face, brow, 0.012)
+    let socket = shape.egg(q.minus(v(0.079, -0.050, -0.093)), v(0.022, 0.019, 0.030))
+    let eye = shape.egg(q.minus(v(0.060, -0.050, -0.093)), v(0.012, 0.0105, 0.019))
+    let nostril = shape.cone(q, v(0.022, -0.132, -0.218), v(0.038, -0.121, -0.204), 0.008, 0.005)
+    shape.carve(shape.join(shape.carve(lid, socket, 0.008), eye), nostril, 0.005)
+}
+
+fn wild_ear(side: f32, b: Breed) -> shape.Skin {
+    let s = shape.Skin.new()
+    shape.sheet(mut s, 5, 8, 0.007, { u, t =>
+        let a = (if side > 0.0 { u } else { 1.0 - u }) * 2.0 - 1.0
+        let w = 0.037 * (std.f32.PI * (0.08 + 0.91 * t)).sin().sqrt()
+        let back = if b.horns { 0.152f32 } else { 0.078f32 }
+        b.poll.plus(v(side * (0.044 + 0.134 * t - 0.019 * t * t), 0.009 + 0.058 * t + a * w, 0.023 + back * t + 0.021 * (1.0 - a * a) + w * a * 0.42).times(b.head))
+    })
+    s
+}
+
+fn curl_at(side: f32, t: f32, spike: bool) -> space.V3 {
+    if spike { return v(side * (0.03 + 0.052 * t), 0.030 + 0.18 * t - 0.06 * t * t, -0.02 + 0.075 * t + 0.08 * t * t) }
+    let a = -0.74 + 5.86 * t
+    let r = 0.157 - 0.075 * t * t - 0.094 * (1.0 - grain.step(0.0, 0.16, t))
+    let x = 0.035 + 0.119 * grain.step(0.0, 0.36, t) + 0.085 * t * t
+    v(side * x, -0.055 + r * a.cos(), 0.053 + r * a.sin())
+}
+
+fn crown(mut m: Making, side: f32, b: Breed) {
+    let spike = !b.horns
+    let path: Vec<space.V3> = []
+    let fine = m.rough < 1.5
+    let n: u32 = if spike { 12 } else if fine { 84 } else { 23 }
+    let around: u32 = if fine { 19 } else { 7 }
+    for i in 0..=n {
+        path.push(b.poll.plus(curl_at(side, i.to_f32() / n.to_f32(), spike).times(b.head)))
+    }
+    let s = shape.Skin.new()
+    shape.flat_tube(mut s, path, (if spike { 0.027 } else { 0.077 }) * b.head, if spike { 0.003 } else { 0.016 }, 0.86, space.RIGHT, around)
+    let first = (m.corners.len() / WORDS).to_u32()
+    for i in 0..s.places.len() {
+        let row = i.to_u32() / around
+        let k = if row == n + 1 { 0 } else { std.num.min(row, n) }
+        let t = k.to_f32() / n.to_f32()
+        let ridge = if fine && !spike { 0.0025 * (1.0 - t) * (t * 131.95).sin() } else { 0.0 }
+        m.corner(s.places[i].along(s.ways[i], ridge), s.ways[i], HORN, 1, t, 0.0, space.ZERO)
+    }
+    for i in s.faces { m.faces.push(first + i) }
+}
+
+/// Small tapered fans lie along the hide. Off the lit edge the last few hairs stand proud.
+fn nap(mut m: Making, r: Root, mut luck: u32) {
+    let n = r.out.unit()
+    let down = v(0.0, -0.64 - 0.6 * parts.next(mut luck), grain.step(0.30, 0.62, r.at.y)).flat(n).unit()
+    let over = down.cross(n)
+    let seed = parts.next(mut luck)
+    let base = r.at.along(n, -0.002).along(over, 0.019 * (parts.next(mut luck) - 0.5))
+    let width = 0.0015 + seed * 0.0026
+    let length = 0.016 + 0.013 * parts.next(mut luck)
+    let tip = down.times(length).along(n, 0.006 + 0.011 * seed).along(over, (parts.next(mut luck) - 0.5) * 0.014)
+    let first = (m.corners.len() / WORDS).to_u32()
+    m.corner(base, n, LOCK, 0, 0.0, seed, over.times(-width))
+    m.corner(base, n, LOCK, 0, 0.0, seed, over.times(width))
+    m.corner(base, n.along(over, 0.28 * seed), LOCK, 0, 1.0, seed, tip)
+    for i in [0u32, 1, 2] { m.faces.push(first + i) }
+}
+
+fn hide(b: Breed, p: space.V3) -> f32 {
+    let coat = muscle(b, p)
+    if p.z > b.poll.z + 0.15 || p.y < b.poll.y - 0.31 { return coat }
+    shape.melt(coat, buck_skull(p.minus(b.poll).times(1.0 / b.head)) * b.head, 0.033)
+}
+
+/// The same continuous skin over cheek and throat. Bring the grid lines close together around the eyes and nostrils.
+fn close_up(p: space.V3, at: space.V3, ratio: f32) -> space.V3 {
+    let z = p.z + (at.z - p.z).max(0.0) * (1.0 - ratio)
+    let y = p.y - (p.y - at.y).max(0.0) * (1.0 - ratio)
+    let narrow = grain.step(-0.02, 0.12, at.z - z) * grain.step(0.0, 0.12, y - at.y)
+    v(p.x * (1.0 - 0.51 * narrow), y, z)
+}
+
+fn buck(mut m: Making, b: Breed) -> u32 {
+    let fine = m.rough < 1.5
+    let ratio: f32 = if fine { 0.36 } else { 0.88 }
+    let at = b.poll.plus(v(0.0, -0.212, 0.065))
+    // One sample column down the middle of each shin keeps all four feet joined in the distance.
+    let by = if fine { b.grows } else { b.apart / 3.0 }
+    let low = v(if fine { -0.32 } else { -b.apart - 6.0 * by }, -0.04, at.z - 0.388 / ratio)
+    let high = v(0.32, at.y + 0.37 / ratio, b.long + 0.135)
+    let s = shape.Skin.new()
+    shape.lay(mut s, mut m.bench, low, high, by, { p => hide(b, close_up(p, at, ratio)) })
+    for i in 0..s.places.len() {
+        let p = s.places[i]
+        if p.z < at.z || p.y > at.y {
+            let q = close_up(p, at, ratio)
+            s.places[i] = q
+            s.ways[i] = shape.out_of(q, 0.0015, { point => hide(b, point) })
+        }
+    }
+    m.skin(WOOL, 0, s)
+    for (joint, side) in [(7u32, -1.0f32), (8u32, 1.0f32)] {
+        m.skin(FACE, joint, wild_ear(side, b))
+        if b.spikes || b.horns { crown(mut m, side, b) }
+    }
+    let plain = m.faces.len().to_u32()
+    if fine {
+        let luck: u32 = 961
+        for i in 0..s.places.len() {
+            let r = Root { at: s.places[i], out: s.ways[i], joint: 0 }
+            if r.at.y < 0.14 || r.at.z < b.poll.z - 0.042 { continue }
+            nap(mut m, r, mut luck)
+            if r.at.y < at.y { nap(mut m, r, mut luck) }
+        }
+    }
+    plain
+}
+
+/// The pale saddle around the tail and the buff underparts turn to dark cinnamon on the breast and down the shins.
+fn buck_paint() -> shade.Piece {
+    shade.piece("buck_paint", [sheep_paint()], shade.Glsl"""
+        vec3 muzzle(vec3 p, vec3 tint, float close, inout vec3 m, inout float wet) {
+          vec3 q = (p - push[10].xyz) / push[10].w;
+          q.x = abs(q.x);
+          vec3 ivory = vec3(0.82, 0.705, 0.51);
+          float nap = noise(vec3(q.x * 715.0, (q.y - q.z * 0.81) * 817.0, q.z * 245.0)) - 0.5;
+          float stray = noise(q * 86.0) * 0.008 + nap * 0.006;
+          vec3 c = tint * mix(0.38, 0.77, smoothstep(-0.15, 0.01, q.y));
+          // A dark tear duct between the bridge and a pale cheek. Cream chin and a broad, blunt nose.
+          c = mix(c, ivory, smoothstep(-0.158, -0.179, q.z + stray - 0.10 * q.y));
+          c = mix(c, ivory, smoothstep(-0.132, -0.149, q.y + 0.14 * (-q.z - 0.12) + stray));
+          vec3 e = q - vec3(0.060, -0.050, -0.093);
+          c = mix(c, ivory, 0.63 * smoothstep(0.049, 0.021, length(e * vec3(0.72, 1.14, 0.94)) + stray));
+          float stripe = smoothstep(0.019, 0.003, abs(q.y - 0.77 * q.z - 0.019) + stray);
+          c *= 1.0 - 0.43 * stripe * smoothstep(0.024, 0.047, q.x);
+          float ear_ = smoothstep(0.074, 0.105, q.x) * smoothstep(0.0, 0.05, q.z);
+          c = mix(c, mix(tint * 0.44, ivory, smoothstep(0.15, 0.084, q.x)), ear_ * 0.85);
+          c *= 1.0 + 0.61 * close * nap;
+          m = normalize(m + vec3(nap, -nap, nap * 0.36) * 0.21 * close);
+          float pad = length((q - vec3(0.0, -0.132, -0.220)) * vec3(0.68, 0.91, 1.45));
+          c = mix(c, vec3(0.077, 0.046, 0.033) * (1.0 + nap * 0.35), smoothstep(0.029, 0.022, pad));
+          float nostril = length((q - vec3(0.027, -0.128, -0.213)) * vec3(0.60, 1.30, 0.83));
+          c = mix(c, vec3(0.006, 0.004, 0.004), smoothstep(0.013, 0.009, nostril));
+          c *= 1.0 - 0.89 * smoothstep(0.0028, 0.0007, abs(q.y + 0.157 + 0.12 * (q.z + 0.211))) * smoothstep(-0.191, -0.207, q.z);
+          // Horizontal pupil, amber iris in the shade of the top lid and a glint of sky.
+          float lid = length(vec2(e.y * 1.58, e.z)) + abs(e.y) * 0.23;
+          if (e.x > -0.005 && lid < 0.031) {
+            c *= 1.0 - 0.91 * smoothstep(0.031, 0.020, lid);
+            float blink = smoothstep(0.005, 0.010, abs(fract(own.w * (0.12 + 0.067 * own.x) + own.x * 11.0) - 0.5));
+            if (lid < 0.017 * blink) {
+              float pupil = length(vec2(e.y * 3.9, e.z));
+              c = mix(vec3(0.009, 0.005, 0.003), vec3(0.37, 0.185, 0.054), smoothstep(0.009, 0.012, pupil) * smoothstep(0.019, 0.014, lid));
+              c *= 1.0 - 0.75 * smoothstep(0.0, 0.008, e.y);
+              c += vec3(0.69, 0.77, 0.86) * smoothstep(0.0025, 0.0007, length(e.yz - vec2(0.0025, -0.006)));
+              wet = 1.0;
+            }
+          }
+          return c;
+        }
+        vec3 hide_(uint part, vec3 p, vec3 tint, float far, inout vec3 m, inout float wet) {
+          float close = 1.0 - smoothstep(3.0, 14.0, far);
+          if (part == uint($HORN)) {
+            float t = lock_.x, ring = t * (19.0 + 5.0 * t) + 0.11 * noise(p * 33.0);
+            float ridge = smoothstep(0.20, 0.01, abs(fract(ring) - 0.5));
+            float groove = noise(p * 160.0);
+            vec3 c = mix(vec3(0.18, 0.098, 0.044), vec3(0.56, 0.39, 0.21), smoothstep(0.0, 0.84, t));
+            m = normalize(m + vec3(0.06, -0.09, 0.14) * close * sin(ring * 6.283));
+            return c * (0.94 + close * (0.28 * (groove - 0.5) - 0.38 * ridge));
+          }
+          if (part == uint($FACE)) return muzzle(p, tint, close, m, wet);
+          float belly = push[11].y, back = push[11].z, rump = push[12].x;
+          // Guard hairs lie down the neck and back over the ribs. Shorter hairs on the legs point down.
+          float leg = 1.0 - smoothstep(0.34, 0.53, p.y);
+          float tuft = noise(p * 21.0 + own.x * 27.0);
+          float wave = noise(p * 7.0 + own.x * 13.0);
+          float slope = mix(0.84, 0.18, smoothstep(push[11].w, 0.14, p.z)) - 0.27 * smoothstep(back - 0.17, back, p.y);
+          vec3 comb = vec3(p.x, p.y + slope * p.z, p.z);
+          comb.yz += vec2(0.007, 0.011) * (tuft - 0.5);
+          comb.yz = mix(comb.yz, p.zy, leg);
+          float fine = close * (1.0 - smoothstep(0.0025, 0.013, length(fwidth(p))));
+          float strand = noise(comb * vec3(410.0, 620.0, 75.0)) - 0.5;
+          float coat = noise(comb * vec3(159.0, 197.0, 33.0)) - 0.5;
+          float broken = wave * 0.46 + tuft * 0.38 + (coat * 0.21 + strand * 0.12) * close;
+          float shed = smoothstep(0.51, 0.65, broken) * mix(0.35, 1.0, fine);
+          float tip = part == uint($LOCK) ? lock_.x : 0.0;
+          m = normalize(m + vec3(coat - strand, strand, -coat) * (fine * 0.36 + tip * 0.19));
+          vec3 c = tint * mix(0.57, 1.0, smoothstep(push[11].w - 0.12, 0.09, p.z));
+          c *= 1.0 - 0.38 * smoothstep(back - 0.146, back - 0.04, p.y + 0.079 * broken);
+          c = mix(c, vec3(0.69, 0.49, 0.31), 0.44 * shed * (1.0 - leg));
+          float edge = 0.094 * (broken - 0.41);
+          float flank = smoothstep(belly + 0.111, belly + 0.046, p.y - edge - 0.14 * p.z) * smoothstep(0.34, 0.17, abs(p.z));
+          float saddle_ = length(vec2((p.y - back + 0.20) * 0.89, (p.z - rump - 0.034) * 1.27));
+          float bib = smoothstep(0.235, 0.204, saddle_ + edge) * smoothstep(back - 0.03, back - 0.11, p.y);
+          float tail = smoothstep(rump - 0.01, rump + 0.025, p.z) * smoothstep(0.055, 0.036, abs(p.x));
+          float hock = (p.z > 0.0 ? 0.06 + 0.034 * smoothstep(0.12, 0.23, p.y) : -0.015);
+          float pale = smoothstep(0.006, 0.029, p.z - sign(p.z) * 0.62 * rump - hock + edge * 0.33) * smoothstep(0.22, 0.32, abs(p.z));
+          c *= 1.0 - leg * (0.57 - pale * 0.38);
+          c = mix(c, vec3(0.89, 0.753, 0.547), max(max(flank, bib * (1.0 - tail * 0.78)), pale * leg * 0.72));
+          c = mix(vec3(0.031, 0.023, 0.021), c, smoothstep(0.048, 0.061, p.y + edge * 0.2));
+          c *= 0.84 + 0.24 * tuft + 0.16 * wave + 0.72 * fine * strand + 0.43 * close * coat + 0.17 * tip;
+          vec3 q = (p - push[10].xyz) / push[10].w;
+          float face = smoothstep(0.023, -0.075, q.z) * smoothstep(-0.256, -0.181, q.y);
+          if (face > 0.0) c = mix(c, muzzle(p, tint, close, m, wet), face);
+          return c;
+        }
+        """)
+}

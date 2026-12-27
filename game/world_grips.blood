@@ -1,0 +1,181 @@
+// Thumbs in a step of the world: what they ask of the bike, how a tap begins a race, and the race that waits when both have let go.
+namespace world
+
+/// With AUTO: he has only two thumbs on glass.
+pub const THUMBS: u32 = 64
+/// Nobody helps his thumbs, to see how much the help does.
+const HELPLESS: u32 = 128
+
+/// A finger that goes no farther than this, in points, and lifts within so many steps, has tapped.
+const TAPS: f32 = 14.0
+const QUICKLY: u32 = 72
+/// Steps after the line before a tap asks for anything: thumbs are still on the grips then.
+const CALMS: u32 = 220
+/// With both thumbs off for so many steps the race waits, and goes on when both have been back for so many.
+const LETS_GO: u32 = 240
+const TAKES_UP: u32 = 48
+
+/// The race that waits.
+@derive(Copy)
+pub struct Halt {
+    pub on: bool = false
+    pub board: menu.Board = menu.blank()
+    priv start: bool = false
+    priv accept: bool = false
+    priv cancel: bool = false
+    /// Steps with both thumbs off, and, while it waits, with both on.
+    priv off: u32 = 0
+    priv back: u32 = 0
+}
+
+/// Speed help is on, whatever was chosen, for tests.
+pub const HELPED: u32 = 4096
+/// With AUTO: he has never ridden, holds the gas and presses toward the middle, always late.
+pub const CRUDE: u32 = 2048
+
+fn skill_of(flags: u32) -> ride.Skill { if flags & CLUMSY != 0 { ride.CLUMSY } else if flags & (KEYS | THUMBS) != 0 { ride.KEYS } else { ride.GOOD } }
+
+/// Both thumbs, whoever they belong to, at rest before a race.
+fn thumbs_begin(mut w: World) {
+    w.grips.rest()
+    w.halt = released(w.hands)
+    w.guide = ride.Rider.new(ride.GUIDE, 0.0, 1)
+    w.player = grips.player(w.seed, if w.flags & CLUMSY != 0 { grips.SHAKY } else { grips.CALM })
+}
+
+/// What any hands ask for, with the help there is while riding.
+fn aided(mut w: World, asked: hands.Meaning) -> hands.Meaning {
+    if !(w.race.phase is .Riding) || w.flags & HELPLESS != 0 { return asked }
+    w.guide.helps(w.land[0].trail, w.ride, asked, w.near.along, w.near.side, w.set.helps || w.flags & HELPED != 0)
+}
+
+/// What thumbs ask for in this step. `ideal` is what a rider made of rules wants. Nobody comes here who holds keys or a controller.
+fn thumbs_ask(mut w: World, ideal: hands.Meaning) -> hands.Meaning {
+    let rides = w.race.phase is .Riding
+    if w.flags & THUMBS != 0 && (rides || w.race.phase is .Counting) { w.player.press(mut w.hands.touch, ideal, w.grips) }
+    let m = w.grips.step(w.hands.touch, w.pose.speed, rides && w.near.along > 6.0)
+    m.start = begins(mut w)
+    w.halt.off = if rides && w.grips.many() == 0 && w.pose.phase is .Riding { w.halt.off + 1 } else { 0 }
+    if w.halt.off >= LETS_GO { wait_for_thumbs(mut w) }
+    m
+}
+
+/// Whether a tap asks for a race. After one it can also lead back to the bike on its stand.
+fn begins(mut w: World) -> bool {
+    match w.race.phase {
+        // Where there is a choice, a tap may also mean the other trail.
+        .Waiting => !chooses(w) && tap(w).is_some(),
+        .Done => {
+            if w.race.clock < CALMS { return false }
+            let .Some(y) = tap(w) else { return false }
+            if !grips.on_line(w.hands.touch, y, across(w), grips.leaves_done(across(w), w.hands.touch)) { return true }
+            park(mut w)
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Where a finger has just tapped: how far down, in points.
+fn tap(w: World) -> Option<f32> {
+    for f in w.hands.touch.all { if f.id >= 0.0 && !f.down && f.gone() < TAPS && f.age < QUICKLY { return .Some(f.y) } }
+    .None
+}
+
+/// The race waits from here on: both thumbs have let go, or the page has gone out of sight.
+pub fn wait_for_thumbs(mut w: World) {
+    if !w.hands.glass || w.halt.on || w.flags & AUTO != 0 { return }
+    if !(w.race.phase is .Riding || w.race.phase is .Counting) { return }
+    w.wipe.clear()
+    w.halt = Halt { on: true, board: menu.open(mut w.hands, .Glass) }
+}
+
+/// A button held through the change cannot start another race, slide or put the bike back.
+fn released(raw: stage.Raw) -> Halt {
+    Halt { start: raw.pad[stage.PAD_START] > 0.5, accept: raw.pad[stage.PAD_A] > 0.5, cancel: raw.pad[stage.PAD_B] > 0.5 }
+}
+
+fn riding(mut w: World) -> hands.Meaning {
+    let pad = w.hands.pad
+    w.halt.accept = w.halt.accept && pad[stage.PAD_A] > 0.5
+    w.halt.cancel = w.halt.cancel && pad[stage.PAD_B] > 0.5
+    if w.halt.accept { w.hands.pad[stage.PAD_A] = 0.0 }
+    if w.halt.cancel { w.hands.pad[stage.PAD_B] = 0.0 }
+    if w.halt.start { w.hands.pad[stage.PAD_START] = 0.0 }
+    let mine = w.grip.step(mut w.hands)
+    w.hands.pad = pad
+    mine
+}
+
+/// One thumb points at a plate. Both on the grips mean only one thing.
+fn pointing(w: World) -> Option<menu.Point> {
+    let f = w.hands.touch
+    if w.grips.many() > 1 { return .None }
+    for a in f.all {
+        if a.id < 0.0 || a.gone() >= TAPS || a.age >= QUICKLY { continue }
+        return .Some(menu.Point { x: a.x / f.high, y: 1.0 - a.y / f.high, take: !a.down })
+    }
+    .None
+}
+
+/// A step of the board takes the place of a step of the race, including the one that opens it.
+fn halted(mut w: World) -> bool {
+    let start = w.hands.pad[stage.PAD_START] > 0.5
+    if !w.halt.on {
+        if !(w.race.phase is .Riding || w.race.phase is .Counting) {
+            w.halt.start = w.halt.start && start
+            return false
+        }
+        let pressed = start && !w.halt.start
+        w.halt.start = start
+        if !w.hands.pressed(stage.ESCAPE) && !pressed { return false }
+        w.halt.on = true
+        w.halt.board = menu.open(mut w.hands, if pressed { .Pad } else { .Keys })
+        return true
+    }
+    let touch: Option<menu.Point> = .None
+    if w.hands.glass {
+        let _ = w.grips.step(w.hands.touch, w.pose.speed, false)
+        w.halt.back = if w.grips.many() == 2 { w.halt.back + 1 } else { 0 }
+        touch = pointing(w)
+    }
+    let (a, before) = (across(w), w.set)
+    let pressed = start && !w.halt.start
+    w.halt.start = start
+    let row = w.halt.board.step(mut w.hands, mut w.set, a, pressed, touch)
+    w.settles = w.settles || before != w.set
+    w.hands.touch.passed()
+    if w.halt.back >= TAKES_UP { row = .Some(.Resume) }
+    if row is .Some(action) {
+        match action {
+            .Quit => park(mut w),
+            .Restart => count(mut w),
+            _ => w.halt = released(w.hands),
+        }
+    }
+    true
+}
+
+/// The bike back on its stand, as before the first race.
+fn park(mut w: World) {
+    begin(mut w)
+    w.race.wait()
+    w.hands.forget()
+    settle(mut w)
+    stand_by(mut w)
+    circle(mut w)
+}
+
+/// Who holds the bars, for the words on the picture.
+fn holds(w: World) -> title.Holds { if w.hands.glass { .Glass } else if w.hands.has_pad { .Pad } else { .Keys } }
+
+/// What thumbs keep clear at the edges.
+fn kept_clear(w: World) -> [f32; 4] { if w.hands.glass { grips.kept(w.hands.touch) } else { [0.0; 4] } }
+
+/// What is written for thumbs, after everything else.
+fn write_for_thumbs(mut w: World) {
+    if !w.hands.glass { return }
+    let a = across(w)
+    grips.tell(mut w.ink, a, w.hands.touch, w.grips, w.race)
+    if w.race.phase is .Done { grips.after(mut w.ink, a, w.hands.touch, w.race.clock) }
+}

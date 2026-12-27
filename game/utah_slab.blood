@@ -1,0 +1,41 @@
+namespace utah
+
+/// Where the slab meets the trail. The west side falls away just beside a wheel. In the sheep crossing it steps down onto a shelf instead.
+pub fn shoulder(t: trail.Trail, near: trail.Near, out: f32, y: f32, away: f32) -> f32 {
+    let s = near.along
+    let d = out.max(0.0)
+    let cut = grain.step(828.0, 856.0, s)
+    let on = grain.step(t.mark(22), t.mark(24), s) * (1.0 - grain.step(t.mark(71), t.mark(74), s))
+    let ledge = 1.0 - grain.step(22.0, 65.0, (s - t.mark(FLOCK)).abs())
+    let bank = 0.44 + 0.19 * grain.at(s / 21.0, 0.5, 151)
+    let bowl = grain.step(-0.15, 0.92, (s / 44.0 + 0.9).sin()) * on
+    let close = 1.0 - grain.step(0.0, 0.72, (s / 29.0 - 0.45).cos())
+    let nose = on * close * (1.0 - bowl) * (1.0 - ledge)
+    let width = 0.8 + 9.0 * ledge + 10.0 * bowl - 0.8 * nose
+    let west = -0.33 * d - (2.9 + 12.0 * nose) * (d - width).max(0.0) - 0.85 * ledge * grain.step(0.0, 3.0, d)
+    let bluff = grain.step(0.02, 0.96, (s / 32.0 + 0.9).cos()) * (1.0 - ledge)
+    let east = d * (bank + 0.29 * ledge) + 1.5 * grain.step(1.0, 5.0, d) * grain.at(s / 8.0, d / 6.0, 152)
+        + bluff * (14.0 * grain.step(1.7, 4.1, d) + 5.0 * grain.step(5.5, 9.2, d))
+    let side = if near.side < 0.0 { west } else { grain.mix(west, east, on) }
+    let wall = side
+    if s > 828.0 && s < 1350.0 && d > 0.22 {
+        // A shelf on each side under the arch. The west one breaks off at the crown of the jump.
+        let root = grain.step(828.0, 866.0, s) * (1.0 - grain.step(909.0, 938.0, s))
+        let layer = d + 0.56 * grain.at(s / 4.2, d / 3.7, 744)
+        let step = grain.step(1.0, 1.5, layer) + 1.6 * grain.step(2.4, 2.8, layer) + 2.3 * grain.step(5.1, 5.9, layer)
+        let grainy = grain.at(s / 1.7, d / 0.83, 745) * 0.21 + grain.at(s / 7.3, d / 3.4, 746) * 0.50
+        let beds = if near.side < 0.0 { -0.37 * step + grainy } else { 0.46 * step + grainy }
+        let foot = 0.16 * d + 0.45 * step + grainy - 0.33
+        let sculpt = grain.mix(side + beds, foot, root)
+        wall = grain.mix(side, sculpt, grain.step(0.22, 1.33, d) * (1.0 - grain.step(1310.0, 1350.0, s)))
+    }
+    // A broad bank at the feet of the fins, with windows over the valley.
+    let notch = grain.step(642.0, 664.0, s) * (1.0 - grain.step(775.0, 808.0, s))
+    let slot = if near.side < 0.0 { window(s) } else { 0.17 * notch }
+    // Give the landing beyond the arch a flat shoulder before the drop.
+    let apron = grain.step(919.0, 947.0, s) * (1.0 - grain.step(983.0, 1015.0, s))
+    if near.side < 0.0 { wall = grain.mix(wall, -0.11 * d, apron * (1.0 - grain.step(2.4, 5.2, d))) }
+    let rock = y + grain.mix(d * (bank - slot * 4.0), wall, cut)
+    let far = if near.side < 0.0 { away.min(rock) } else { grain.mix(away, away.min(rock), notch) }
+    grain.mix(rock, far, grain.step(18.0, 37.0, d))
+}

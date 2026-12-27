@@ -1,0 +1,157 @@
+// What the ride itself sounds like: wind, tires on each kind of ground, stones, landings and falls.
+namespace ears
+
+struct Road {
+    luck: tone.Luck
+    // Wind, for each ear its own.
+    gust: tone.Ease
+    gusts: f32
+    wind: tone.Ease
+    want_wind: f32
+    low_left: tone.Band
+    low_right: tone.Band
+    high_left: tone.Band
+    high_right: tone.Band
+    // Tires. A steady roll, single stones, and the tearing of a slide.
+    roll: tone.Soft
+    want_roll: f32
+    body: tone.Band
+    hiss: tone.Soft
+    hissing: f32
+    stone: tone.Band
+    often: f32
+    tear: tone.Soft
+    want_tear: f32
+    ragged: tone.Soft
+    scrape: tone.Band
+    // Stones against the engine.
+    ping: tone.Ring
+    pong: tone.Ring
+    pings: f32
+    // Weight coming down.
+    blow: f32
+    sink: f32
+    at: f32
+    dust: tone.Soft
+    fork: tone.Soft
+    want_fork: f32
+    oil: tone.Band
+    rattle: tone.Ring
+    // A fall: how many knocks are still to come, and when.
+    knocks: u32
+    next: f32
+    hard: f32
+    shell: tone.Ring
+    tick: f32
+}
+
+fn road(rate: f32, seed: u32) -> Road {
+    let still = tone.glide(0.05, rate, 0.0)
+    Road {
+        luck: tone.luck(seed + 5000), gust: tone.ease(0.5, rate, 1.0), gusts: 1.0, wind: tone.ease(0.25, rate, 0.0), want_wind: 0.0,
+        low_left: tone.band(210.0, 0.7, rate), low_right: tone.band(230.0, 0.7, rate), high_left: tone.band(700.0, 0.6, rate), high_right: tone.band(760.0, 0.6, rate),
+        roll: still, want_roll: 0.0, body: tone.band(190.0, 0.8, rate), hiss: tone.soft(3000.0, rate), hissing: 0.0, stone: tone.band(1500.0, 1.8, rate), often: 0.0,
+        tear: tone.glide(0.03, rate, 0.0), want_tear: 0.0, ragged: tone.soft(38.0, rate), scrape: tone.band(800.0, 0.8, rate),
+        ping: tone.ring(3270.0, 0.07, rate), pong: tone.ring(5110.0, 0.05, rate), pings: 0.0,
+        blow: 0.0, sink: 1.0 - tone.reach(0.085, rate), at: 0.0, dust: tone.soft(340.0, rate), fork: still, want_fork: 0.0, oil: tone.band(420.0, 1.2, rate),
+        rattle: tone.ring(870.0, 0.06, rate), knocks: 0, next: 0.0, hard: 0.0, shell: tone.ring(1610.0, 0.11, rate), tick: 1.0 / rate
+    }
+}
+
+fn Road.land(mut r: Road, force: f32) {
+    r.blow = std.f32.max(r.blow, tone.within(force, 0.0, 1.0))
+    r.at = 0.0
+}
+
+fn Road.crash(mut r: Road, force: f32, rate: f32) {
+    r.hard = tone.within(force, 0.2, 1.0)
+    r.knocks = 5 + (r.hard * 6.0).to_u32()
+    r.next = 0.02 * rate
+    r.land(r.hard)
+}
+
+fn Road.look(mut r: Road, told: [f32], rate: f32) {
+    let speed = tone.within(told[SPEED], 0.0, 70.0)
+    let fast = speed / 28.0
+    if r.luck.some() < 0.004 { r.gusts = 0.65 + 0.7 * r.luck.some() }
+    r.want_wind = fast * fast * 0.19 + 0.049 * tone.within(told[WIND], 0.0, 1.0)
+    let high = 420.0 + 620.0 * std.f32.min(fast, 1.6)
+    r.high_left.tune(high, 0.6, rate)
+    r.high_right.tune(high * 1.08, 0.6, rate)
+
+    let down = if told[AIR] > 0.5 { 0.0 } else { 1.0 }
+    let kind = told[GROUND].to_u32()
+    // How loud it rolls, where that lies, how much it hisses, and how many stones a meter it moves.
+    let (loud, low, hissing, stones) = match kind { 1 | 4 => (0.05f32, 150.0f32, 0.20f32, 1.0f32), 2 => (0.11f32, 260.0f32, 0.12f32, 26.0f32), 3 => (0.09f32, 330.0f32, 0.03f32, 3.0f32), _ => (0.10f32, 180.0f32, 0.07f32, 6.0f32) }
+    r.want_roll = down * loud * std.f32.min(speed / 16.0, 1.6)
+    r.hissing = hissing
+    r.body.tune(low, 0.8, rate)
+    let slip = std.f32.abs(told[SLIDE]) + tone.within(told[SPIN], 0.0, 1.0) * 9.0
+    r.often = down * (stones * (speed + slip * 1.5) + slip * 9.0) / rate
+    r.want_tear = down * std.f32.min(slip / 9.0, 1.3) * (if kind == ground.GRASS || kind == ground.WORN { 0.12 } else { 0.22 })
+    let (pitch, narrow) = match kind { 1 | 4 => (620.0f32, 0.7f32), 2 => (1250.0f32, 0.7f32), 3 => (980.0f32, 2.2f32), _ => (760.0f32, 0.8f32) }
+    r.scrape.tune(pitch * (1.0 + 0.04 * std.f32.min(slip, 12.0)), narrow, rate)
+    r.pings = down * (if kind == ground.GRAVEL { 1.0 } else if kind == ground.DIRT { 0.25 } else { 0.0 }) * std.f32.min(speed * 0.10 + told[SPIN] * 5.0, 7.0) / rate
+    r.want_fork = std.f32.min(std.f32.abs(told[FORK]), 4.0) * 0.05
+}
+
+fn Road.sample(mut r: Road) -> Both {
+    let a = r.luck.hiss()
+    let b = r.luck.hiss()
+    let wind = r.wind.to(r.want_wind) * r.gust.to(r.gusts)
+    let left = (r.low_left.low(a) * 0.9 + r.high_left.middle(a) * 0.42) * wind
+    let right = (r.low_right.low(b) * 0.9 + r.high_right.middle(b) * 0.42) * wind
+
+    let roll = r.roll.low(r.want_roll)
+    let grain: f32 = 0.0
+    if r.luck.some() < r.often {
+        let size = r.luck.some()
+        grain = size * size * size * 6.0
+    }
+    // A slide tears unevenly, never as one smooth noise.
+    let rough = std.f32.abs(r.ragged.low(b)) * 26.0
+    let tear = r.tear.low(r.want_tear) * std.f32.min(0.25 + rough, 1.6)
+    let tires = r.body.middle(a) * 2.6 * roll + r.hiss.high(a) * roll * r.hissing + r.stone.middle(grain * r.luck.hiss()) * (roll * 1.6 + tear * 0.7) + r.scrape.middle(b) * tear
+    let hit: f32 = 0.0
+    if r.luck.some() < r.pings { hit = 0.06 * r.luck.some() }
+    let metal = r.ping.strike(hit) + r.pong.strike(hit * r.luck.some())
+
+    let fall = r.falls()
+    let fork = r.fork.low(r.want_fork)
+    let weight = r.lands(a) + r.oil.middle(b) * fork * 0.5
+    let middle = tires + metal + weight + fall
+    Both { left: left + middle, right: right + middle * 0.96, send: (weight + fall) * 0.8 }
+}
+
+/// The thud of the bike coming down: a low push that sinks, dirt, and everything loose jumping once.
+@inline
+fn Road.lands(mut r: Road, hiss: f32) -> f32 {
+    if r.blow < 0.0001 { return r.rattle.strike(0.0) * 0.4 }
+    let first = r.at == 0.0
+    r.at += r.tick
+    r.blow *= r.sink
+    // From 88 down to 46 hertz, by the turns it has made.
+    let turns = 46.0 * r.at + 2.1 * (1.0 - 1.0 / (1.0 + 20.0 * r.at))
+    let low = tone.sine(turns) * r.blow * 0.85
+    let dirt = r.dust.low(hiss) * r.blow * 2.2
+    low + dirt + r.rattle.strike(if first { r.blow * 0.5 } else { hiss * r.blow * 0.05 }) * 0.4
+}
+
+/// Metal, plastic and dirt, one knock after another, each a little softer.
+@inline
+fn Road.falls(mut r: Road) -> f32 {
+    let hit: f32 = 0.0
+    if r.knocks > 0 {
+        r.next -= 1.0
+        if r.next <= 0.0 {
+            r.knocks -= 1
+            hit = r.hard * (0.35 + 0.5 * r.luck.some())
+            r.blow = std.f32.max(r.blow, hit * 0.6)
+            r.at = r.tick
+            r.hard *= 0.86
+            r.want_tear = 0.35 * r.hard
+            r.next = (0.045 + 0.16 * r.luck.some()) / r.tick
+        }
+    }
+    r.shell.strike(hit) * 0.35
+}

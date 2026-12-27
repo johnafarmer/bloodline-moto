@@ -1,0 +1,127 @@
+// Tests marked `native` need the whole mountain.
+namespace race
+
+test "three, two, one, and then everybody is let go exactly once" {
+    let r = new()
+    assert !r.tick()
+    r.count()
+    let called: [u32; 4] = [0; 4]
+    let steps: u32 = 0
+    while steps < 1000 {
+        called[r.count_left().to_u64()] += 1
+        steps += 1
+        if r.tick() { break }
+    }
+    assert steps == 3 * BEAT && called[3] == BEAT && called[2] == BEAT && called[1] == BEAT
+    assert r.phase is .Riding && !r.tick()
+}
+
+const NOWHERE: ride.Place = ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 9.0 }
+
+/// Goes down the trail at an even speed without a bike, and answers the race after it.
+fn glide(mut r: Race, l: land.Land, speed: f32) {
+    let pose = ride.Ride.new(l, NOWHERE, 1).pose()
+    r.count()
+    while !r.tick() {}
+    while r.phase is .Riding { r.follow(l, rivals.none(), pose, r.time.to_f32() * STEP * speed, false) }
+}
+
+const STEP: f32 = ride.STEP
+
+@tag("native")
+test "time, splits, best and ghost of three runs, and what is kept of them" {
+    let l = works.make(dolomites.all())
+    let r = new()
+    r.on(l)
+    glide(mut r, l, 20.0)
+    let first = r.time
+    assert r.record && r.keep && r.before == 0 && !r.has_split && r.place == 1
+    assert std.f32.abs(first.to_f32() * STEP - l.trail.length() / 20.0) < 0.1
+    r.keep = false
+    glide(mut r, l, 18.0)
+    assert !r.record && !r.keep && r.split > 0 && r.best.time == first && r.time > first
+    glide(mut r, l, 22.0)
+    assert r.record && r.keep && r.split < 0 && r.before == first && r.best.time == r.time
+    let bytes = std.bytes.Bytes.new()
+    r.pack(mut bytes)
+    let tomorrow = new()
+    tomorrow.on(l)
+    tomorrow.remember(bytes.view_of())
+    assert tomorrow.best.time == r.time && tomorrow.best.at(600.0).is_some()
+}
+
+/// Writes a true sum under what was changed.
+fn signed(mut b: Vec<u8>) {
+    let h = ghost.sum(b[0..b.len() - 4])
+    for i in 0..4u64 { b[b.len() - 4 + i] = (h >> (i.to_u32() * 8) & 255).to_u8() }
+}
+
+/// Opens a visit with these bytes, writes the best time down, and rides ten seconds beside the ghost and through every gate. Answers whether there was a best run.
+fn visit(mut r: Race, l: land.Land, pose: ride.Pose, b: [u8]) -> bool {
+    let shown = type.EMPTY
+    ink.clock(mut shown, ghost.time_of(b))
+    r.remember(b)
+    let had = r.best.time > 0
+    // A true run may still be from another trail.
+    assert had == r.best.whole() && (!had || ghost.time_of(b) == r.best.time)
+    r.count()
+    while !r.tick() {}
+    for i in 0..1200u32 {
+        if !(r.phase is .Riding) { break }
+        if r.best.at(i.to_f32()) is .Some(s) { assert std.f32.is_finite(s.at.x + s.at.y + s.at.z + s.speed + s.rolled + s.turn.w) }
+        r.follow(l, rivals.none(), pose, i.to_f32() * 0.32, false)
+    }
+    if r.has_split { ink.seconds(mut shown, r.split) }
+    had
+}
+
+@tag("native")
+test "a kept run with any byte turned, or any two, is a run or nothing, and never stops the game" {
+    let l = works.make(place.of(.Slope))
+    let (r, bike, pilot) = (new(), ride.Ride.new(l, ride.Place { x: 0.0, z: 0.0, heading: 0.0, speed: 0.0 }, 7), ride.Rider.new(ride.GOOD, 0.0, 7))
+    r.on(l)
+    r.count()
+    while !r.tick() {}
+    while r.phase is .Riding && r.time < 7200 {
+        let hands = pilot.step(l.trail, bike)
+        bike.step(l, hands)
+        r.follow(l, rivals.none(), bike.pose(), pilot.along, false)
+    }
+    assert r.record
+    let bytes = std.bytes.Bytes.new()
+    r.pack(mut bytes)
+    let kept = std.bytes.Bytes.into_vec(move bytes)
+    let (pose, again) = (bike.pose(), new())
+    again.on(l)
+    assert visit(mut again, l, pose, kept) && ghost.time_of(kept) == r.time
+    let luck: u32 = 1
+    let (still, gone): (u32, u32) = (0, 0)
+    for i in 0..kept.len() + 4000 {
+        let b = kept.clone()
+        let first = if i < kept.len() { i } else { (parts.next(mut luck) * (kept.len() - 4).to_f32()).to_u64() }
+        b[first] = b[first] ^ (if i % 3 == 0 { 255u8 } else if i % 3 == 1 { 128 } else { 1 })
+        if i >= kept.len() {
+            // Half of the pairs lie in the head, where a byte says most.
+            let second = (parts.next(mut luck) * (if i % 2 == 0 { 49.0 } else { (kept.len() - 4).to_f32() })).to_u64()
+            b[second] = b[second] ^ (parts.next(mut luck) * 256.0).to_u8()
+        }
+        signed(mut b)
+        if visit(mut again, l, pose, b) { still += 1 } else { gone += 1 }
+    }
+    assert still > 1000 && gone > 1000
+}
+
+test "somebody is passed on the card as you draw level, and two side by side do not make it flutter" {
+    let r = new()
+    r.count()
+    // At 2 m a second you come from behind: the card begins to turn a little before you are level.
+    let lead: f32 = -3.0
+    while !r.passes(0, lead, 2.0) { lead += 2.0 * STEP }
+    assert lead < 0.0 && lead > -0.3
+    // Now he and you are level, a hand ahead and a hand behind.
+    for i in 0..FRESH - 1 { assert r.passes(0, if i % 10 < 5 { 0.2 } else { -0.2 }, 0.0) }
+    // He goes by for good.
+    assert !r.passes(0, -0.9, -1.0)
+    // Somebody who is home already is never passed.
+    assert !r.passes(1, -1000.0, 30.0)
+}

@@ -1,0 +1,75 @@
+// The clear lines on the bike as its rider sees them. Two leave the tank: one goes up over the bars and down the fork, the other round over the shoulder of the tank and down to the engine.
+namespace bike
+
+/// Lines of blood, after what bike_timer is made of.
+pub const VEIN: u32 = 16
+/// Half as thick as a line is, wall and all.
+const THICK: f32 = 0.0072
+/// How many places a line is bent through between two of its points, and how many sides it has.
+const BENDS: u64 = 9
+const SIDES: u32 = 14
+
+/// Over the bars. It passes between the card and the gauge, and nothing of the way ahead lies behind it.
+const OVER: [space.V3; 8] = [
+    space.V3 { x: -0.072, y: -0.011, z: 0.065 }, space.V3 { x: -0.078, y: 0.012, z: 0.057 }, space.V3 { x: -0.085, y: 0.039, z: 0.030 }, space.V3 { x: -0.080, y: 0.049, z: -0.008 },
+    space.V3 { x: -0.068, y: 0.034, z: -0.045 }, space.V3 { x: -0.058, y: 0.000, z: -0.070 }, space.V3 { x: -0.056, y: -0.070, z: -0.078 }, space.V3 { x: -0.060, y: -0.200, z: -0.100 },
+]
+
+/// On the flat of the tank, so far to the right and so far up from the middle of the window, and lying on it.
+fn on_tank(x: f32, up: f32, over: f32) -> space.V3 { bike_body.WINDOW.along(space.RIGHT, x).along(bike_body.WINDOW_UP, up).along(bike_body.WINDOW_WAY, over) }
+
+/// Under the window and over the shoulder of the tank. After the first two places it lies on the paint, whatever shape that has there.
+fn round() -> [space.V3; 7] {
+    let all: [space.V3; 7] = [on_tank(-0.052, -0.048, 0.004), on_tank(-0.051, -0.061, 0.010), on_tank(-0.020, -0.073, 0.008), on_tank(0.034, -0.075, 0.008), on_tank(0.084, -0.069, 0.0), on_tank(0.122, -0.068, -0.030), on_tank(0.150, -0.070, -0.085)]
+    for i in 2..7 {
+        for _ in 0..12 {
+            let n = shape.out_of(all[i], 0.002, { p => bike_body.tank(p) })
+            all[i] = all[i].along(n, THICK + 0.0004 - bike_body.tank(all[i]))
+        }
+    }
+    all
+}
+
+/// The light that falls through the line on the tank needs to know where that is.
+pub fn shadow() -> Vec<space.V3> { shape.line(round(), 2) }
+
+/// Lays one line, and a bright collar around its beginning. `moves` says how much each place goes along with the bars.
+fn vein(mut m: Mesh, through: [space.V3], tank: bool, moves: space.V3 -> f32 from { moves }) {
+    let path = shape.line(through, BENDS)
+    let s = shape.Skin.new()
+    shape.tube(mut s, path, THICK, THICK, SIDES)
+    let distance = Vec.with_capacity<f32>(path.len())
+    distance.push(0.0)
+    for i in 1..path.len() { distance.push(distance[i - 1] + path[i].minus(path[i - 1]).long()) }
+    add(mut m, s, { p =>
+        // How far along this is, for what flows in it.
+        let (best, at): (f32, u64) = (10.0, 0)
+        for i in 0..path.len() {
+            let d = path[i].minus(p).long()
+            if d < best {
+                best = d
+                at = i
+            }
+        }
+        // The last byte says how freely the hose on the tank can swell. It stays pinned in the two collars.
+        let a = distance[at]
+        let pin = distance[3 * BENDS]
+        let free = std.f32.smoothstep(0.010, 0.048, a) * std.f32.smoothstep(0.006, 0.046, std.f32.abs(a - pin)) * (1.0 - std.f32.smoothstep(pin + 0.055, pin + 0.115, a))
+        let swells = if tank { (free * 255.0).to_u32() } else { 0u32 }
+        VEIN | (std.f32.clamp(moves(p), 0.0, 1.0) * 255.0).to_u32() << 8 | (a * 500.0).to_u32() << 16 | swells << 24
+    })
+    let way = path[2].minus(path[0]).unit()
+    let k = shape.Skin.new()
+    shape.turned(mut k, path[0].along(way, -0.004), way, [[0.0, 0.0], [0.0, 0.0085], [0.002, 0.0098], [0.007, 0.0098], [0.009, 0.0084], [0.013, 0.0084], [0.015, 0.0070], [0.015, 0.0]], 18)
+    // A saddle clip on the paint, and one round the crossbar pad.
+    let at = 3 * BENDS
+    let axis = path[at + 1].minus(path[at - 1]).unit()
+    shape.turned(mut k, path[at], axis, [[-0.005, THICK], [-0.004, 0.0092], [0.004, 0.0092], [0.005, THICK]], SIDES)
+    add(mut m, k, { p => bike_saddle.SILVER | (std.f32.clamp(moves(p), 0.0, 1.0) * 255.0).to_u32() << 8 })
+}
+
+fn veins(mut m: Mesh) {
+    // What goes over the bars is held by the tank at one end and by the bars from their near side on.
+    vein(mut m, OVER, false, { p => std.f32.smoothstep(0.070, 0.025, p.z) })
+    vein(mut m, round(), true, { _ => 0.0 })
+}

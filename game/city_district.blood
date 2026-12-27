@@ -1,0 +1,292 @@
+// Districts: square pieces of city, 64 meters across, and a few great ones of 128, made from rules. On the ground of a district x goes along the beam, y goes out of
+// it, and z goes across, which is down on a side. This file has the ones for the top of a beam and for its edges.
+namespace city_district
+
+pub const SIZE: f32 = 64.0
+const HALF: f32 = 32.0
+
+// Which numbers the districts have.
+pub const TOPS: u32 = 0
+pub const SIDES: u32 = 8
+pub const UNDERS: u32 = SIDES + city_walls.MANY
+/// One of its kind: the tower at the end of the first beam.
+pub const LOOKOUT: u32 = UNDERS + city_under.MANY
+/// The great districts occupy two squares each way.
+pub const GREAT: u32 = LOOKOUT + 1
+pub const GREAT_TOP: u32 = GREAT + city_walls.GREAT
+pub const GREAT_UNDER: u32 = GREAT_TOP + 1
+/// What closes an edge: two for the top, two for the underside and around the curves, and one for a corner. The long way of an edge is z.
+pub const EDGES: u32 = GREAT_UNDER + 1
+pub const CORNICE: u32 = EDGES
+pub const KEEL: u32 = EDGES + 2
+pub const CORNER: u32 = EDGES + 4
+/// Follows the great curves.
+pub const RIB: u32 = EDGES + 5
+/// On the promenade, the cathedral, the lone bell tower and three heights of terrace.
+pub const BELLS: u32 = EDGES + 6
+pub const TOWER: u32 = BELLS + 1
+pub const STEPS: u32 = BELLS + 2
+pub const HAUNCH: u32 = STEPS + 3
+pub const KINDS: u32 = HAUNCH + city_plan.PIECES
+
+const UP: city_build.Spot = city_build.Spot { at: space.ZERO, side: space.RIGHT, up: space.UP, front: space.V3 { x: 0.0, y: 0.0, z: 1.0 } }
+
+/// Half of what a district covers, in meters.
+pub fn half(kind: u32) -> f32 { if kind >= GREAT && kind < EDGES { SIZE } else { HALF } }
+
+pub fn make(kind: u32, plain: u32) -> city_build.Shape {
+    let s = city_build.Shape.new(plain)
+    let luck: u32 = kind * 7919 + 13
+    if kind >= HAUNCH {
+        city_under.haunch(mut s, kind - HAUNCH, mut luck)
+        return s
+    }
+    if kind < SIDES { top(mut s, kind, mut luck) } else if kind < UNDERS { city_walls.make(mut s, kind - SIDES, mut luck) } else if kind < LOOKOUT { city_under.make(mut s, kind - UNDERS, mut luck) } else if kind == LOOKOUT { lookout(mut s, mut luck) } else if kind < GREAT_TOP { city_walls.great(mut s, kind - GREAT, mut luck) } else {
+        match kind - GREAT_TOP {
+            0 => duomo(mut s, mut luck),
+            1 => city_under.great(mut s, mut luck),
+            4 => city_under.keel(mut s, 0, mut luck),
+            5 => city_under.keel(mut s, 1, mut luck),
+            6 => corner(mut s, mut luck),
+            7 => rib(mut s, mut luck),
+            _ => cornice(mut s, kind, mut luck),
+        }
+    }
+    s
+}
+
+@inline
+pub fn roll(mut luck: u32, from: f32, to: f32) -> f32 { from + (to - from) * parts.next(mut luck) }
+
+fn stuff(kind: u32, luck: u32, low: f32, high: f32) -> city_build.Stuff { city_build.Stuff { kind, luck, low, high } }
+
+fn top(mut s: city_build.Shape, kind: u32, mut luck: u32) {
+    s.lid(UP, HALF, HALF, 0.0, stuff(if kind > 1 && kind < 6 { city_build.LEAF } else { city_build.STREET }, 40, 0.5, 0.5))
+    match kind {
+        0 => {
+            // The square with the church.
+            s.church(UP.moved(-6.0, 0.0, -4.0), 15.0, 2, 1.0)
+            ring(mut s, HALF, mut luck)
+        },
+        5 => {
+            // A park with a pavilion.
+            s.grove(UP, 30.0, 30.0, 46, 4.4, mut luck, 1.0)
+            s.lid(UP, 11.0, 8.0, 0.4, stuff(city_build.VINE, 0, 1.0, 1.0))
+            s.dome(UP.moved(3.0, 0.0, 0.0), 4.2, 4, 1.0)
+        },
+        6 => {
+            split(mut s, UP, HALF - 1.6, 0, 0.10, mut luck)
+            s.tower(UP.moved(-11.0, 0.0, 8.0), 4.0, 39.0, 6, 0.4, 1.0)
+            s.tower(UP.moved(8.0, 0.0, -6.0), 3.2, 24.0, 5, 0.4, 1.0)
+        },
+        7 => {
+            // An avenue under two rows of trees, between the longest houses in town.
+            for n in [-1.0f32, 1.0f32] {
+                for i in 0..7 { s.tree(UP.moved((i.to_f32() - 3.0) * 9.1, 0.0, n * 5.0), 3.6, 1 + i.to_u32() * 3, 0.9) }
+                let way = if n > 0.0 { UP } else { UP.quarter().quarter() }
+                row(mut s, way.moved(0.0, 0.0, -14.5), 31.0, 5.5, 14.0, 24.0, 0.04, mut luck, 1.0, 0.75)
+                row(mut s, way.moved(0.0, 0.0, -26.5), 31.0, 4.0, 8.0, 14.0, 0.25, mut luck, 1.0, 0.78)
+            }
+        },
+        _ => split(mut s, UP, HALF - 1.6, 0, [0.0f32, 0.26f32, 0.40f32, 0.54f32, 0.78f32][kind.to_u64()], mut luck),
+    }
+}
+
+/// Houses around the edge, with the middle left open.
+fn ring(mut s: city_build.Shape, edge: f32, mut luck: u32) {
+    let way = UP
+    for _ in 0..4 {
+        row(mut s, way.moved(0.0, 0.0, edge - 7.0), edge - 5.0, 5.0, 9.0, 17.0, 0.12, mut luck, 1.0, 0.80)
+        way = way.quarter()
+    }
+    for _ in 0..(edge * 0.3).to_u32() { s.tree(UP.moved(roll(mut luck, -0.58, 0.58) * edge, 0.0, roll(mut luck, 0.36, 0.56) * edge), roll(mut luck, 2.6, 4.2), luck >> 9, 0.9) }
+}
+
+/// A tower at the end of everything, with a terrace around its foot, galleries, and a light under a dome.
+fn lookout(mut s: city_build.Shape, mut luck: u32) {
+    s.lid(UP, HALF, HALF, 0.0, stuff(city_build.STREET, 40, 0.6, 0.6))
+    ring(mut s, HALF, mut luck)
+    let sides: u32 = [16u32, 12u32, 8u32][s.plain.to_u64()]
+    s.turned(UP, [(0.0, 15.0), (12.0, 13.5)], sides, stuff(city_build.ARCADE, 90, 0.5, 0.9))
+    s.turned(UP, [(12.0, 15.0), (12.2, 9.0)], sides, stuff(city_build.LEAF, 20, 1.0, 1.0))
+    s.turned(UP, [(12.0, 9.0), (46.0, 7.6)], sides, stuff(city_build.GRAND, 60, 0.7, 1.0))
+    s.turned(UP, [(46.0, 7.6), (49.0, 11.0), (51.0, 11.0), (51.2, 6.0)], sides, stuff(city_build.STONE, 235, 0.4, 1.0))
+    s.turned(UP, [(51.0, 6.0), (72.0, 5.2)], sides, stuff(city_build.GRAND, 60, 0.8, 1.0))
+    s.turned(UP, [(72.0, 5.2), (73.6, 7.4), (74.6, 7.4), (74.8, 4.0)], sides, stuff(city_build.STONE, 235, 0.5, 1.0))
+    s.dome(UP.moved(0.0, 74.0, 0.0), 4.4, 4, 1.0)
+    s.tower(UP.moved(17.0, 0.0, -17.0), 3.2, 40.0, 7, 0.6, 1.0)
+}
+
+/// The great square with the cathedral of the whole city, and long halls around it.
+fn duomo(mut s: city_build.Shape, mut luck: u32) {
+    s.lid(UP, SIZE, SIZE, 0.0, stuff(city_build.STREET, 0, 0.6, 0.6))
+    s.church(UP.moved(0.0, 0.0, -6.0), 24.0, 2, 1.0)
+    for n in [-1.0f32, 1.0f32] { s.tower(UP.moved(n * 17.0, 0.0, 26.0), 3.2, 42.0, 3, 0.5, 1.0) }
+    ring(mut s, SIZE, mut luck)
+    for n in [-1.0f32, 1.0f32] { s.grove(UP.moved(n * 44.0, 0.0, -10.0), 5.0, 30.0, 14, 4.0, mut luck, 0.95) }
+}
+
+/// A piece of ground is cut by streets until its blocks are small, and then built on. `green` of them are gardens.
+pub fn split(mut s: city_build.Shape, on: city_build.Spot, edge: f32, hung: u32, green: f32, mut luck: u32) { cut(mut s, on, -edge, -edge, edge, edge, 0, hung, green, mut luck) }
+
+fn cut(mut s: city_build.Shape, on: city_build.Spot, x0: f32, z0: f32, x1: f32, z1: f32, deep: u32, hung: u32, green: f32, mut luck: u32) {
+    let w = x1 - x0
+    let d = z1 - z0
+    if (w > (if hung > 0 { 44.0 } else { 24.0 }) || d > 24.0) && deep < 6 {
+        let at = roll(mut luck, 0.36, 0.64)
+        let street = if deep == 0 { 4.8 } else { roll(mut luck, 2.0, 3.4) } * 0.5
+        if w > d {
+            let x = x0 + w * at
+            cut(mut s, on, x0, z0, x - street, z1, deep + 1, hung, green, mut luck)
+            cut(mut s, on, x + street, z0, x1, z1, deep + 1, hung, green, mut luck)
+        } else {
+            let z = z0 + d * at
+            cut(mut s, on, x0, z0, x1, z - street, deep + 1, hung, green, mut luck)
+            cut(mut s, on, x0, z + street, x1, z1, deep + 1, hung, green, mut luck)
+        }
+        return
+    }
+    let mid = on.moved((x0 + x1) * 0.5, 0.0, (z0 + z1) * 0.5)
+    let what = parts.next(mut luck)
+    if hung > 0 { city_under.block(mut s, mid, w * 0.5, d * 0.5, hung, what, green, mut luck) } else { block(mut s, mid, w * 0.5, d * 0.5, what, green, mut luck) }
+}
+
+/// A block on the top: houses back to back around a green court, or a garden.
+fn block(mut s: city_build.Shape, at: city_build.Spot, w: f32, d: f32, what: f32, green: f32, mut luck: u32) {
+    if what < green {
+        s.lid(at, w, d, 0.35, stuff(city_build.LEAF, luck >> 7, 0.7, 0.7))
+        s.grove(at, w * 0.85, d * 0.85, (w * d * 0.05).to_u32() + 3, 5.4, mut luck, 1.0)
+        if what < green * 0.6 && w > 7.0 { s.house(at, std.f32.min(w * 0.55, 8.0), std.f32.min(d * 0.5, 5.0), 7.4, luck >> 8, 0.5, 1.0) }
+        return
+    }
+    let (spot, a, b) = if w > d { (at, w, d) } else { (at.quarter(), d, w) }
+    if b > 8.0 {
+        row(mut s, spot.moved(0.0, 0.0, b - 3.1), a, 3.1, 8.0, 22.0, 0.24, mut luck, 1.0, 0.84)
+        row(mut s, spot.quarter().quarter().moved(0.0, 0.0, b - 3.1), a, 3.1, 8.0, 15.0, 0.24, mut luck, 1.0, 0.84)
+        s.grove(spot, a * 0.8, 0.8, 5, 4.4, mut luck, 0.8)
+    } else { row(mut s, spot, a, b * 0.92, 8.0, 24.0, 0.24, mut luck, 1.0, 0.80) }
+}
+
+/// Houses along a street. At full scale they share walls. Smaller ones leave narrow alleys.
+pub fn row(mut s: city_build.Shape, at: city_build.Spot, half: f32, deep: f32, low: f32, high: f32, green: f32, mut luck: u32, open: f32, scale: f32 = 1.0) {
+    let x = -half
+    while x < half - 2.0 {
+        let w = std.f32.min(roll(mut luck, 8.0, 15.0), half - x)
+        if half - x - w < 8.0 {
+            w = if half - x <= 18.0 { half - x } else { half - x - 8.0 }
+        }
+        let tall = roll(mut luck, low, high)
+        let back = roll(mut luck, 0.0, 0.8)
+        let mine = parts.next(mut luck)
+        let who = luck >> 8
+        if mine > green { s.house(at.moved(x + w * 0.5, 0.0, -back * 0.5), w * 0.5 * scale, (deep - back * 0.5) * scale, tall * scale, who, open * 0.42, open) } else {
+            s.grove(at.moved(x + w * 0.5, 0.0, 0.0), w * 0.35, deep * 0.4, 2, std.f32.min(w * 0.36, 4.2), mut luck, open * 0.85)
+        }
+        x += w
+    }
+}
+
+/// An edge: along it goes to the side, out of the beam is the front.
+pub const RIM: city_build.Spot = city_build.Spot { at: space.ZERO, side: space.V3 { x: 0.0, y: 0.0, z: -1.0 }, up: space.UP, front: space.RIGHT }
+
+/// The upper edge of a beam: a promenade on great brackets, with houses and cypresses that stand against the sky.
+fn cornice(mut s: city_build.Shape, kind: u32, mut luck: u32) {
+    let floors: u32 = if kind < BELLS { 0 } else if kind < STEPS { 8 } else { 2 + (kind - STEPS) * 3 }
+    let high = 2.2 + floors.to_f32() * 3.4
+    let street = RIM.moved(0.0, high, 0.0)
+    s.ledge(RIM.moved(0.0, 2.2, 0.0), HALF, 15.0, 7.0, city_build.STREET, stuff(if kind == CORNICE { city_build.STONE } else { city_build.ARCADE }, 90, 0.5, 1.0))
+    if floors > 0 {
+        let inside: f32 = if kind == BELLS { 12.0 } else { 0.0 }
+        let depth = (14.0 + inside) * 0.5
+        for i in 0..3 {
+            let x = (i.to_f32() - 1.0) * SIZE / 3.0
+            let front = 14.0 - roll(mut luck, 0.0, 3.2)
+            s.walls(RIM.moved(x, 0.0, front - depth), HALF / 3.0, depth, 2.2, high, stuff(city_build.WALL, luck >> 9, 0.28, 0.78))
+            if floors > 1 { s.hang(street.moved(x, 0.0, 15.2), roll(mut luck, 2.3, 8.5), roll(mut luck, 3.0, 8.0), 0.5, luck >> 8, 0.9) }
+            parts.next(mut luck)
+        }
+        if inside > 0.0 { s.lid(street.moved(0.0, 0.0, -inside * 0.5), HALF, inside * 0.5, 0.0, stuff(city_build.STREET, 90, 0.7, 0.9)) }
+        s.ledge(street, HALF, 15.0, 1.2, city_build.STREET, stuff(city_build.STONE, 190, 0.4, 1.0))
+    }
+    // White coping along the outside of the walk, visible from high on the hill.
+    let rim = stuff(city_build.LIMESTONE, 240, 1.0, 1.0)
+    s.quad(street.point(-HALF, -1.2, 15.05), street.point(HALF, -1.2, 15.05), street.point(HALF, 1.2, 15.05), street.point(-HALF, 1.2, 15.05), 0.0, 0.0, rim)
+    s.quad(street.point(-HALF, 1.2, 15.05), street.point(HALF, 1.2, 15.05), street.point(HALF, 0.1, 11.0), street.point(-HALF, 0.1, 11.0), 0.0, 0.0, rim)
+    if s.plain < 2 { for i in 0..4 { bracket(mut s, RIM.moved((i.to_f32() - 1.5) * 16.0, -4.8, 0.0), 1.3, 13.5, 17.0, stuff(city_build.STONE, 200, 0.35, 0.8)) } }
+    if kind == BELLS {
+        let chapel = street.moved(0.0, 0.0, 1.0)
+        let marble = stuff(city_build.GRAND, 12, 0.5, 1.0)
+        s.walls(chapel, 17.5, 13.0, 0.0, 21.0, marble)
+        s.hip(chapel, 17.5, 13.0, 21.0, 4.5, 0.8, 41, 1.0)
+        s.dome(chapel.moved(0.0, 20.5, 0.0), 12.6, 3, 1.0)
+        for x in [-22.0f32, 22.0f32] { s.tower(street.moved(x, 0.0, 8.0), 5.2, if x < 0.0 { 48.0 } else { 33.0 }, 9, 0.5, 1.0) }
+    } else if kind == TOWER {
+        belfry(mut s, street.moved(-8.0, 0.0, 6.0))
+        s.tower(street.moved(-21.0, 0.0, 4.0), 3.2, 27.0, 4, 0.4, 0.96)
+        s.house(street.moved(13.0, 0.0, 5.6), 13.0, 5.4, 13.0, luck >> 8, 0.55, 1.0)
+    } else if kind == CORNICE + 1 {
+        // A street comes through between two shops.
+        for x in [-24.0f32, 24.0f32] { s.house(street.moved(x, 0.0, 5.0), 6.8, 4.8, 7.0, luck >> 10, 0.45, 1.0) }
+        s.grove(street.moved(-13.0, 0.0, 8.0), 5.0, 4.0, 5, 6.8, mut luck, 1.0)
+    } else {
+        row(mut s, street.moved(0.0, 0.0, 5.6), HALF, 5.2, 7.0, 18.0, 0.16, mut luck, 1.0, 0.90)
+    }
+    for _ in 0..5 { s.tree(street.moved(roll(mut luck, -31.0, 31.0), 0.0, 13.0), roll(mut luck, 3.2, 6.2), luck >> 9, 1.0) }
+}
+
+/// The bell hangs in the open between four stone posts.
+fn belfry(mut s: city_build.Shape, bell: city_build.Spot) {
+    let crown = stuff(city_build.LIMESTONE, 205, 0.75, 1.0)
+    let soffit = stuff(city_build.STONE, 98, 0.2, 0.2)
+    s.walls(bell, 4.0, 4.0, 0.0, 37.0, stuff(city_build.GRAND, 12, 0.5, 1.0))
+    s.box(bell, 4.8, 4.8, 37.0, 38.5, crown)
+    s.lid(bell.hung(), 4.8, 4.8, -37.0, soffit)
+    for x in [-3.4f32, 3.4f32] { for z in [-3.4f32, 3.4f32] {
+        s.walls(bell.moved(x, 0.0, z), 0.9, 0.9, 38.5, 45.5, crown)
+    } }
+    s.turned(bell, [(40.0, 1.9), (41.0, 1.4), (43.8, 1.1), (45.5, 0.3)], 6, stuff(city_build.COPPER, 13, 0.2, 0.5))
+    s.walls(bell, 5.0, 5.0, 45.5, 47.0, crown)
+    s.lid(bell.hung(), 5.0, 5.0, -45.5, soffit)
+    s.spire(bell, 5.0, 47.0, 13.0, stuff(city_build.COPPER, 9, 1.0, 1.0))
+}
+
+/// A stone that holds what sticks out of a wall: `high` at the wall, nothing at its end.
+pub fn bracket(mut s: city_build.Shape, at: city_build.Spot, w: f32, out: f32, high: f32, what: city_build.Stuff) {
+    s.quad(at.point(-w, -high, 0.0), at.point(w, -high, 0.0), at.point(w, 0.0, out), at.point(-w, 0.0, out), 0.0, 0.0, what)
+    for n in [-1.0f32, 1.0f32] { s.three(at.point(n * w, if n > 0.0 { 0.0 } else { -high }, if n > 0.0 { out } else { 0.0 }), at.point(n * w, if n > 0.0 { -high } else { 0.0 }, if n > 0.0 { 0.0 } else { out }), at.point(n * w, 0.0, 0.0), 0.0, 0.0, what) }
+}
+
+/// The edge of a great curve: a band of arches with a path on each side of it, and leaves that hold on everywhere.
+fn rib(mut s: city_build.Shape, mut luck: u32) {
+    s.quad(RIM.point(-HALF, -10.0, 11.0), RIM.point(HALF, -10.0, 11.0), RIM.point(HALF, 4.0, 11.0), RIM.point(-HALF, 4.0, 11.0), 0.0, 0.0, stuff(city_build.STONE, 120, 0.7, 0.9))
+    s.quad(RIM.point(-HALF, -4.4, 11.1), RIM.point(HALF, -4.4, 11.1), RIM.point(HALF, 0.2, 11.1), RIM.point(-HALF, 0.2, 11.1), 0.0, 0.0, stuff(city_build.ARCADE, 60, 0.7, 0.9))
+    s.lid(RIM, HALF, 11.0, 4.0, stuff(city_build.STREET, 0, 0.8, 0.8))
+    let back = RIM.hung()
+    s.quad(back.point(-HALF, 10.0, 11.0), back.point(HALF, 10.0, 11.0), back.point(HALF, 10.0, 0.0), back.point(-HALF, 10.0, 0.0), 0.0, 0.0, stuff(city_build.LEAF, 30, 0.9, 0.5))
+    s.quad(RIM.point(HALF, 0.0, -11.0), RIM.point(-HALF, 0.0, -11.0), RIM.point(-HALF, 4.0, -11.0), RIM.point(HALF, 4.0, -11.0), 0.0, 0.0, stuff(city_build.STONE, 60, 0.3, 0.6))
+    // Round bushes, which may grow any way they like.
+    for i in 0..12 {
+        let x = (i.to_f32() - 5.5) * 5.4 + roll(mut luck, -1.5, 1.5)
+        let size = roll(mut luck, 1.6, 3.8)
+        parts.next(mut luck)
+        if i % 3 < 2 { s.tree(back.moved(x, 10.0, 9.0), size, (luck >> 9) * 3 + 1, 0.95) } else { s.tree(RIM.moved(x, 4.0, 8.0), size, (luck >> 9) * 3 + 1, 0.95) }
+    }
+}
+
+/// A corner of a pillar: a round tower without an end, with a street around it on every fourth floor.
+fn corner(mut s: city_build.Shape, mut luck: u32) {
+    let at = city_build.Spot { at: space.v3(-3.0, -3.0, HALF), side: space.v3(0.7071, -0.7071, 0.0), up: space.v3(0.0, 0.0, -1.0), front: space.v3(0.7071, 0.7071, 0.0) }
+    let sides: u32 = [14u32, 10u32, 7u32][s.plain.to_u64()]
+    s.turned(at, [(0.0, 13.0), (64.0, 13.0)], sides, stuff(city_build.GRAND, 60, 0.7, 0.7))
+    for i in 0..4 {
+        let y = i.to_f32() * 16.0 + 6.0
+        let r = [19.0f32, 16.0f32, 17.5f32, 16.0f32][i]
+        s.turned(at, [(y - 4.0, 13.0), (y - 1.6, r)], sides, stuff(city_build.STONE, 200, 0.2, 0.5))
+        s.turned(at, [(y - 1.6, r), (y + 1.2, r)], sides, stuff(city_build.ARCADE, 210, 0.8, 1.0))
+        s.turned(at, [(y, r), (y + 0.1, 13.0)], sides, stuff(city_build.STREET, 0, 0.9, 0.5))
+        for k in 0..5 {
+            let (sn, cs) = std.f32.sin_cos((k.to_f32() - 2.0) * 0.55 + roll(mut luck, -0.2, 0.2))
+            s.tree(at.moved(sn * (r - 1.6), y, cs * (r - 1.6)), roll(mut luck, 1.8, 2.8), luck >> 9, 0.95)
+        }
+    }
+}

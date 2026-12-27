@@ -1,0 +1,62 @@
+namespace tone
+
+test "a line gives back what went in, whole samples and between" {
+    let l = line(100)
+    for i in 0..300 { l.put(i.to_f32()) }
+    assert l.whole(0) == 299.0 && l.whole(100) == 199.0
+    assert std.f32.abs(l.get(10.25) - 288.75) < 0.001
+    assert l.long() >= 100.0
+}
+
+test "loud sound runs ahead in a pipe and its front grows steep, quiet sound keeps its shape" {
+    let steepest = [0.0f32, 0.0f32]
+    let peaks = [0u64, 0u64]
+    for k in 0..2u64 {
+        let much = if k == 0 { 0.4f32 } else { 0.001f32 }
+        let p = pipe(200, 260, 90.0, 45)
+        let was: f32 = 0.0
+        let most: f32 = 0.0
+        for i in 0..500u64 {
+            let x = if i < 100 { 0.5 - 0.5 * std.f32.cos(i.to_f32() / 100.0 * std.f32.TAU) } else { 0.0 }
+            p.put(x * much)
+            let y = p.get(220.0) / much
+            steepest[k] = std.f32.max(steepest[k], y - was)
+            if y > most {
+                most = y
+                peaks[k] = i
+            }
+            was = y
+        }
+        assert most > 0.8 && most < 1.05
+    }
+    assert steepest[1] < 0.035
+    assert steepest[0] > steepest[1] * 4.0
+    assert peaks[0] + 10 < peaks[1]
+}
+
+@tag("native")
+test "a room rings, spreads to both ears, and dies away in its time" {
+    let r = room(0.2, 0.3, 4000.0, 48000.0)
+    let early: f32 = 0.0
+    let late: f32 = 0.0
+    let apart: f32 = 0.0
+    for i in 0..19200 {
+        let (a, b) = r.hear(if i == 0 { 1.0 } else { 0.0 })
+        if i > 1000 && i < 3400 { early += a * a + b * b }
+        if i > 16800 { late += a * a + b * b }
+        apart += std.f32.abs(a - b)
+    }
+    assert early > 0.0001 && apart > 0.01
+    assert late < early * 0.0001
+}
+
+test "the guard holds what is far too loud under 1 and leaves the quiet as it is" {
+    let g = guard(0.0015, 0.2, 0.86, 48000.0)
+    let quiet: f32 = 0.0
+    for i in 0..4800 { quiet = std.f32.max(quiet, g.hear(sine(i.to_f32() / 100.0) * 0.3, 0.0).0) }
+    assert std.f32.abs(quiet - 0.3) < 0.001
+    for i in 0..4800 {
+        let (a, b) = g.hear(sine(i.to_f32() / 100.0) * 9.0, -7.0)
+        assert std.f32.abs(a) < 1.0 && std.f32.abs(b) < 1.0
+    }
+}

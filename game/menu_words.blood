@@ -1,0 +1,112 @@
+// The title and the plates beneath it. Lettering stays sharp even when the trail gives up points.
+namespace menu
+
+fn label(row: Row) -> str {
+    match row {
+        .Resume => "Resume", .Restart => "Restart", .Settings => "Settings", .Help => "Help", .Quit => "Quit",
+        .Line => "Ride line", .Speed => "Speed help", .View => "View", .Sound => "Sound", .Music => "Music", .Back => "Back",
+    }
+}
+
+fn note(row: Row) -> str {
+    match row {
+        .Line => "Shows where to ride and brake",
+        .Speed => "Eases the gas and brakes for you",
+        .View => "Moves the camera",
+        .Sound => "Bike and road",
+        .Music => "Trail song",
+        _ => "",
+    }
+}
+
+fn value(row: Row, s: settings.Settings) -> type.Line {
+    match row {
+        .Line => ink.words(match s.line { .Full => "Full", .Braking => "Braking only", .Off => "Off" }),
+        .Speed => ink.words(if s.helps { "On" } else { "Off" }),
+        .View => ink.words(match s.view { .Saddle => "First person", .Chase => "Chase", .Far => "Far" }),
+        .Sound => ink.number(s.sound),
+        .Music => ink.number(s.music),
+        _ => type.EMPTY,
+    }
+}
+
+/// In fractions of the plate width, anchored at the left of the word or at its middle.
+fn print(mut k: ink.Ink, p: tin.Plate, text: type.Line, x: f32, y: f32, high: f32, room: f32, centre: bool = false) {
+    let width = p.half * 2.0
+    let size = std.f32.min(k.wide(text, words.small(high, 1.0)), width * room)
+    let mid = width * (x - 0.5) + (if centre { 0.0 } else { size * 0.5 })
+    words.stamp(mut k, p, text, mid, y, high, size, 0.09)
+}
+
+fn setting(mut k: ink.Ink, mut p: tin.Plate, row: Row, s: settings.Settings) {
+    print(mut k, p, ink.words(label(row)), 0.092, 0.48, 0.304, if row == .Sound || row == .Music { 0.232 } else { 0.332 })
+    print(mut k, p, ink.words(note(row)), 0.092, 0.17, 0.164, 0.803)
+    let v = value(row, s)
+    match row {
+        .Speed => {
+            p.mark *= if s.helps { 5.0 } else { 4.0 }
+            print(mut k, p, v, 0.572, 0.49, 0.258, 0.145, true)
+        },
+        .Sound | .Music => {
+            p.mark *= 3.0
+            p.radius = 0.104
+            p.glass = (GLASS_RIGHT - GLASS_LEFT) * p.half
+            p.gauge = 0.61
+            let level = if row == .Music { s.music } else { s.sound }
+            p.run = level.to_f32() / settings.LOUDEST.to_f32()
+            print(mut k, p, v, 0.387, 0.49, 0.25, 0.076, true)
+        },
+        _ => {
+            p.mark *= 2.0
+            print(mut k, p, v, 0.678, 0.49, 0.282, 0.304, true)
+        },
+    }
+}
+
+fn heading(mut k: ink.Ink, g: Layout, solid: f32) {
+    let text = if g.page == .Help { "Help" } else { "Settings" }
+    let h = g.head
+    let width = (if g.page == .Help { 3.05 } else { 4.93 }) * h
+    let p = tin.plate(g.left + width * 0.5, g.title.top, width, h, solid, 0.008)
+    k.plates.push(p)
+    words.stamp(mut k, p, ink.words(text), 0.0, 0.226, 0.61, p.half * 2.0 - 0.91, 0.135)
+}
+
+pub fn write(mut k: ink.Ink, across: f32, f: stage.Fingers, b: Board, s: settings.Settings, still: bool) {
+    let g = layout(across, f, b.holds, b.page)
+    let time = b.age.to_f32() * ride.STEP
+    let solid = if still { 1.0 } else { std.f32.smoothstep(0.0, 0.15, time + 0.043) }
+    if b.page == .Pause {
+        if b.holds == .Glass { grips.waits(mut k, across, f, solid, g.split) }
+        else { words.paused(mut k, g.left, g.title.top, g.head, solid) }
+    } else {
+        heading(mut k, g, solid)
+        if b.page == .Help { controls(mut k, g, b.holds, solid) }
+    }
+    let age = (b.age - b.selected).to_f32() * ride.STEP
+    let raised = if still { 1.0 } else { std.f32.smoothstep(0.0, 0.107, age) }
+    let t = if still { 0.0 } else { time }
+    k.backing = [across, solid, t, g.left + 0.45 * g.wide, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..=b.page.last() {
+        let row = b.page.row(i)
+        let r = g.plate(i)
+        let on = i == b.choice
+        let lift = if on { (if b.page == .Settings { 0.028 } else { 0.062 }) * raised } else { 0.0 }
+        let x = r.x + r.wide * (0.50 + lift)
+        let top = r.y + r.high + 0.023 * (1.0 - solid)
+        let p = tin.plate(x, top, r.wide, r.high, solid, lift * 0.12, if still { 0.0 } else { (1.0 - solid) * 0.177 })
+        p.time = t
+        p.mark = if on { 1.0 } else { -1.0 }
+        if b.page == .Settings && row != .Back {
+            setting(mut k, mut p, row, s)
+        } else { print(mut k, p, ink.words(label(row)), 0.125, 0.27, 0.466, 0.568) }
+        k.plates.push(p)
+        if on && row != .Back {
+            let head = if g.split { 0.0 } else { g.head * (if b.page == .Pause { 4.12 } else { 4.93 }) }
+            k.backing[4] = g.left + std.f32.max(g.wide * 1.104, head + 0.035)
+            k.backing[5] = top - r.high * 0.5
+            k.backing[6] = if g.split { 1.1 } else { g.title.top - g.head * 0.51 }
+            k.backing[7] = std.f32.min(0.009, g.wide * 0.017)
+        }
+    }
+}

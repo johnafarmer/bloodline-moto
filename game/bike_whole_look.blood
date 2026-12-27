@@ -1,0 +1,325 @@
+// How the whole machine and its rider are painted: bone white with specks and dirt, gold, brushed and polished metal, rubber, glass with blood in it, and cloth.
+namespace bike_whole_look
+
+/// The most machines there can be, and how many moving parts each of them has.
+pub const MOST: u32 = 8
+pub const PARTS: u32 = 28
+
+/// Corners that move with one or two parts of their machine.
+fn moved() -> shade.Piece {
+    shade.piece("whole_moved", [light.frame()], shade.Glsl"""
+        layout(location = 0) in vec4 place;
+        layout(location = 1) in vec4 normal;
+        layout(location = 2) in vec4 toward_open;
+        layout(location = 3) in uvec4 stuff;
+        // Three rows for each part of each machine.
+        layout(std140) uniform B1_parts { vec4 part[${MOST * PARTS * 3}]; };
+        // 0: which machine, how far the chain has moved, how fast the front and the rear wheel turn. The rest is told at the points.
+        uniform vec4 push[${TOLD}];
+        vec3 by(int at, vec4 p) { return vec3(dot(part[at], p), dot(part[at + 1], p), dot(part[at + 2], p)); }
+        // Along the straight parts of the chain it slides, around the sprockets it turns.
+        void slide(inout vec3 p, inout vec3 n) {
+          vec2 q = p.zy, a = vec2(${bike_whole_wheels.REAR.z}, ${bike_whole_wheels.REAR.y}), b = vec2(${bike_whole_wheels.DRIVE.z}, ${bike_whole_wheels.DRIVE.y}), way = normalize(b - a);
+          float along = dot(q - a, way), far = length(b - a), s = push[0].y;
+          if (along > 0.0 && along < far) { float up = dot(q - a, vec2(way.y, -way.x)) ; p.zy += way * (up > 0.0 ? s : -s); }
+          else {
+            vec2 c = along <= 0.0 ? a : b; float r = along <= 0.0 ? ${bike_whole_wheels.BIG} : ${bike_whole_wheels.SMALL}, t = s / r, sn = sin(t), cs = cos(t);
+            mat2 m = mat2(cs, -sn, sn, cs); p.zy = c + m * (q - c); n.zy = m * n.zy;
+          }
+        }
+        """)
+}
+
+fn corners() -> shade.Piece {
+    shade.piece("whole_corners", [moved()], shade.Glsl"""
+        out vec3 from, n, here, sees;
+        out float open;
+        flat out int is;
+        flat out int with;
+        void main() {
+          here = place.xyz * ${bike_whole_build.WIDEST};
+          vec3 p = here, m = normal.xyz;
+          int a = int(stuff.y);
+          if (a == ${bike_whole_build.CHAIN.to_i32()}) { slide(p, m); a = ${bike_whole_build.SWING.to_i32()}; }
+          int base = int(push[0].x) * ${(PARTS * 3).to_i32()}, b = int(stuff.z) == ${bike_whole_build.CHAIN.to_i32()} ? a : int(stuff.z);
+          float w = float(stuff.w) / 255.0;
+          int i = base + a * 3, j = base + b * 3;
+          from = by(i, vec4(p, 1.0)) * w; n = by(i, vec4(m, 0.0)) * w; sees = by(i, vec4(toward_open.xyz, 0.0)) * w;
+          if (w < 1.0) { from += by(j, vec4(p, 1.0)) * (1.0 - w); n += by(j, vec4(m, 0.0)) * (1.0 - w); sees += by(j, vec4(toward_open.xyz, 0.0)) * (1.0 - w); }
+          open = place.w; is = int(stuff.x); with = a;
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+}
+
+fn dark_corners() -> shade.Piece {
+    shade.piece("whole_dark", [moved()], shade.Glsl"""
+        void main() {
+          vec3 p = place.xyz * ${bike_whole_build.WIDEST};
+          int base = int(push[0].x) * ${(PARTS * 3).to_i32()}, a = int(stuff.y), b = int(stuff.z);
+          if (a == ${bike_whole_build.CHAIN.to_i32()}) { a = ${bike_whole_build.SWING.to_i32()}; b = a; }
+          float w = float(stuff.w) / 255.0;
+          vec3 from = by(base + a * 3, vec4(p, 1.0)) * w;
+          if (w < 1.0) from += by(base + b * 3, vec4(p, 1.0)) * (1.0 - w);
+          gl_Position = see * vec4(from, 1.0);
+        }
+        """)
+}
+
+/// What each machine is told when it is drawn.
+fn told() -> shade.Piece {
+    shade.piece("whole_told", [], shade.Glsl"""
+        // 1: color of the body, dirt. 2: second color. 3: eye in the bike's frame, how much blood has gone by. 4: way up out of the blood, how high it stands. 5 to 9: jacket, trousers, pack,
+        // helmet and its bands. Behind the jacket stands how hard the blood is driven, and behind the trousers how hard the heart presses.
+        uniform vec4 push[${TOLD}];
+        """)
+}
+
+/// How many sets of four numbers a machine is told.
+pub const TOLD: i32 = 10
+
+/// Noise that is looked up and not worked out: one look for eight numbers. `make` fills the picture it comes from.
+fn grain() -> shade.Piece {
+    shade.piece("whole_grain", [], shade.Glsl"""
+        uniform sampler2D t0_grain;
+        float grainy(vec3 p) {
+          vec3 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f);
+          vec2 two = textureLod(t0_grain, (i.xy + vec2(37.0, 17.0) * i.z + f.xy + 0.5) / ${GRAINS.to_f32()}, 0.0).rg;
+          return mix(two.x, two.y, f.z);
+        }
+        float grainy(vec2 p) { return grainy(vec3(p, 0.0)); }
+        float grown(vec3 p) { return grainy(p) * 0.56 + grainy(p * 2.63 + 17.1) * 0.29 + grainy(p * 6.91 + 5.3) * 0.15; }
+        """)
+}
+
+const GRAINS: u32 = 128
+
+/// Each point holds its own chance, and that of the point the next layer lies on.
+fn grains(picture: u32) needs { stage.Card } {
+    let luck: u32 = 4711
+    let all: Vec<f32> = [parts.next(mut luck) for _ in 0..(GRAINS * GRAINS).to_u64()]
+    let words: Vec<u32> = []
+    for y in 0..GRAINS { for x in 0..GRAINS { words.push(stage.halves(all[(x + y * GRAINS).to_u64()], all[((x + 37) % GRAINS + (y + 17) % GRAINS * GRAINS).to_u64()])) } }
+    stage.Card.picture(picture, stage.RG16F, stage.SMOOTH + stage.REPEAT, GRAINS, GRAINS, 0, 1)
+    stage.Card.texels(picture, 0, 0, GRAINS, GRAINS, words)
+}
+
+/// Light on things that stand close together.
+pub fn light_on() -> shade.Piece {
+    shade.piece("whole_light", [told(), sky.surface(), sky.chance(), grain()], shade.Glsl"""
+        // What a shiny thing on the trail sees around it: earth close by, grass behind it, a pale edge of the world, and the sky. `rough` blurs it.
+        vec3 surroundings(vec3 way, float rough) {
+          float soft = 0.03 + rough * 0.75, y = way.y;
+          // The sky of sky.blood in a few steps, less blue than it is, as polished metal shows it, and without the sun, which has a highlight of its own.
+          float h_ = clamp(y + soft * 0.35, 0.0, 1.0);
+          vec3 above = mix(vec3(0.62, 0.70, 0.82), vec3(0.27, 0.33, 0.45), sqrt(h_)) + vec3(0.20, 0.17, 0.12) * pow(max(dot(way, sun.xyz), 0.0), 8.0);
+          vec3 low = mix(vec3(0.30, 0.185, 0.11), vec3(0.15, 0.17, 0.055), smoothstep(-0.75, -0.10, y));
+          vec3 edge = vec3(0.80, 0.80, 0.78);
+          vec3 c = mix(low, edge, smoothstep(-0.16 - soft, 0.02 + soft * 0.4, y));
+          return mix(c, above, smoothstep(-0.02 - soft * 0.5, 0.16 + soft, y));
+        }
+        // Whether the sun reaches a place, asked with fewer looks than the ground needs: these things are small, and most of them is seen by nobody for long.
+        float sun_on(vec3 from, vec3 n) {
+          vec3 w = (shade_world * vec4(from + n * 2.5, 1.0)).xyz * 0.5 + 0.5;
+          float sum = all(lessThan(abs(w - 0.5), vec3(0.499))) ? texture(t15_shade_world, w) : 1.0;
+          if (sum <= 0.0) return 0.0;
+          vec3 p = (shade_near * vec4(from + n * 0.03, 1.0)).xyz * 0.5 + 0.5;
+          vec2 edge = abs(p.xy - 0.5);
+          if (max(edge.x, edge.y) > 0.46) return min(sum, sunlit(from, n));
+          float a = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853, close = 0.0;
+          vec2 u = vec2(cos(a), sin(a)) * 0.00042;
+          for (int i = 0; i < 4; i++) { close += texture(t14_shade, vec4(p.xy + u, 0.0, p.z)); u = vec2(-u.y, u.x); }
+          return min(sum, close * 0.25);
+        }
+        // How much of what lies toward `way` can be seen from a place that is `open` around the way `sees`.
+        float reaches(vec3 way, vec3 sees, float open, float rough) {
+          float close = 1.0 - open;
+          return smoothstep(-0.30 - rough * 0.5, 0.30 + rough * 0.5, dot(way, sees) - close * 1.05 + 0.12) * mix(1.0, open, 0.35);
+        }
+        // A whole surface. `metal` is what it throws back straight on, `coat` how much clear paint lies over it.
+        vec3 surface(vec3 c, vec3 metal, float rough, float coat, float soft, vec3 m, vec3 n, vec3 toward, vec3 sees, float open, float sunny) {
+          float there = sunny * smoothstep(-0.28, 0.22, dot(sun.xyz, sees) - (1.0 - open) * 0.92 + 0.10);
+          vec3 l = c * (SUNLIGHT * max(dot(m, sun.xyz), 0.0) * there + around_light(normalize(m + sees * (1.0 - open) * 0.8), open) * mix(0.30, 1.0, open));
+          // Light that goes round between pale things.
+          l += c * c * open * (1.0 - open) * 0.55;
+          l += c * soft * pow(1.0 - clamp(dot(m, toward), 0.0, 1.0), 3.0) * (around_light(m, open) * 1.6 + vec3(1.1) * there);
+          vec3 h = normalize(sun.xyz + toward), back = reflect(-toward, m);
+          float a = max(rough * rough, 0.0025), nh = max(dot(m, h), 0.0), nl = max(dot(m, sun.xyz), 0.0), nv = clamp(dot(m, toward), 0.001, 1.0), d = nh * nh * (a * a - 1.0) + 1.0;
+          float spread = a * a / (3.14159 * d * d), k = a * 0.5, hide = 1.0 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k) * 4.0);
+          vec3 edge = metal + (1.0 - metal) * pow(1.0 - clamp(dot(h, toward), 0.0, 1.0), 5.0), f = metal + (max(vec3(1.0 - rough), metal) - metal) * pow(1.0 - nv, 5.0);
+          l += SUNLIGHT * edge * min(spread * hide, 40.0) * nl * there;
+          l += surroundings(back, rough) * f * reaches(back, sees, open, rough);
+          if (coat > 0.0) {
+            vec3 r = reflect(-toward, n);
+            float g = (0.04 + 0.96 * pow(1.0 - clamp(dot(n, toward), 0.0, 1.0), 5.0)) * coat, s = max(dot(n, h), 0.0);
+            l = l * (1.0 - g) + surroundings(r, 0.06) * g * reaches(r, sees, open, 0.05) + SUNLIGHT * coat * 0.04 * min(pow(s, 900.0) * 150.0 + pow(s, 120.0) * 2.0, 60.0) * there;
+          }
+          return l;
+        }
+        // A surface bent by what lies on it. `h` is that height, in meters.
+        vec3 dented(vec3 n, vec3 at, float h) {
+          vec3 dx = dFdx(at), dy = dFdy(at), r1 = cross(dy, n), r2 = cross(n, dx);
+          float d = dot(dx, r1);
+          // Steps in the height are no slope, and neither is anything steeper than this.
+          vec3 g = (dFdx(h) * r1 + dFdy(h) * r2) / (abs(d) + 1.0e-12) * sign(d);
+          return normalize(n - g * min(1.0, 0.9 / (length(g) + 1.0e-6)));
+        }
+        // The pressed grain of foam and leather.
+        float grain(vec2 p) {
+          vec2 w = p + 1.7 * vec2(grainy(p * 0.55), grainy(p * 0.55 + 31.0));
+          float a = grainy(w * 0.9) * 2.2;
+          return smoothstep(0.25, 0.75, abs(sin((w.x * cos(a) + w.y * sin(a)) * 3.1)));
+        }
+        """)
+}
+
+fn points() -> shade.Piece {
+    shade.piece("whole_points", [light_on(), bike_whole_glass.piece(), rider_look.piece()], shade.Glsl"""
+        in vec3 from, n, here, sees;
+        in float open;
+        flat in int is;
+        flat in int with;
+        out vec4 color;
+        void main() {
+          // A screen-fixed grain lets the background show through as a machine passes the eye.
+          if (push[9].w > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < push[9].w) discard;
+          float far = length(from);
+          vec3 toward = -from / far, m = normalize(n), sky_way = normalize(sees), p = here;
+          // How many meters one point of the picture covers.
+          float size = max(length(fwidth(p)), 0.00001), fine = 1.0 - smoothstep(0.0012, 0.0045, size);
+          vec3 c = vec3(0.5), metal = vec3(0.04);
+          float rough = 0.5, h = 0.0, coat = 0.0, soft = 0.0, o = open, dirt = push[1].w, sunny = sun_on(from, m);
+          bool wheel = with == ${bike_whole_build.FRONT_WHEEL.to_i32()} || with == ${bike_whole_build.REAR_WHEEL.to_i32()};
+          if (is <= ${bike_whole_build.TRIM.to_i32()}) {
+            c = is == 0 ? push[1].rgb : push[2].rgb;
+            // Racing colors: a wedge along the tail and a band on the fender, with a fine line beside them.
+            if (push[2].w > 0.5 && is == 0) {
+              float tail = with == 0 ? dot(p.zy - vec2(0.36, 0.735), normalize(vec2(-0.72, 1.0))) : 0.5, band = with == 1 && p.z < -0.60 && p.y < 0.93 ? abs(abs(p.x) - 0.034) - 0.006 : 0.5;
+              float e = size * 0.7 + 0.0003, there = step(0.16, p.z) * step(p.z, 0.660) * step(0.10, abs(p.x)), one = smoothstep(e, -e, tail) * there, two = smoothstep(e, -e, abs(tail - 0.013) - 0.0032) * there;
+              c = mix(c, push[2].rgb, clamp(one + two + smoothstep(e, -e, band), 0.0, 1.0));
+            }
+            // Specks of the trail: fine ones everywhere, more and bigger ones low down and in front.
+            float low = smoothstep(0.95, 0.30, p.y) * 0.8 + smoothstep(-0.45, -0.95, p.z) * 0.45, spots = 0.0;
+            for (int i = 0; i < 2; i++) {
+              float s = i == 0 ? 300.0 : 120.0; vec3 q = p * s, cell = floor(q); ivec3 id = ivec3(cell) + i * 71;
+              float r = 0.14 + 0.30 * chance(id + 3);
+              spots = max(spots, step(1.0 - (0.07 + 0.24 * low) * dirt, chance(id)) * smoothstep(r, r - 0.14, length(fract(q) - 0.5)) * (i == 0 ? 0.75 : 0.9 * low));
+            }
+            float dust = smoothstep(0.42, 0.80, grown(p * 11.0)) * (0.25 + 0.75 * low) * dirt;
+            c = mix(c, vec3(0.34, 0.215, 0.125), dust * 0.34);
+            c = mix(c, vec3(0.20, 0.105, 0.055), spots * mix(0.35, 0.85, fine));
+            c *= 0.93 + 0.12 * grainy(p * 5.0);
+            rough = 0.46 + 0.2 * dust; coat = 0.55 * (1.0 - 0.7 * dust);
+            h = grainy(p * 260.0) * 0.000025 * fine;
+            // The little opening in the tail.
+            vec2 z0 = vec2(0.462, 0.836), z1 = vec2(0.500, 0.822), z2 = vec2(0.548, 0.858), q_ = p.zy;
+            float vent = max(max(dot(q_ - z0, normalize(vec2(z1.y - z0.y, z0.x - z1.x))), dot(q_ - z1, normalize(vec2(z2.y - z1.y, z1.x - z2.x)))), dot(q_ - z2, normalize(vec2(z0.y - z2.y, z2.x - z0.x)))), hole = smoothstep(size * 0.7 + 0.0004, -size * 0.7 - 0.0004, vent) * step(0.07, abs(p.x));
+            c *= 1.0 - 0.97 * hole; coat *= 1.0 - hole; o *= 1.0 - 0.8 * hole;
+            // The dark side of thin sheets.
+            c *= mix(0.62, 1.0, smoothstep(0.15, 0.55, o));
+          } else if (is == ${bike_whole_build.GOLD.to_i32()}) {
+            // Anodized: metal under a thin colored skin, drawn along its length.
+            float lines = grainy(vec3(p.x, dot(p.yz, vec2(0.4618, -0.887)), dot(p.yz, vec2(0.887, 0.4618)) * 0.02) * 900.0);
+            metal = vec3(0.90, 0.56, 0.20) * (0.94 + 0.14 * mix(0.5, lines, fine)); c = vec3(0.095, 0.048, 0.010); rough = 0.28 + 0.09 * mix(0.5, lines, fine); coat = 0.35;
+            c += vec3(0.12, 0.07, 0.04) * smoothstep(0.72, 0.92, grainy(p * 210.0)) * dirt * smoothstep(0.9, 0.6, p.y);
+          } else if (is == ${bike_whole_build.BRUSHED.to_i32()}) {
+            float lines = grainy(p * vec3(1400.0, 1400.0, 34.0)) * 0.6 + grainy(p * vec3(500.0, 500.0, 12.0)) * 0.4, wear = grown(p * 26.0);
+            metal = vec3(0.62, 0.605, 0.58) * (0.80 + 0.36 * mix(0.5, lines, fine)); c = vec3(0.060, 0.057, 0.053); rough = 0.34 + 0.18 * mix(0.5, lines, fine) + 0.12 * wear;
+            c += vec3(0.20, 0.125, 0.075) * smoothstep(0.52, 0.78, wear) * dirt * 0.6; h = (lines - 0.5) * 0.00002 * fine;
+          } else if (is == ${bike_whole_build.STEEL.to_i32()}) { metal = vec3(0.68, 0.67, 0.65); c = vec3(0.03); rough = 0.19 + 0.16 * grainy(p * 90.0); }
+          else if (is == ${bike_whole_build.BLACK.to_i32()}) {
+            // Powder on metal: black, a little grainy, grey where boots and stones have rubbed it.
+            float worn = smoothstep(0.62, 0.86, grown(p * 19.0));
+            c = vec3(0.0155, 0.0155, 0.0165) + vec3(0.050, 0.040, 0.030) * worn * dirt; metal = vec3(0.055); rough = 0.36 + 0.14 * grainy(p * 70.0); coat = 0.28; h = grainy(p * 700.0) * 0.00004 * fine;
+            if (wheel) { c = vec3(0.012, 0.0125, 0.014) + vec3(0.05, 0.034, 0.022) * worn * dirt * 0.5; rough = 0.30; coat = 0.55; h = 0.0; }
+          } else if (is == ${bike_whole_build.TIRE.to_i32()} || is == ${bike_whole_build.KNOB.to_i32()}) {
+            float r = length(p.yz), a = atan(p.z, p.y), dust = grown(vec3(a * 9.0, r * 40.0, p.x * 40.0));
+            c = vec3(0.036, 0.031, 0.0275); rough = 0.84;
+            float edge = is == 7 ? 0.16 + 0.75 * smoothstep(0.55, 0.98, open) * smoothstep(0.336, 0.349, r + 0.02 * smoothstep(0.03, 0.05, abs(p.x))) : 0.34;
+            c = mix(c, vec3(0.235, 0.140, 0.082), smoothstep(0.30, 0.80, dust) * edge * (0.45 + 0.55 * dirt));
+            // Letters and ribs pressed into the side.
+            if (is == 6) { float side = smoothstep(0.016, 0.030, abs(p.x)); h = side * 0.0004 * (0.5 + 0.5 * cos(r * 1300.0)) * smoothstep(0.306, 0.300, r) * fine; o *= 0.8; c *= 0.62; }
+            else { h = grainy(p * 420.0) * 0.00025 * fine; c *= 0.85 + 0.5 * smoothstep(0.6, 0.95, grainy(p * 130.0)); }
+          } else if (is == ${bike_whole_build.SOFT.to_i32()}) { c = vec3(0.0165, 0.0160, 0.0155); rough = 0.66 + 0.2 * grainy(p * 50.0); c += vec3(0.09, 0.055, 0.032) * smoothstep(0.55, 0.9, grown(p * 17.0)) * dirt * smoothstep(0.9, 0.5, p.y); }
+          else if (is == ${bike_whole_build.SEAT.to_i32()} || is == ${bike_whole_build.PAD.to_i32()}) {
+            vec2 q = (abs(m.y) > 0.6 ? p.xz : p.zy) * 135.0; if (is != 9) q = vec2(p.x, atan(p.y - 1.128, p.z + 0.280) * 0.0275) * 150.0;
+            float g = grain(q);
+            c = vec3(0.0200, 0.0195, 0.0190) * (0.70 + 0.5 * mix(0.6, g, fine)); h = g * 0.00042 * fine; rough = 0.60; soft = 0.25;
+            c += vec3(0.055, 0.040, 0.028) * smoothstep(0.50, 0.85, grown(p * 9.0)) * dirt * 0.5 * max(m.y, 0.0);
+          } else if (is == ${bike_whole_build.COPPER.to_i32()}) {
+            // Heat has colored it: straw, rose and brown, blue near the head.
+            float hot = grainy(p * 16.0) * 0.5 + smoothstep(0.50, 0.62, p.y) * 0.7;
+            metal = mix(vec3(0.66, 0.36, 0.20), vec3(0.42, 0.22, 0.155), smoothstep(0.25, 0.75, grainy(p * 23.0 + 7.0)));
+            metal = mix(metal, vec3(0.30, 0.25, 0.30), smoothstep(0.75, 1.1, hot)); c = vec3(0.040, 0.020, 0.012); rough = 0.27 + 0.16 * grainy(p * 60.0);
+          } else if (is == ${bike_whole_build.PIPE.to_i32()}) {
+            float lines = grainy(vec3(p.x * 900.0, p.y * 900.0, p.z * 60.0));
+            metal = mix(vec3(0.47, 0.435, 0.395), vec3(0.42, 0.33, 0.25), smoothstep(0.62, 0.40, p.z + 0.05 * grainy(p * 30.0))) * (0.88 + 0.2 * mix(0.5, lines, fine)); c = vec3(0.04); rough = 0.30 + 0.12 * mix(0.5, lines, fine) + 0.08 * grainy(p * 20.0);
+          } else if (is == ${bike_whole_build.LINK.to_i32()}) { metal = vec3(0.58, 0.50, 0.40); c = vec3(0.075, 0.050, 0.032); rough = 0.36 + 0.2 * grainy(p * 300.0); o = min(o + 0.25, 1.0); }
+          else if (is == ${bike_whole_build.ROTOR.to_i32()}) {
+            // Ground steel, with holes.
+            float r = length(p.yz), a = atan(p.z, p.y), front_ = step(with == 3 ? 0.0 : 1.0, 0.5), mid = front_ > 0.5 ? 0.113 : (p.x > 0.0 ? 0.096 : 0.089), many = front_ > 0.5 ? 30.0 : (p.x > 0.0 ? 26.0 : 12.0), wide = front_ > 0.5 ? 0.0040 : (p.x > 0.0 ? 0.0036 : 0.0062);
+            float k = a / 6.2831853 * many, i = floor(k); vec2 q = vec2((fract(k) - 0.5) * 6.2831853 / many * r, r - mid - (p.x < 0.0 && front_ < 0.5 ? 0.0 : 0.0085 * (mod(i, 3.0) - 1.0)));
+            float hole = smoothstep(wide + 0.0004 + size * 0.5, wide - 0.0004 - size * 0.5, length(q)) * step(0.9, abs(m.x + 0.0) + 0.2);
+            metal = vec3(0.60, 0.585, 0.56) * (0.86 + 0.2 * grainy(vec2(r * 2600.0, a * 3.0))); c = vec3(0.05, 0.045, 0.04); rough = 0.27 + 0.1 * grainy(p * 40.0);
+            metal *= 1.0 - hole * 0.95; c *= 1.0 - hole * 0.7;
+          } else if (is == ${bike_whole_build.FIN.to_i32()}) { c = vec3(0.016); metal = vec3(0.055); rough = 0.50; o *= 0.8; }
+          else if (is == ${bike_whole_build.SKID.to_i32()}) {
+            // Aluminium that stones have hit, with slots that lie along the folds.
+            float wear = grown(p * 30.0), scratch = smoothstep(0.80, 0.97, grainy(p * vec3(420.0, 60.0, 90.0)));
+            metal = vec3(0.60, 0.585, 0.565) * (0.72 + 0.45 * wear); c = vec3(0.185, 0.175, 0.162); rough = 0.46 + 0.16 * wear - 0.12 * scratch;
+            c = mix(c, vec3(0.27, 0.195, 0.145), smoothstep(0.45, 0.80, grown(p * 13.0 + 4.0)) * 0.40 * dirt);
+            float along = dot(p.zy - vec2(-0.31, 0.44), normalize(vec2(0.62, -0.40))), over = abs(p.x) < 0.090 ? abs(p.x) * 0.9 : 0.081 + dot(p.zy - vec2(-0.31, 0.372), normalize(vec2(0.40, 0.62))) + 0.4 * (abs(p.x) - 0.090);
+            vec2 cell = vec2(0.060, 0.054), q = vec2(along + (floor(over / cell.y) == 2.0 ? 0.0 : 0.012), over + 0.004), at = (fract(q / cell) - 0.5) * cell; ivec2 id = ivec2(floor(q / cell));
+            vec2 d = abs(at + vec2(at.y * 0.35, 0.0)) - vec2(0.0125, 0.0070); float slot = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - 0.0035;
+            float there = id.x >= 0 && id.x <= 3 && id.y >= 0 && id.y <= 2 ? 1.0 : 0.0;
+            float hole = there * smoothstep(size * 0.6 + 0.0003, -size * 0.6 - 0.0003, slot), rim_ = there * smoothstep(0.0032, 0.0008, abs(slot - 0.001));
+            h = -rim_ * 0.0006 * fine; metal = mix(metal, metal * 1.3, rim_ * 0.6);
+            metal *= 1.0 - hole; c = mix(c, vec3(0.006, 0.005, 0.005), hole); o *= 1.0 - 0.8 * hole; rough = mix(rough, 0.9, hole);
+          } else if (is == ${bike_whole_build.HOLLOW.to_i32()}) { c = vec3(0.012, 0.010, 0.009); metal = vec3(0.02); rough = 0.8; o *= 0.35; }
+          else if (is == ${bike_whole_build.DIAL.to_i32()}) { c = vec3(0.012); rough = 0.3; coat = 0.8; }
+          if (is >= ${bike_whole_build.JACKET.to_i32()}) cloth(is, p, m, fine, dirt, c, metal, rough, coat, soft, h);
+          // Asked by every point, or the card cannot tell the slope from its neighbors.
+          vec3 bent_ = dented(m, from, h), l;
+          vec3 flow = vec3(push[5].w, push[6].w, push[3].w);
+          if (is == ${bike_whole_build.WINDOW.to_i32()}) l = tank_seen(from, p, m, toward, sky_way, open, sunny, push[3].xyz, push[4], flow);
+          else if (is == ${bike_whole_build.HOSE.to_i32()}) l = hose_seen(p, m, toward, sky_way, open, sunny, flow, push[7].w);
+          else if (is == ${bike_whole_build.BOWL.to_i32()}) l = bowl_seen(p, m, toward, sky_way, open, sunny, flow);
+          else if (is == ${bike_whole_build.REAR_LAMP.to_i32()}) l = tail_seen(p, m, toward, sky_way, open, sunny, flow);
+          else if (is == ${bike_whole_build.LAMP.to_i32()}) l = lamp_seen(p, m, toward, sky_way, open, sunny);
+          else l = surface(c, metal, rough, coat, soft, bent_, m, toward, sky_way, o, sunny);
+          // The eye moves with this machine. Only the ground should streak underneath it.
+          color = vec4(air(l, from), push[8].w > 0.5 ? 0.0 : far);
+        }
+        """)
+}
+
+/// Clear as glass, pale, with a thread of red: the best run so far.
+fn ghost_points() -> shade.Piece {
+    shade.piece("whole_ghost", [light_on()], shade.Glsl"""
+        in vec3 from, n, here, sees;
+        in float open;
+        flat in int is;
+        flat in int with;
+        out vec4 color;
+        void main() {
+          float far = length(from);
+          vec3 toward = -from / far, m = normalize(n);
+          float side = 1.0 - min(abs(dot(m, toward)), 1.0), rim_ = pow(side, 2.4), sunny = sunlit(from, m);
+          vec3 back = reflect(-toward, m), h = normalize(sun.xyz + toward);
+          // The thread runs along the machine and up through its rider.
+          float at = with >= 9 ? here.y * 1.7 + here.x * 0.5 : here.z * 0.8 + here.y * 0.7, thread = smoothstep(0.030, 0.0, abs(fract(at * 1.1 - eye.w * 0.35 + 0.06 * sin(here.x * 21.0 + here.y * 13.0)) - 0.5) * 0.9) * (0.35 + 0.65 * side);
+          vec3 glass = surroundings(back, 0.08) * (0.05 + 0.75 * rim_) + SUNLIGHT * (pow(max(dot(m, h), 0.0), 240.0) * 2.2) * sunny + vec3(0.74, 0.84, 0.95) * (0.045 + 0.30 * rim_) * mix(0.5, 1.0, sunny);
+          float solid = clamp(0.09 + 0.55 * rim_ + thread * 0.55, 0.0, 0.85) * smoothstep(0.8, 3.0, far);
+          vec3 l = glass + vec3(1.05, 0.045, 0.040) * thread * (0.35 + 0.65 * sunny);
+          color = vec4(air(l, from) * smoothstep(0.8, 3.0, far), solid) * (1.0 - push[9].w);
+        }
+        """)
+}
+
+/// Three programs from number `solid` on, and a picture of the same number.
+pub fn make(mut book: shade.Book, solid: u32) needs { stage.Card } {
+    grains(solid)
+    parts.program(mut book, solid, "machine", corners(), points())
+    parts.program(mut book, solid + 1, "machine dark", dark_corners(), light.dark())
+    parts.program(mut book, solid + 2, "ghost", corners(), ghost_points())
+}

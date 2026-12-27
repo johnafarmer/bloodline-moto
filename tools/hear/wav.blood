@@ -1,0 +1,26 @@
+// Writes sound to a WAV file: two ears, 16 bits.
+namespace hear
+
+pub fn save(path: str, left: [f32], right: [f32], rate: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let long = (left.len() * 4).to_u32()
+    let b = std.bytes.Bytes.with_capacity(left.len() * 4 + 44)
+    b.push_str("RIFF")
+    b.push_u32_le(long + 36)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * 4)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(long)
+    for i in 0..left.len() {
+        b.push_u16_le(whole(left[i]))
+        b.push_u16_le(whole(right[i]))
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move b))?
+}
+
+fn whole(x: f32) -> u16 { (x * 32767.0).to_i32().to_u16() }

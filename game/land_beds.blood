@@ -1,0 +1,88 @@
+// How a face of old layered rock is broken: beds of uneven thickness that swell, dip and run out, joints that cut them into blocks, and a few cracks through
+// everything, along which whole pieces of the face have slipped, tilted and drawn back. Asked along the face and up it, in meters. It knows nothing of a trail.
+namespace beds
+
+pub const BEDS: u64 = 19
+/// Meters between two places where a joint may open.
+pub const SITE: f32 = 0.80
+
+/// Where the joint number `i` is, and whether it is open in the bed `k`. A few go through all of them.
+pub fn joint(i: i32) -> f32 { (i.to_f32() + 0.5 + 0.55 * (grain.unit(grain.hash(i, 3, 623), 0) - 0.5)) * SITE }
+pub fn great(i: i32) -> bool { grain.unit(grain.hash(i, 3, 623), 1) < 0.12 }
+pub fn opens(i: i32, k: u64) -> bool { great(i) || grain.unit(grain.hash(i, k.to_i32(), 624), 0) < 0.34 }
+/// The last joint before a place.
+pub fn before(along: f32) -> i32 {
+    let i = (along / SITE).floor().to_i32()
+    if joint(i) > along { i - 1 } else { i }
+}
+
+/// A piece of the face between two great cracks: how far its beds have slipped, how much they tilt, and how far it stands back.
+@derive(Copy)
+pub struct Piece {
+    from: f32
+    slip: f32
+    tilt: f32
+    pub back: f32
+    pub tone: f32
+}
+
+pub fn piece(i: i32) -> Piece {
+    let at = i
+    for _ in 0..40 { if great(at) { break } else { at -= 1 } }
+    let h = grain.hash(at, 11, 671)
+    let u = grain.unit(h, 2)
+    Piece { from: joint(at), slip: 1.5 * (grain.unit(h, 0) - 0.5), tilt: 0.34 * (grain.unit(h, 1) - 0.5), back: 0.42 * u * u, tone: grain.unit(h, 3) }
+}
+
+/// Where each bed begins and the last one ends, from below upward. One that has run out has no height.
+pub fn stack(p: Piece, along: f32) -> [f32; 20] {
+    let all: [f32; 20] = [0.0; 20]
+    let y = -3.4 + p.slip + p.tilt * (along - p.from).clamp(0.0, 14.0) + 0.45 * grain.at(along / 13.0, 0.5, 180288265)
+    let last: f32 = -99.0
+    for k in 0..20 {
+        let n = k.to_f32()
+        last = last.max(y + 0.34 * grain.at(along / 6.3, n * 1.9 + 0.5, 638) + 0.10 * grain.at(along / 1.7, n * 3.0 + 0.5, 622))
+        all[k] = last
+        let h = grain.hash(k.to_i32(), 1, 700)
+        let (u, v) = (grain.unit(h, 0), grain.unit(h, 1))
+        // Thin plates, blocks, and now and then a massive one.
+        y += if u < 0.28 { 0.15 + 0.22 * v } else if u < 0.68 { 0.50 + 0.60 * v } else { 1.35 + 0.9 * v }
+    }
+    all
+}
+
+/// Where no seam shows between a bed and the one below it, from 0 to 1, and both stand as one rock. No seam goes on for long.
+pub fn whole(along: f32, k: u64) -> f32 { grain.step(-0.30, 0.02, grain.at(along / 4.6, k.to_f32() * 5.3 + 0.5, 636) + 0.35 * grain.at(along / 1.6, k.to_f32() * 2.3, 639)) }
+
+/// How far the block at a place stands back behind where the face could be, and how it is colored. `i` is the last joint before the place.
+pub fn block(along: f32, i: i32, k: u64) -> (f32, f32) {
+    let from = i
+    for _ in 0..7 { if opens(from, k) { break } else { from -= 1 } }
+    let h = grain.hash(from, k.to_i32(), 625)
+    let a = grain.unit(h, 0)
+    // Now and then one has fallen out.
+    let gone = if grain.unit(h, 1) < 0.12 { 0.38 } else { 0.0 }
+    let turned = (grain.unit(h, 2) - 0.5) * 0.34 * (along - joint(from)).min(2.6)
+    ((0.03 + 0.34 * a * a + gone + turned).max(0.0), grain.unit(h, 3))
+}
+
+/// How far a joint leans sideways for every meter up.
+pub fn leans(along: f32) -> f32 { 0.24 * grain.at(along / 9.0, 0.5, 59965452) }
+
+/// The face is never smooth: how much farther back it is at a place, more and less than nothing.
+pub fn rough(along: f32, y: f32) -> f32 { 0.05 * grain.at(along / 0.31, y / 0.27, 632) + 0.12 * grain.at(along / 1.1, y / 0.8, 633) + 0.15 * grain.at(along / 3.1, y / 2.3, 673) }
+
+test "beds lie on each other, some run out, and they reach the top of a high wall" {
+    let gone: u64 = 0
+    for i in 0..400 {
+        let along = 800.0 + i.to_f32() * 0.7
+        let s = stack(piece(before(along)), along)
+        for k in 0..19 {
+            assert s[k + 1] >= s[k]
+            if s[k + 1] - s[k] < 0.01 { gone += 1 }
+        }
+        assert s[1] < 0.6 && s[19] > 8.0
+        assert joint(before(along)) <= along && joint(before(along) + 1) > along
+    }
+    assert gone > 100
+}

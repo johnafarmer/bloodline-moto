@@ -1,0 +1,129 @@
+// One big cylinder, a clutch and five gears that shift by themselves. What it does here is what is heard.
+namespace ride
+
+@derive(Copy)
+pub struct Motor {
+    /// Radians a second.
+    pub revs: f32
+    /// 0 is the first gear.
+    pub gear: u32
+    /// The throttle as the engine has it, after the helps and the shifts.
+    pub throttle: f32
+    /// How hard it works, from -1 (dragged along) to 1.
+    pub load: f32
+    /// 1 when the clutch holds, 0 when it is pulled.
+    pub clutch: f32
+    /// Seconds left of the shift that is going on.
+    pub shifting: f32
+    pub limited: bool
+    /// Seconds in which the closed engine still spits.
+    pub spitting: f32
+    /// Newton meters into the gearbox.
+    pub torque: f32
+    priv lazy: f32
+    priv rest: f32
+    priv raising: bool
+}
+
+pub const IDLING: Motor = Motor {
+    revs: IDLE, gear: 0, throttle: 0.0, load: 0.0, clutch: 0.0, shifting: 0.0, limited: false, spitting: 0.0, torque: 0.0, lazy: 0.0, rest: 0.0,
+    raising: true,
+}
+
+/// Turns a minute, as a dial shows them.
+pub fn Motor.per_minute(m: Motor) -> f32 { m.revs * 9.5493 }
+
+pub fn Motor.ratio(m: Motor) -> f32 { GEARS[m.gear.to_u64()] }
+
+/// The gear for a speed, for a bike that is put down rolling.
+fn Motor.fit(mut m: Motor, speed: f32) {
+    let turning = std.f32.max(speed, 0.0) / WHEEL
+    m.gear = 0
+    while m.gear < 4 && turning * GEARS[m.gear.to_u64()] > 640.0 { m.gear += 1 }
+    m.revs = std.f32.max(IDLE, turning * m.ratio())
+    m.shifting = 0.0
+    m.spitting = 0.0
+    m.limited = false
+}
+
+/// Chooses the gear. `rolling` is how fast the wheel would turn without slipping.
+fn Motor.shift(mut m: Motor, rolling: f32, grounded: bool, mut said: u32) {
+    m.rest = std.f32.max(0.0, m.rest - STEP)
+    if m.shifting > 0.0 {
+        m.shifting = std.f32.max(0.0, m.shifting - STEP)
+        return
+    }
+    if !grounded || m.rest > 0.0 { return }
+    let now = rolling * m.ratio()
+    let up = 480.0 + 420.0 * m.lazy
+    let down = 300.0 + 300.0 * m.lazy
+    // On the limiter with the wheel nearly at that speed, waiting any longer gains nothing.
+    if m.gear < 4 && (now > up || m.limited && now > up * 0.85) && m.throttle > 0.12 {
+        m.gear += 1
+        m.raising = true
+        said |= SAID_SHIFT_UP
+    } else if m.gear > 0 && rolling * GEARS[(m.gear - 1).to_u64()] < down + 60.0 {
+        m.gear -= 1
+        m.raising = false
+        said |= SAID_SHIFT_DOWN
+    } else {
+        return
+    }
+    m.shifting = SHIFT_CUT + SHIFT_BACK
+    m.rest = 0.38
+}
+
+/// Newton meters the crank gives at these revs and this throttle.
+fn Motor.pull(m: Motor, throttle: f32) -> f32 {
+    let off = (m.revs - TORQUE_AT) / TORQUE_AT
+    let full = std.f32.max(6.0, TORQUE * (1.0 - 0.85 * off * off))
+    let drag = ENGINE_DRAG + ENGINE_DRAG_GROWS * m.revs / LIMIT
+    let calm = if m.revs < IDLE { (IDLE - m.revs) * 0.25 } else { 0.0 }
+    let fire = if m.limited { 0.0 } else { throttle * (full + drag) }
+    fire - drag + calm + if m.revs < IDLE * 1.15 { drag } else { 0.0 }
+}
+
+/// One step of the engine against a wheel that turns at `turning`. Returns what reaches the wheel. `Motor.settle` must follow once the wheel has
+/// moved, because clutch and wheel pull on each other within a step. `slipper` is the most the engine may hold the wheel back, in newton meters.
+fn Motor.drive(mut m: Motor, wanted: f32, turning: f32, slipper: f32, pulled: bool, mut said: u32, rolling: f32 = 0.0) -> Drive {
+    let before = m.throttle
+    let cut = m.shifting > SHIFT_BACK
+    // Down a gear the rider blips; up a gear the spark is cut.
+    let asked = if m.shifting > 0.0 { if m.raising { if cut { 0.0 } else { wanted } } else { std.f32.max(wanted, 0.55) } } else { wanted }
+    m.throttle = ease(m.throttle, asked, if asked > before { 26.0 } else { 38.0 })
+    m.lazy = ease(m.lazy, wanted, if wanted > m.lazy { 5.0 } else { 0.9 })
+    // Save the extra revs for road speed. A spinning tire alone cannot call for them.
+    let extra = if m.gear == 4 { FIFTH * std.f32.smoothstep(31.5, 33.0, rolling * WHEEL) } else { 0.0 }
+    if m.limited { m.limited = m.revs > LIMIT_BACK + extra } else if m.revs > LIMIT + extra {
+        m.limited = true
+        said |= SAID_LIMITER
+    }
+    if wanted < 0.08 && before > 0.3 && m.revs > 560.0 && m.spitting <= 0.0 { m.spitting = 0.35 + (m.revs - 560.0) * 0.0025 }
+    m.spitting = if wanted > 0.2 { 0.0 } else { std.f32.max(0.0, m.spitting - STEP) }
+    let bite = std.f32.smoothstep(185.0, 400.0, m.revs)
+    let let_out = if cut { 0.0 } else if m.shifting > 0.0 { 1.0 - m.shifting / SHIFT_BACK } else { 1.0 }
+    m.clutch = if pulled { 0.0 } else { bite * let_out }
+    let ratio = m.ratio()
+    let most = CLUTCH * m.clutch
+    let gap = m.revs - turning * ratio
+    let least = std.f32.min(slipper / ratio, most)
+    let asks = gap / GIVE * most
+    m.torque = std.f32.clamp(asks, -least, most)
+    let firm = if asks > -least && asks < most { most / GIVE * ratio * ratio } else { 0.0 }
+    Drive { turn: m.torque * ratio, firm, brake: 0.0, weight: REAR_SPIN_WEIGHT }
+}
+
+/// The clutch holds fully once engine and wheel are this far apart, in radians a second at the crank.
+const GIVE: f32 = 50.0
+
+/// The engine's own half of the step, once the wheel has gone from `before` to `after`.
+fn Motor.settle(mut m: Motor, drive: Drive, before: f32, after: f32) {
+    let ratio = m.ratio()
+    m.torque -= drive.firm / ratio * (after - before)
+    let made = m.pull(m.throttle)
+    let firm = drive.firm / (ratio * ratio)
+    m.revs = std.f32.clamp(m.revs + STEP * (made - m.torque) / (FLYWHEEL + STEP * firm), 60.0, 1150.0)
+    // In a shift the revs go where the next gear wants them, so that the clutch comes back without a blow.
+    if m.shifting > 0.0 { m.revs = ease(m.revs, std.f32.max(IDLE, after * ratio), 32.0) }
+    m.load = std.f32.clamp(made / TORQUE, -1.0, 1.0)
+}

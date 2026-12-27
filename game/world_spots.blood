@@ -1,0 +1,63 @@
+// Views from the saddle, so far along the trail and with somebody ahead: the named shots of a place, in motion.
+namespace world
+
+/// Start a little uphill so the suspension, hands and eyes have time to follow the ride.
+/// Hold the view and let the same rider go on to pose for it.
+fn saddle(mut w: World, mark: f32, shot: shots.Shot) -> bool {
+    let along = mark - shot.back
+    let start = along - 56.5
+    let s = w.land[0].trail.at(start)
+    let r = ride.Ride.new(w.land[0], place(s, s.speed), w.seed)
+    let pilot = ride.Rider.new(ride.GOOD, start, w.seed)
+    w.head = eye.Eye.new(r.pose())
+    w.pose = r.pose()
+    w.hold = bike_hands.RESTS
+    w.blood = liquid.still()
+    w.pulse = bike_heart.Pulse {}
+    w.felt = DOWN
+    w.crew.all.clear()
+    settle(mut w)
+    w.apart = true
+    w.lens = 0.0
+    for _ in 0..600 {
+        if pilot.along >= along { break }
+        let hands = pilot.step(w.land[0].trail, r)
+        r.step(w.land[0], hands)
+        let _ = solid.touch(w.land[0], mut r, trail.Near { along: pilot.along, side: pilot.off })
+        if pilot.along >= along { break }
+        w.ride = r
+        w.near = trail.Near { along: pilot.along, side: pilot.off }
+        w.posed = w.pose
+        w.pose = r.pose()
+        w.hold.step(w.pose)
+        w.pulse.step(w.pose)
+        w.pulsed = w.pulse.flow()
+        slosh(mut w)
+        w.head.step(w.pose, bend(w))
+    }
+    // The one ahead rides like the rivals do, on a line of theirs.
+    let line = rivals.way(w.land[0].trail, 0.0, 0.0)
+    let s = w.land[0].trail.at(start)
+    let r = ride.Ride.new(w.land[0], place(s, s.speed), w.seed)
+    let pilot = ride.Rider.new(ride.Skill { line: 0.0, ..ride.GOOD }, start, w.seed)
+    for _ in 0..600 {
+        let hands = pilot.step(line, r)
+        hands.slide = rivals.steps_out(r.pose(), w.land[0].trail.at(pilot.along + 4.0).bend, 0.5)
+        r.step(w.land[0], hands)
+        let _ = solid.touch(w.land[0], mut r, trail.Near { along: pilot.along, side: line.side(pilot.along) + pilot.off })
+        stir(mut w, r.pose(), pilot.along)
+        if pilot.along >= along + shot.gap {
+            w.crew.all.push(bike_whole_ride.stance(r.pose(), 3, 0.62, false))
+            w.now = w.head.look
+            if shot.left != 0.0 {
+                // A wide picture already catches more of the shelf at the left.
+                let glance = shot.left * std.f32.min(1.0, 0.6 / across(w))
+                w.now.turn = w.now.turn.after(space.turn(space.UP, glance))
+            }
+            w.was = w.now
+            w.posed = w.pose
+            return true
+        }
+    }
+    false
+}

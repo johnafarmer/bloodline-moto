@@ -1,0 +1,64 @@
+// How the Dolomites are looked at: the six views from the saddle and where the bike waits.
+namespace dolomites
+
+/// Where the bike waits before a race: on the high shoulder behind the start. The meadow drops into the valley to the left of the three towers.
+const WAITS: ride.Place = ride.Place { x: -208.0, z: 268.0, heading: -0.22576, speed: 0.0 }
+
+pub fn stand() -> ride.Place { WAITS }
+
+/// Keep the mark that places the family on the shelf. Take their picture a little before it.
+pub fn shot(t: trail.Trail, name: str) -> Option<(f32, shots.Shot)> {
+    match name {
+        "dust" => .Some((t.mark(47) + 42.0, shots.Shot { gap: 7.0 })),
+        "lip" => .Some((t.hop(7).lip() - 5.0, shots.Shot { gap: 10.0 })),
+        "bank" => .Some((t.mark(STAND) - 13.0, shots.Shot { gap: 12.0, back: 3.0, left: 0.10 })),
+        "flock" => .Some((t.mark(57) - 7.5, shots.Shot { gap: 8.0 })),
+        "spur" => .Some((t.mark(51) - 20.0, shots.Shot { gap: 13.0 })),
+        "thread" => .Some((t.mark(45) + 33.0, shots.Shot { gap: 16.0 })),
+        _ => .None,
+    }
+}
+
+/// The mark that places people and sheep, in meters along the trail.
+fn seen_from(t: trail.Trail, name: str) -> f32 { if shot(t, name) is .Some((along, _)) { along } else { 0.0 } }
+
+/// The flock and a family stand where the shots `flock`, `spur` and `bank` look.
+pub fn sights(t: trail.Trail) -> shots.Sights { shots.Sights { line: seen_from(t, "flock") + 12.5, groups: seen_from(t, "spur") + 9.0, family: seen_from(t, "bank") + 7.0 } }
+
+/// One street on the far side of the pass. Lay it out around its own middle
+/// to give the arches full houses all the way around the curve.
+pub fn valley_street() -> city_plan.Plan {
+    let (all, posts): (Vec<city_plan.Solid>, Vec<city_plan.Solid>) = ([], [])
+    city_plan.Line {
+        at: space.v3(0.0, 2317.0, 0.0), along: city_plan.level(0.83), from: -15, to: 16,
+        high: 1, wide: 1, feet: [(-15, 0), (-5, 0), (5, 0), (15, 0)], post: 1, close: true, unit: 1.0, low: false,
+    }.build(mut all, mut posts)
+    all[0].square = .Some(14)
+    for post in posts { all.push(post) }
+    let p = city_plan.make(move all)
+    for i in 0..p.near.len() { p.near[i].at = p.near[i].at.plus(space.v3(-2710.0, 0.0, -1750.0)) }
+    p
+}
+
+/// Where to leave bare earth on the approach to the stand. The same cut
+/// goes into the grass map as into the paint on the ground.
+pub fn approach() -> str {
+    shade.Glsl"""
+          // A wheel-worn approach to the stand in the high meadow. It lies
+          // on the turf and bends back down over the lip of the ridge.
+          if (ON_STAND) {
+            vec2 here = p - vec2(${WAITS.x}, ${WAITS.z});
+            // Give the blue ranges beyond the valley enough relief to clear the roofs.
+            g.high += 0.79 * smoothstep(6800.0, 13500.0, length(here)) * (b.x + level - 250.0);
+            float d = -here.y;
+            float line = d * (2.18 - 2.84 * smoothstep(0.15, 2.8, d)) - 1.65 * sin(0.80 * d) - 0.22 * d * sin(0.41 * d);
+            float off = here.x - line;
+            float edge = abs(off) + 0.12 * grain(p * 4.0, 657u) + 0.04 * grain(p * 16.0, 658u);
+            float path = (1.0 - smoothstep(0.69, 0.91, edge)) * (1.0 - smoothstep(48.0, 60.0, abs(d)));
+            g.dirt = max(g.dirt, path);
+            g.worn += (1.1 - edge) * path;
+            g.loose += 0.45 * path;
+            if (path > 0.0) g.cut.wear.y = off;
+          }
+        """
+}

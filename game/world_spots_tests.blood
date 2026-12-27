@@ -1,0 +1,16 @@
+namespace world
+
+@tag("native")
+test "each view down the trail has a moving eye, a saddle and a rider ahead" {
+    let w = new(7, BLIND)
+    while rise(mut w) < 1.0 {}
+    for name in ["dust", "lip", "bank", "flock", "spur", "thread"] {
+        assert spot(mut w, name)
+        assert seat(w, 0.0).is_some()
+        assert w.pose.phase is .Riding
+        assert w.now.going.long() > 0.0
+        assert w.crew.all.len() == 1
+        let to = w.crew.all[0].at.minus(w.now.at)
+        assert to.dot(w.now.turn.apply(space.AHEAD)) > 0.0
+    }
+}

@@ -1,0 +1,70 @@
+// The few sums about directions and angles that riding needs and `space` does not have.
+namespace ride
+
+/// The three directions of a turned thing.
+@derive(Copy)
+pub struct Frame {
+    pub right: space.V3
+    pub up: space.V3
+    pub ahead: space.V3
+}
+
+@inline
+pub fn frame(q: space.Turn) -> Frame {
+    let xx = q.x * q.x
+    let yy = q.y * q.y
+    let zz = q.z * q.z
+    Frame {
+        right: space.v3(1.0 - 2.0 * (yy + zz), 2.0 * (q.x * q.y + q.w * q.z), 2.0 * (q.x * q.z - q.w * q.y)),
+        up: space.v3(2.0 * (q.x * q.y - q.w * q.z), 1.0 - 2.0 * (xx + zz), 2.0 * (q.y * q.z + q.w * q.x)),
+        ahead: space.v3(-2.0 * (q.x * q.z + q.w * q.y), -2.0 * (q.y * q.z - q.w * q.x), 2.0 * (xx + yy) - 1.0),
+    }
+}
+
+/// A place so far to the right, up and ahead of `from`.
+@inline
+pub fn Frame.at(f: Frame, from: space.V3, right: f32, up: f32, ahead: f32) -> space.V3 {
+    from.along(f.right, right).along(f.up, up).along(f.ahead, ahead)
+}
+
+/// Heading `heading` (0 is toward -z, growing to the right), nose up by `pitch`, leaned to the right by `lean`.
+pub fn turned(heading: f32, pitch: f32, lean: f32) -> space.Turn {
+    space.turn(space.UP, -heading).after(space.turn(space.RIGHT, pitch)).after(space.turn(space.AHEAD, lean))
+}
+
+/// The way of a heading, level.
+@inline
+pub fn way_of(heading: f32) -> space.V3 {
+    let s = std.f32.sin_cos(heading)
+    space.v3(s.0, 0.0, -s.1)
+}
+
+/// The heading of a way.
+@inline
+pub fn heading_of(a: space.V3) -> f32 { std.f32.atan2(a.x, -a.z) }
+
+/// The same way with length 1, or `other` when it has none.
+@inline
+fn unit_or(a: space.V3, other: space.V3) -> space.V3 {
+    let long = a.long()
+    if long > 0.000001 { a.times(1.0 / long) } else { other }
+}
+
+/// No longer than `most`.
+pub fn capped(a: space.V3, most: f32) -> space.V3 {
+    let long = a.long()
+    if long > most { a.times(most / long) } else { a }
+}
+
+fn is_sound(a: space.V3) -> bool { std.f32.is_finite(a.x) && std.f32.is_finite(a.y) && std.f32.is_finite(a.z) }
+
+/// An angle brought between -PI and PI.
+pub fn wrapped(angle: f32) -> f32 { angle - std.f32.floor((angle + std.f32.PI) / std.f32.TAU) * std.f32.TAU }
+
+/// `now` on its way to `goal`. `rate` is how much of the gap closes in a second. Calm for any rate.
+@inline
+pub fn ease(now: f32, goal: f32, rate: f32) -> f32 { now + (goal - now) * (rate * STEP / (1.0 + rate * STEP)) }
+
+/// `now` moved toward `goal` by no more than `most`.
+@inline
+fn toward_by(now: f32, goal: f32, most: f32) -> f32 { now + std.f32.clamp(goal - now, -most, most) }

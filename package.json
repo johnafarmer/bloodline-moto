@@ -1,0 +1,21 @@
+{
+  "name": "bloodline",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "build": "tools/build.sh",
+    "pack-game": "node tools/pack.mjs",
+    "look": "node tools/look.mjs",
+    "measure": "node tools/measure.mjs",
+    "test": "node --test tests/*.test.js",
+    "test:page": "node --test tests/page/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.2"
+  }
+}

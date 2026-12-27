@@ -1,0 +1,250 @@
+// Towers and crags. Each is one body of rock cut into buttresses that stand in five layers, one behind the other and each higher than
+// the one before. No two buttresses end at the same height, and deep chimneys part them. So a tower climbs in broken shoulders to a blunt peak. On the
+// side that looks at the trail the outer layer has fallen off, and the great pale face behind it stands bare. One description gives both the height of
+// the ground and, for drawing, any point on the skin.
+namespace towers
+
+@derive(Copy)
+pub struct Block {
+    pub x: f32
+    pub z: f32
+    /// The way its long side runs, length 1.
+    pub ax: f32
+    pub az: f32
+    /// Half its length and half its depth at the foot.
+    pub long: f32
+    pub deep: f32
+    pub foot: f32
+    pub top: f32
+    /// How quickly it narrows: 0.5 a broad stump, 1.2 a sharp peak.
+    pub sharp: f32
+    /// How much farther it reaches to its left, against its long way, than to its right.
+    pub lean: f32
+    /// How much of the outer layer has fallen off in front, 0 to 1.
+    pub bare: f32
+    pub seed: u32
+}
+
+/// A rock standing by itself. `ax` and `az` are the way its long side runs.
+pub fn tooth(x: f32, z: f32, ax: f32, az: f32, long: f32, deep: f32, foot: f32, top: f32, sharp: f32, seed: u32) -> Block {
+    Block { x, z, ax, az, long, deep, foot, top, sharp, lean: 0.1, bare: 0.4, seed }
+}
+
+pub const LAYERS: u64 = 5
+/// How far in each layer stands, how high its lowest and its highest buttress ends, both as a part of the whole, and how many there are around a big one.
+priv const IN: [f32; 5] = [0.0, 0.14, 0.31, 0.49, 0.67]
+priv const LOW: [f32; 5] = [0.18, 0.38, 0.54, 0.69, 0.84]
+priv const HIGH: [f32; 5] = [0.48, 0.63, 0.76, 0.87, 0.95]
+priv const MANY: [f32; 5] = [11.0, 10.0, 8.0, 6.0, 5.0]
+/// How much a wall leans back: this much of its breadth is gone by the top.
+priv const BACK: f32 = 0.24
+/// How steeply the shoulder of a buttress climbs to the wall behind it.
+priv const ROOF: f32 = 0.18
+
+/// The wall of one layer in one direction.
+@derive(Copy)
+priv struct Wall {
+    /// How far out it stands at the foot, and how high it goes, as parts of the block.
+    reach: f32
+    top: f32
+    /// How deep in a chimney it is, 0 to 1.
+    cleft: f32
+    /// How lately rock fell off here, 0 to 1.
+    fresh: f32
+}
+
+/// The flat faces a block is cut by, as ways they look.
+priv const CUTS: [[f32; 2]; 8] = [[1.0, 0.0], [0.7071, 0.7071], [0.0, 1.0], [-0.7071, 0.7071], [-1.0, 0.0], [-0.7071, -0.7071], [0.0, -1.0], [0.7071, -0.7071]]
+
+/// How far the outline of a block is from its middle. `u` and `v` are the way out, length 1, in the block's own measure.
+priv fn outline(k: Block, u: f32, v: f32) -> f32 {
+    let reach: f32 = 9.0
+    for i in 0..8 {
+        let toward = u * CUTS[i][0] + v * CUTS[i][1]
+        if toward > 0.05 { reach = reach.min(((if i % 2 == 0 { 0.88 } else { 0.97 }) + 0.14 * grain.unit(grain.hash(i.to_i32(), 7, k.seed), 0)) / toward) }
+    }
+    reach * (1.0 + k.lean * (-u).max(0.0))
+}
+
+/// `turn` goes around once, 0 to 1. `ahead` is how much this side looks at the trail, -1 to 1.
+priv fn wall(k: Block, turn: f32, ahead: f32, n: u64) -> Wall {
+    let seed = k.seed * 16 + n.to_u32()
+    // Some are broad and some narrow, and all of them close up again after one turn.
+    let a = std.f32.TAU * grain.unit(grain.hash(1, 9, seed), 0)
+    let c = std.f32.TAU * grain.unit(grain.hash(2, 9, seed), 1)
+    let t = std.f32.rem_euclid(turn + 0.020 * (std.f32.TAU * 2.0 * turn + a).sin() + 0.014 * (std.f32.TAU * 3.0 * turn + c).sin(), 1.0)
+    let many = (MANY[n] * (0.52 + 0.48 * (k.long / 150.0).min(1.0))).round()
+    let s = t * many
+    let i = s.floor()
+    let f = s - i
+    let h = grain.hash(i.to_i32(), 1, seed)
+    // Each buttress is three ribs, nearly but not quite alike.
+    let i3 = (s * 3.0).floor()
+    let f3 = s * 3.0 - i3
+    let h3 = grain.hash(i3.to_i32(), 2, seed)
+    let chimney = (1.0 - f.min(1.0 - f) / (0.05 + 0.07 * grain.unit(h, 1))).max(0.0)
+    let crack = (1.0 - f3.min(1.0 - f3) / 0.16).max(0.0)
+    let deep = 0.035 + 0.15 * grain.unit(h, 2) * grain.unit(h, 2)
+    let reach = (1.0 - k.sharp * IN[n]) * (1.0 + 0.14 * (grain.unit(h, 0) - 0.5) + 0.085 * (grain.unit(h3, 0) - 0.5))
+    let top = LOW[n] + (HIGH[n] - LOW[n]) * grain.unit(h, 3) + 0.10 * (grain.unit(h3, 1) - 0.5)
+    // In front the outer layer is gone, and the one behind stands forward and sheer.
+    let front = k.bare * grain.step(0.42, 0.80, ahead)
+    let fresh = 0.55 * grain.step(0.60, 0.95, grain.unit(h3, 2)) * (1.0 - 0.5 * n.to_f32() / 4.0)
+    if n == 0 {
+        // What is left of it lies buried under the face.
+        reach = grain.mix(reach, 0.7, front)
+        top *= 1.0 - front
+        fresh = grain.mix(fresh, 1.0, front)
+    } else if n == 1 {
+        reach = grain.mix(reach, 0.90 + 0.03 * (grain.unit(h3, 0) - 0.5), front)
+        top = grain.mix(top, 0.52 + 0.13 * grain.unit(h, 3) + 0.05 * grain.unit(h3, 1), front)
+        chimney *= 1.0 - 0.45 * front
+        fresh = grain.mix(fresh, 1.0, front)
+    }
+    // Ribs end round, not square.
+    let round = (2.0 * f3 - 1.0).abs()
+    top -= 0.022 * round * round * round + 0.05 * chimney
+    Wall { reach: reach - chimney * deep - crack * 0.013, top: top.clamp(0.02, 0.97), cleft: (chimney * (0.4 + 4.0 * deep) + 0.35 * crack).min(1.0), fresh }
+}
+
+/// How high a layer is at a distance from the middle, as a part of the whole. The last one goes on over the peak.
+priv fn climb(w: Wall, r: f32, last: bool) -> f32 {
+    if r >= w.reach { return 0.0 }
+    let rim = w.reach * (1.0 - BACK * w.top)
+    if r >= rim { return (1.0 - r / w.reach) / BACK }
+    if !last { return w.top + ROOF * (rim - r) }
+    // The peak is blunt. What is broken about it comes later, from the map and not from the middle.
+    let t = 1.0 - r / rim
+    w.top + (0.965 - w.top) * (t * 3.0).min(1.0)
+}
+
+/// Everything about one direction out from the middle of a block.
+@derive(Copy)
+pub struct Side {
+    priv walls: [Wall; 5]
+    /// The way out on the map for one part of the block.
+    priv wx: f32
+    priv wz: f32
+    priv u: f32
+}
+
+priv fn side(k: Block, u: f32, v: f32) -> Side {
+    let turn = v.atan2(u) / std.f32.TAU + 0.5
+    let far = outline(k, u, v)
+    Side {
+        walls: [wall(k, turn, v, 0), wall(k, turn, v, 1), wall(k, turn, v, 2), wall(k, turn, v, 3), wall(k, turn, v, 4)]
+        wx: far * (u * k.long * k.ax - v * k.deep * k.az), wz: far * (u * k.long * k.az + v * k.deep * k.ax), u
+    }
+}
+
+priv fn Side.high(s: Side, r: f32, many: u64) -> f32 {
+    let best: f32 = 0.0
+    for n in 0..many { best = best.max(climb(s.walls[n], r, n + 1 == LAYERS)) }
+    best
+}
+
+/// Blocks that stand and blocks that fell, up where the peak is: how much is added to a height `y`, as a part of the whole.
+priv fn broken(k: Block, x: f32, z: f32, y: f32) -> f32 {
+    let much = grain.step(0.80, 0.93, y)
+    if much <= 0.0 { return 0.0 }
+    let size = k.long * 0.21
+    let u = (x * k.ax + z * k.az) / size
+    let v = (z * k.ax - x * k.az) / size
+    let a = grain.unit(grain.hash((u + 0.3 * grain.at(v, 0.5, k.seed)).floor().to_i32(), v.floor().to_i32(), k.seed + 300), 0)
+    let b = grain.unit(grain.hash((u * 2.3).floor().to_i32(), (v * 2.3 + 0.4).floor().to_i32(), k.seed + 301), 1)
+    much * (0.070 * a + 0.026 * b - 0.060)
+}
+
+/// The height of a block's rock over a place on the map, or a very low number beside it.
+pub fn Block.height(k: Block, x: f32, z: f32) -> f32 {
+    let dx = x - k.x
+    let dz = z - k.z
+    if dx.abs().max(dz.abs()) > k.long.max(k.deep) * 1.5 { return -9999.0 }
+    let u = (dx * k.ax + dz * k.az) / k.long
+    let v = (dz * k.ax - dx * k.az) / k.deep
+    let far = (u * u + v * v).sqrt()
+    if far > 1.5 { return -9999.0 }
+    let du = if far > 0.001 { u / far } else { 1.0 }
+    let dv = if far > 0.001 { v / far } else { 0.0 }
+    let r = far / outline(k, du, dv)
+    if r > 1.12 { return -9999.0 }
+    let y = side(k, du, dv).high(r, LAYERS)
+    if y <= 0.0 { -9999.0 } else { k.foot + (k.top - k.foot) * (y + broken(k, x, z, y)) }
+}
+
+/// How many rows of corners the skin has: so many up each wall, and the rest over the peak.
+priv const RISE: [u32; 5] = [10, 11, 8, 7, 6]
+priv const CREST: u32 = 12
+pub const ROWS: u32 = 54
+
+/// One column of the skin, `turn` around the block.
+pub fn Block.column(k: Block, turn: f32) -> Side {
+    let (sn, cs) = ((turn - 0.5) * std.f32.TAU).sin_cos()
+    side(k, cs, sn)
+}
+
+/// A corner of the skin.
+@derive(Copy)
+pub struct Corner {
+    pub at: space.V3
+    pub cleft: f32
+    pub fresh: f32
+}
+
+/// Row `row` of a column, from the foot up.
+pub fn Side.corner(s: Side, k: Block, row: u32) -> Corner {
+    let n: u64 = 0
+    let j = row
+    while n < LAYERS && j >= RISE[n] {
+        j -= RISE[n]
+        n += 1
+    }
+    let r: f32 = 0.0
+    let y: f32 = 0.0
+    let cleft: f32 = 0.0
+    let fresh: f32 = 0.0
+    if n == LAYERS {
+        let w = s.walls[LAYERS - 1]
+        r = w.reach * (1.0 - BACK * w.top) * (1.0 - (j + 1).to_f32() / CREST.to_f32())
+        y = s.high(r, LAYERS)
+        cleft = w.cleft * 0.5 * r
+    } else {
+        let w = s.walls[n]
+        // Where this wall comes out of the shoulders in front of it.
+        let low: f32 = 0.0
+        if n > 0 {
+            low = s.walls[n - 1].top
+            for _ in 0..4 { low = s.high(w.reach * (1.0 - BACK * low.min(1.0)), n) }
+        }
+        let t = j.to_f32() / (RISE[n] - 1).to_f32()
+        y = low + (w.top.max(low) - low) * t
+        r = w.reach * (1.0 - BACK * y)
+        // Dark at the back of a shoulder.
+        cleft = w.cleft.max(if n > 0 { 0.55 * (1.0 - (y - low) * 14.0).max(0.0) } else { 0.0 })
+        // It broke off higher on the right than on the left.
+        fresh = w.fresh * (1.0 - grain.step(0.34, 0.60, y - 0.16 * s.u))
+    }
+    let x = k.x + s.wx * r
+    let z = k.z + s.wz * r
+    Corner { at: space.v3(x, k.foot + (k.top - k.foot) * (y + broken(k, x, z, y)), z), cleft, fresh }
+}
+
+/// The highest of these rocks over a place, or a very low number where there is none.
+pub fn height(rocks: [Block], x: f32, z: f32) -> f32 {
+    let best: f32 = -9999.0
+    for i in 0..rocks.len() {
+        let r = rocks[i].long.max(rocks[i].deep) * 1.4
+        if (x - rocks[i].x).abs() > r || (z - rocks[i].z).abs() > r { continue }
+        best = best.max(rocks[i].height(x, z))
+    }
+    best
+}
+
+/// Whether a block could reach into a square around a place.
+pub fn close(rocks: [Block], x: f32, z: f32, by: f32) -> bool {
+    for i in 0..rocks.len() {
+        let r = rocks[i].long.max(rocks[i].deep) * 1.4 + by
+        if (x - rocks[i].x).abs() < r && (z - rocks[i].z).abs() < r { return true }
+    }
+    false
+}

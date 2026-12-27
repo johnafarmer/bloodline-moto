@@ -1,0 +1,342 @@
+// The shapes a district is put together from: walls, roofs, towers, trees. Everything is measured in meters on the ground of its district.
+namespace city_build
+
+// What a surface is made of. city_look.blood paints each.
+pub const WALL: u32 = 0
+pub const ROOF: u32 = 1
+pub const LEAF: u32 = 2
+pub const STREET: u32 = 3
+pub const STONE: u32 = 4
+pub const ARCADE: u32 = 5
+pub const COPPER: u32 = 6
+/// The pale front of something great: tall windows between flat pillars.
+pub const GRAND: u32 = 7
+/// Vines and vegetables in rows.
+pub const VINE: u32 = 8
+/// The dark at the back of a great arch.
+pub const DEEP: u32 = 9
+/// Leaves that hang over an edge, ragged at their lower end.
+pub const HANG: u32 = 10
+/// Sheets and towels drying over a balcony rail.
+pub const CLOTH: u32 = 11
+/// The pale cap of a parapet, out in the sun.
+pub const LIMESTONE: u32 = 12
+/// Planted terraces behind a stair.
+pub const GARDEN: u32 = 13
+
+/// Five words for each corner: place and shade, way it looks, place on its wall in meters, and what it is.
+pub const CORNER: u64 = 5
+
+pub struct Shape {
+    pub corners: Vec<u32>
+    pub faces: Vec<u32>
+    /// 0 has everything, 1 leaves out what is small, 2 keeps the outline.
+    pub plain: u32
+    /// Everything stands with its back to a wall, so backs are left out.
+    pub backed: bool
+}
+
+pub fn Shape.new(plain: u32) -> Shape { Shape { corners: [], faces: [], plain, backed: false } }
+
+/// Where something stands: its middle on the ground, and three ways: along its front, up, and out of its front.
+@derive(Copy)
+pub struct Spot {
+    pub at: space.V3
+    pub side: space.V3
+    pub up: space.V3
+    pub front: space.V3
+}
+
+@inline
+pub fn Spot.point(s: Spot, x: f32, y: f32, z: f32) -> space.V3 { s.at.along(s.side, x).along(s.up, y).along(s.front, z) }
+
+@inline
+pub fn Spot.way(s: Spot, x: f32, y: f32, z: f32) -> space.V3 { s.side.times(x).along(s.up, y).along(s.front, z) }
+
+pub fn Spot.moved(s: Spot, x: f32, y: f32, z: f32) -> Spot { Spot { at: s.point(x, y, z), side: s.side, up: s.up, front: s.front } }
+
+/// The same way around, but standing on its head.
+pub fn Spot.hung(s: Spot) -> Spot { Spot { at: s.at, side: s.side.times(-1.0), up: s.up.times(-1.0), front: s.front } }
+
+/// Turned by a quarter to the left.
+pub fn Spot.quarter(s: Spot) -> Spot { Spot { at: s.at, side: s.front, up: s.up, front: s.side.times(-1.0) } }
+
+/// What a surface is, which house it belongs to, and how much of the sky its lower and upper edge see.
+@derive(Copy)
+pub struct Stuff {
+    pub kind: u32
+    pub luck: u32
+    pub low: f32
+    pub high: f32
+    /// How high the whole wall is in meters, so that a roof can throw its shade on it. 0 for what has no roof.
+    pub tall: f32 = 0.0
+}
+
+fn Shape.corner(mut s: Shape, p: space.V3, n: space.V3, u: f32, v: f32, open: f32, what: Stuff) {
+    s.corners.push(stage.halves(p.x, p.y))
+    s.corners.push(stage.halves(p.z, open))
+    s.corners.push(stage.tens(n.x, n.y, n.z))
+    s.corners.push(stage.halves(u, v))
+    s.corners.push(what.kind | (what.luck & 255) << 8 | (what.luck >> 8 & 255) << 16 | std.f32.min(what.tall * 4.0, 255.0).to_u32() << 24)
+}
+
+fn Shape.count(s: Shape) -> u32 { (s.corners.len() / CORNER).to_u32() }
+
+/// Four corners, against the clock when seen from outside. The first two are the lower edge. `u` and `v` say where it lies on its wall.
+pub fn Shape.quad(mut s: Shape, a: space.V3, b: space.V3, c: space.V3, d: space.V3, u: f32, v: f32, what: Stuff) {
+    let n = b.minus(a).cross(d.minus(a)).unit()
+    let wide = b.minus(a).long()
+    let high = d.minus(a).long()
+    let k = s.count()
+    s.corner(a, n, u, v, what.low, what)
+    s.corner(b, n, u + wide, v, what.low, what)
+    s.corner(c, n, u + wide, v + high, what.high, what)
+    s.corner(d, n, u, v + high, what.high, what)
+    for i in [0u32, 1u32, 2u32, 0u32, 2u32, 3u32] { s.faces.push(k + i) }
+}
+
+pub fn Shape.three(mut s: Shape, a: space.V3, b: space.V3, c: space.V3, u: f32, v: f32, what: Stuff) {
+    let n = b.minus(a).cross(c.minus(a)).unit()
+    let k = s.count()
+    let wide = b.minus(a).long()
+    s.corner(a, n, u, v, what.low, what)
+    s.corner(b, n, u + wide, v, what.low, what)
+    s.corner(c, n, u + wide * 0.5, v + c.minus(a.toward(b, 0.5)).long(), what.high, what)
+    for i in [0u32, 1u32, 2u32] { s.faces.push(k + i) }
+}
+
+/// Four walls. `w` and `d` are half the width and depth, `from` and `to` heights.
+pub fn Shape.walls(mut s: Shape, at: Spot, w: f32, d: f32, from: f32, to: f32, what: Stuff) {
+    s.quad(at.point(-w, from, d), at.point(w, from, d), at.point(w, to, d), at.point(-w, to, d), 0.0, from, what)
+    s.quad(at.point(w, from, d), at.point(w, from, -d), at.point(w, to, -d), at.point(w, to, d), 40.0, from, what)
+    s.quad(at.point(-w, from, -d), at.point(-w, from, d), at.point(-w, to, d), at.point(-w, to, -d), 80.0, from, what)
+    if !s.backed { s.quad(at.point(w, from, -d), at.point(-w, from, -d), at.point(-w, to, -d), at.point(w, to, -d), 120.0, from, what) }
+}
+
+pub fn Shape.lid(mut s: Shape, at: Spot, w: f32, d: f32, y: f32, what: Stuff) { s.quad(at.point(-w, y, d), at.point(w, y, d), at.point(w, y, -d), at.point(-w, y, -d), 0.0, 0.0, what) }
+
+pub fn Shape.box(mut s: Shape, at: Spot, w: f32, d: f32, from: f32, to: f32, what: Stuff) {
+    s.walls(at, w, d, from, to, what)
+    s.lid(at, w, d, to, Stuff { kind: what.kind, luck: what.luck, low: what.high, high: what.high })
+}
+
+/// A roof with two slopes, its ridge along the front, hanging over by `over`. With its two gables.
+pub fn Shape.gable(mut s: Shape, at: Spot, w: f32, d: f32, y: f32, rise: f32, over: f32, luck: u32, open: f32) {
+    let tile = Stuff { kind: ROOF, luck, low: open * 0.85, high: open }
+    let drop = rise * over / d
+    let (x, z) = (w + over * 0.7, d + over)
+    s.quad(at.point(-x, y - drop, z), at.point(x, y - drop, z), at.point(x, y + rise, 0.0), at.point(-x, y + rise, 0.0), 0.0, 0.0, tile)
+    s.quad(at.point(x, y - drop, -z), at.point(-x, y - drop, -z), at.point(-x, y + rise, 0.0), at.point(x, y + rise, 0.0), 0.0, 0.0, tile)
+    let wall = Stuff { kind: WALL, luck, low: open * 0.8, high: open * 0.8 }
+    s.three(at.point(w, y, d), at.point(w, y, -d), at.point(w, y + rise, 0.0), 40.0, y, wall)
+    s.three(at.point(-w, y, -d), at.point(-w, y, d), at.point(-w, y + rise, 0.0), 80.0, y, wall)
+    if s.plain == 0 { s.eaves(at, x, z, y - drop, luck, open) }
+}
+
+/// A roof with four slopes. `d` is the shorter half.
+pub fn Shape.hip(mut s: Shape, at: Spot, w: f32, d: f32, y: f32, rise: f32, over: f32, luck: u32, open: f32) {
+    let tile = Stuff { kind: ROOF, luck, low: open * 0.85, high: open }
+    let drop = rise * over / d
+    let (x, z, r, low, top) = (w + over, d + over, w - d * 0.8, y - drop, y + rise)
+    s.quad(at.point(-x, low, z), at.point(x, low, z), at.point(r, top, 0.0), at.point(-r, top, 0.0), 0.0, 0.0, tile)
+    s.quad(at.point(x, low, -z), at.point(-x, low, -z), at.point(-r, top, 0.0), at.point(r, top, 0.0), 0.0, 0.0, tile)
+    s.three(at.point(x, low, z), at.point(x, low, -z), at.point(r, top, 0.0), 0.0, 0.0, tile)
+    s.three(at.point(-x, low, -z), at.point(-x, low, z), at.point(-r, top, 0.0), 0.0, 0.0, tile)
+    if s.plain == 0 { s.eaves(at, x, z, low, luck, open) }
+}
+
+/// The dark side of a roof that hangs over, for eyes below.
+fn Shape.eaves(mut s: Shape, at: Spot, x: f32, z: f32, y: f32, luck: u32, open: f32) {
+    s.quad(at.point(-x, y, -z), at.point(x, y, -z), at.point(x, y, z), at.point(-x, y, z), 0.0, 0.0, Stuff { kind: STONE, luck, low: open * 0.22, high: open * 0.3 })
+}
+
+/// A floor that sticks out of a wall: its front edge `thick` high, its top, and its dark underside. `what` is what its front is made of.
+pub fn Shape.ledge(mut s: Shape, at: Spot, w: f32, out: f32, thick: f32, top: u32, what: Stuff) {
+    s.quad(at.point(-w, -thick, out), at.point(w, -thick, out), at.point(w, 0.0, out), at.point(-w, 0.0, out), 0.0, 0.0, what)
+    s.quad(at.point(-w, 0.0, out), at.point(w, 0.0, out), at.point(w, 0.0, 0.0), at.point(-w, 0.0, 0.0), 0.0, 0.0, Stuff { kind: top, luck: what.luck, low: 0.85, high: 0.35 })
+    s.quad(at.point(-w, -thick, 0.0), at.point(w, -thick, 0.0), at.point(w, -thick, out), at.point(-w, -thick, out), 0.0, 0.0, Stuff { kind: STONE, luck: what.luck, low: 0.06, high: 0.20 })
+    if s.plain > 1 { return }
+    let end = Stuff { kind: STONE, luck: what.luck, low: 0.2, high: 0.5 }
+    s.quad(at.point(w, -thick, out), at.point(w, -thick, 0.0), at.point(w, 0.0, 0.0), at.point(w, 0.0, out), 0.0, 0.0, end)
+    s.quad(at.point(-w, -thick, 0.0), at.point(-w, -thick, out), at.point(-w, 0.0, out), at.point(-w, 0.0, 0.0), 0.0, 0.0, end)
+}
+
+/// Green that falls over a straight edge: from `more` above it to `long` below it.
+pub fn Shape.hang(mut s: Shape, at: Spot, w: f32, long: f32, more: f32, luck: u32, open: f32) {
+    // The short fringes are cut back to the ledge by the gaps between leaves.
+    if s.plain > 1 && long < 4.5 { return }
+    s.quad(at.point(-w, -long, 0.0), at.point(w, -long, 0.0), at.point(w, more, 0.0), at.point(-w, more, 0.0), 0.0, 0.0, Stuff { kind: HANG, luck, low: open * 0.4, high: open })
+}
+
+/// A wall with a round arch through it, `side` to each side and `top` high. The opening is `w` to each side and begins to bend at `spring`. The wall goes from
+/// `back` to `out` in front of the middle.
+pub fn Shape.arch(mut s: Shape, at: Spot, w: f32, spring: f32, side: f32, top: f32, back: f32, out: f32, what: Stuff) {
+    let many: u32 = [10u32, 6u32, 4u32][s.plain.to_u64()]
+    let inner = Stuff { kind: STONE, luck: what.luck, low: 0.16, high: 0.30 }
+    for n in [-1.0f32, 1.0f32] {
+        let (l, r) = if n < 0.0 { (-side, -w) } else { (w, side) }
+        s.quad(at.point(l, 0.0, out), at.point(r, 0.0, out), at.point(r, spring, out), at.point(l, spring, out), l + side, 0.0, what)
+        s.quad(at.point(l, spring, out), at.point(r, spring, out), at.point(r, top, out), at.point(l, top, out), l + side, spring, what)
+        let (f, b) = if n < 0.0 { (out, back) } else { (back, out) }
+        s.quad(at.point(n * w, 0.0, f), at.point(n * w, 0.0, b), at.point(n * w, spring, b), at.point(n * w, spring, f), 0.0, 0.0, inner)
+    }
+    for i in 0..many {
+        let (s0, c0) = std.f32.sin_cos(i.to_f32() / many.to_f32() * std.f32.PI)
+        let (s1, c1) = std.f32.sin_cos((i + 1).to_f32() / many.to_f32() * std.f32.PI)
+        let (x0, y0, x1, y1) = (-c0 * w, spring + s0 * w, -c1 * w, spring + s1 * w)
+        let k = s.count()
+        let n = at.front
+        s.corner(at.point(x0, y0, out), n, x0 + side, y0, what.high, what)
+        s.corner(at.point(x1, y1, out), n, x1 + side, y1, what.high, what)
+        s.corner(at.point(x1, top, out), n, x1 + side, top, what.high, what)
+        s.corner(at.point(x0, top, out), n, x0 + side, top, what.high, what)
+        for j in [0u32, 1u32, 2u32, 0u32, 2u32, 3u32] { s.faces.push(k + j) }
+        s.quad(at.point(x0, y0, back), at.point(x1, y1, back), at.point(x1, y1, out), at.point(x0, y0, out), 0.0, 0.0, inner)
+    }
+}
+
+/// A roof that comes to a point, from flat pyramids to church spires.
+pub fn Shape.spire(mut s: Shape, at: Spot, w: f32, y: f32, rise: f32, what: Stuff) {
+    let top = at.point(0.0, y + rise, 0.0)
+    s.three(at.point(-w, y, w), at.point(w, y, w), top, 0.0, 0.0, what)
+    s.three(at.point(w, y, w), at.point(w, y, -w), top, 0.0, 0.0, what)
+    s.three(at.point(w, y, -w), at.point(-w, y, -w), top, 0.0, 0.0, what)
+    s.three(at.point(-w, y, -w), at.point(-w, y, w), top, 0.0, 0.0, what)
+}
+
+/// A round thing in rings, each with a height and a width: domes, cypresses, treetops. Smooth all around.
+pub fn Shape.turned(mut s: Shape, at: Spot, rings: [(f32, f32)], sides: u32, what: Stuff) {
+    let k = s.count()
+    let many = rings.len()
+    let high = rings[many - 1].0 - rings[0].0
+    for i in 0..many {
+        let (y, w) = rings[i]
+        let before = rings[if i == 0 { 0 } else { i - 1 }]
+        let after = rings[if i + 1 == many { i } else { i + 1 }]
+        let lean = (before.1 - after.1) / std.f32.max(after.0 - before.0, 0.01)
+        let open = what.low + (what.high - what.low) * (y - rings[0].0) / std.f32.max(high, 0.01)
+        for j in 0..sides {
+            let (sn, cs) = std.f32.sin_cos((j.to_f32() + (i % 2).to_f32() * 0.5) * std.f32.TAU / sides.to_f32())
+            s.corner(at.point(sn * w, y, cs * w), at.way(sn, lean, cs).unit(), j.to_f32() / sides.to_f32() * 6.28 * w, y, open, what)
+        }
+    }
+    for i in 0..(many - 1).to_u32() {
+        // A treetop ends in a point. Only one triangle per side has any area there.
+        let point = rings[i.to_u64() + 1].1 == 0.0
+        for j in 0..sides {
+            let (a, b) = (k + i * sides + j, k + i * sides + (j + 1) % sides)
+            for c in [a, b, a + sides] { s.faces.push(c) }
+            if !point { for c in [b, b + sides, a + sides] { s.faces.push(c) } }
+        }
+    }
+}
+
+/// Cypresses among the broadleaf trees. The crowns grow at different widths.
+pub fn Shape.tree(mut s: Shape, at: Spot, size: f32, luck: u32, open: f32) {
+    if s.plain > 1 && size < 4.0 { return }
+    let what = Stuff { kind: LEAF, luck, low: open * 0.30, high: open }
+    let sides: u32 = if s.plain == 0 { 5 } else { 3 }
+    let wide = size * (0.48 + 0.30 * ((luck >> 5) & 7).to_f32() / 7.0)
+    if luck % 3 == 0 || luck % 7 == 4 {
+        if s.plain > 1 {
+            s.turned(at, [(size * 0.4, size * 0.34), (size * 3.1, 0.0)], sides, what)
+        } else if s.plain == 1 {
+            s.turned(at, [(0.0, size * 0.27), (size * 1.6, size * 0.29), (size * 3.1, 0.0)], sides, what)
+        } else {
+            s.turned(at, [(0.0, size * 0.16), (size * 0.6, size * 0.34), (size * 1.9, size * 0.24), (size * 3.1, 0.0)], sides, what)
+        }
+    } else if s.plain > 1 { s.turned(at, [(size * 0.6, wide), (size * 1.75, 0.0)], sides, what) } else if s.plain > 0 {
+        s.turned(at, [(size * 0.2, wide * 0.5), (size * 0.95, wide), (size * 1.75, 0.0)], sides, what)
+    } else {
+        s.turned(at, [(size * 0.15, wide * 0.40), (size * 0.55, wide), (size * 1.10, wide * 0.80), (size * 1.75, 0.0)], sides, what)
+    }
+}
+
+/// Trees that grow into each other over a patch of ground.
+pub fn Shape.grove(mut s: Shape, at: Spot, w: f32, d: f32, many: u32, size: f32, mut luck: u32, open: f32) {
+    // Choose every tree at every distance so the same luck goes to the houses after it.
+    for i in 0..many {
+        let x = (parts.next(mut luck) * 2.0 - 1.0) * w
+        let z = (parts.next(mut luck) * 2.0 - 1.0) * d
+        let k = 0.65 + 0.7 * parts.next(mut luck)
+        // Keep every tree seen from far away as the rider comes closer.
+        if s.plain > 0 && i % 3 == 2 { continue }
+        if s.plain > 1 && i % 4 != 0 { continue }
+        s.tree(at.moved(x, 0.0, z), size * k, luck >> 9, open)
+    }
+}
+
+/// A house: walls with windows, a roof, and small things that make it one of its own.
+pub fn Shape.house(mut s: Shape, at: Spot, w: f32, d: f32, high: f32, luck: u32, low: f32, open: f32) {
+    let wall = Stuff { kind: WALL, luck, low, high: open * 0.9, tall: high }
+    let small = luck >> 4
+    // Big ones stand on a row of arches.
+    if s.plain < 2 && high > 9.0 && small % 5 < 2 {
+        s.walls(at, w, d, 0.0, 4.1, Stuff { kind: ARCADE, luck, low, high: open * 0.7 })
+        s.walls(at, w, d, 4.1, high, wall)
+    } else { s.walls(at, w, d, 0.0, high, wall) }
+    // The ridge runs along the longer side, and on some narrow houses toward the street.
+    let (spot, rw, rd) = if w >= d && (small % 4 != 0 || w > d * 1.5) { (at, w, d) } else { (at.quarter(), d, w) }
+    let rise = std.f32.min(rw, rd) * (0.60 + (luck % 7).to_f32() * 0.045)
+    if small % 7 < 4 && rw > rd * 1.05 {
+        if w >= d { s.hip(at, w, d, high, rise, 1.0, luck, open) } else { s.hip(at.quarter(), d, w, high, rise, 1.0, luck, open) }
+    } else { s.gable(spot, rw, rd, high, rise, 1.0, luck, open) }
+    if s.plain > 0 { return }
+    if small % 3 != 0 {
+        let c = spot.moved(rw * (0.1 + (small % 5).to_f32() * 0.1), high, rd * 0.35)
+        s.walls(c, 0.45, 0.45, 0.0, rise + 1.2, Stuff { kind: WALL, luck: luck | 255, low: open, high: open })
+    }
+    // A balcony on the front, with flowers or washing over the rail.
+    if small % 4 < 2 && high > 7.0 {
+        let y = 3.3 * (1 + small % 2).to_f32()
+        s.ledge(at.moved(w * 0.1, y + 0.16, d), std.f32.min(w * 0.55, 3.2), 1.1, 0.16, STREET, Stuff { kind: STONE, luck, low: open * 0.4, high: open * 0.8 })
+        let laundry = small % 5 == 0 && w > 3.6
+        let rail = Stuff { kind: if laundry { STONE } else { LEAF }, luck: small, low: open * 0.7, high: open }
+        s.quad(at.point(-w * 0.3, y + 0.16, d + 1.1), at.point(w * 0.5, y + 0.16, d + 1.1), at.point(w * 0.5, y + 1.0, d + 1.1), at.point(-w * 0.3, y + 1.0, d + 1.1), 0.0, 0.0, rail)
+        if laundry {
+            for (x, width, drop) in [(-1.3f32, 1.6f32, 1.8f32), (0.5f32, 0.8f32, 1.2f32)] {
+                let on = at.moved(w * 0.1 + x, y + 1.04, d + 1.14)
+                s.quad(on.point(0.0, -drop, 0.17), on.point(width, -drop, 0.12), on.point(width, 0.0, 0.0), on.at, 0.0, 0.0, Stuff { kind: CLOTH, luck: small + width.to_u32(), low: open * 0.6, high: open })
+            }
+        }
+    }
+}
+
+/// A slim bell tower with a pointed roof.
+pub fn Shape.tower(mut s: Shape, at: Spot, w: f32, high: f32, luck: u32, low: f32, open: f32) {
+    s.walls(at, w, w, 0.0, high, Stuff { kind: WALL, luck, low, high: open, tall: high })
+    if s.plain < 2 { s.box(at, w + 0.35, w + 0.35, high * 0.80, high * 0.82, Stuff { kind: STONE, luck, low: open, high: open }) }
+    s.spire(at, w + 0.4, high, w * (2.4 + (luck % 4).to_f32()), Stuff { kind: if luck % 3 == 0 { COPPER } else { ROOF }, luck, low: open, high: open })
+}
+
+/// A church with its tower, and a dome when there is luck.
+pub fn Shape.church(mut s: Shape, at: Spot, size: f32, luck: u32, open: f32) {
+    let wall = Stuff { kind: GRAND, luck, low: open * 0.5, high: open }
+    s.walls(at, size * 0.42, size, 0.0, size * 0.95, wall)
+    s.gable(at.quarter(), size, size * 0.42, size * 0.95, size * 0.30, 0.5, luck, open)
+    s.walls(at.moved(0.0, 0.0, -size * 0.35), size * 0.85, size * 0.30, 0.0, size * 0.8, wall)
+    s.gable(at.moved(0.0, 0.0, -size * 0.35), size * 0.85, size * 0.30, size * 0.8, size * 0.22, 0.5, luck, open)
+    if luck % 2 == 0 {
+        let d = at.moved(0.0, size * 1.05, -size * 0.35)
+        s.dome(d, size * 0.36, luck, open)
+    }
+    s.tower(at.moved(size * 0.62, 0.0, size * 0.72), size * 0.17, size * 2.3, luck, open * 0.5, open)
+}
+
+/// A dome on a drum with windows, as wide as `r` to each side.
+pub fn Shape.dome(mut s: Shape, at: Spot, r: f32, luck: u32, open: f32) {
+    let sides: u32 = [16u32, 10u32, 6u32][s.plain.to_u64()]
+    s.turned(at, [(0.0, r), (r * 0.78, r)], sides, Stuff { kind: GRAND, luck, low: open * 0.6, high: open })
+    s.turned(at, [(r * 0.78, r * 1.08), (r * 1.25, r * 0.98), (r * 1.72, r * 0.68), (r * 2.0, r * 0.24), (r * 2.6, 0.05)], sides, Stuff { kind: if luck % 3 == 1 { ROOF } else { COPPER }, luck, low: open, high: open })
+}
+
+/// Many slim towers of different heights, close together.
+pub fn Shape.towers(mut s: Shape, at: Spot, w: f32, d: f32, many: u32, low: f32, high: f32, mut luck: u32, open: f32) {
+    for i in 0..many {
+        let x = ((i.to_f32() + 0.2 + 0.6 * parts.next(mut luck)) / many.to_f32() * 2.0 - 1.0) * w
+        let z = (parts.next(mut luck) * 2.0 - 1.0) * d
+        let tall = low + (high - low) * parts.next(mut luck)
+        let wide = 2.2 + 2.4 * parts.next(mut luck)
+        s.tower(at.moved(x, 0.0, z), wide, tall, luck >> 9, open * 0.4, open)
+    }
+}

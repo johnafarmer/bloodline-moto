@@ -1,0 +1,239 @@
+// From the gauge into the world, or under the result. Places are measured
+// from the lower left corner, in a picture one unit high.
+namespace title
+
+const LINE: u32 = 703
+const PIECES: u32 = 112
+
+pub struct Line {
+    pub start: (f32, f32)
+    pub bend: (f32, f32)
+    pub end: (f32, f32)
+    /// How much has run out, how heavy the drop is and where the beat is.
+    pub to: f32
+    pub drop: f32 = 1.0
+    pub beat: f32 = -1.0
+    /// The glass under the time, in picture heights.
+    pub radius: f32 = 0.0
+    pub solid: f32 = 1.0
+    /// Without a place in the world it lies on the finished picture.
+    pub far: Option<space.V3> = .None
+}
+
+pub fn programs(mut book: shade.Book) needs { stage.Card } {
+    let shared = shade.piece("line_shared", [light.frame()], shade.Glsl"""
+        // Nine fours for the strand, then start and end, bend, part drawn and beat,
+        // the place it meets the world and the shape of the screen.
+        uniform vec4 push[12];
+        #define STRAND(i) push[i]
+        """)
+    parts.program(mut book, LINE, "line", shade.piece("line_corners", [shared.clone()], shade.Glsl"""
+        out vec4 strand;
+        out vec3 along;
+        vec2 curve(vec2 a, vec2 b, vec2 c, vec2 d, float t, out vec2 way) {
+          vec2 q = mix(b, c, t), r = mix(mix(a, b, t), q, t), h = mix(q, mix(c, d, t), t);
+          way = normalize(h - r + vec2(0.0, -0.00001));
+          return mix(r, h, t);
+        }
+        void main() {
+          int v = gl_VertexID % 6;
+          float next_ = v == 1 || v == 2 || v == 4 ? 1.0 : 0.0;
+          float u = (float(gl_VertexID / 6) + next_) / ${PIECES.to_f32()};
+          float side = v == 2 || v == 4 || v == 5 ? 1.0 : -1.0;
+          vec2 a = push[9].xy, e = push[9].zw, b = push[10].xy;
+          float radius = push[8].w;
+          if (radius > 0.0) {
+            vec2 p = mix(a, e, next_) + radius * vec2(next_ - 0.5, 2.0 * side);
+            along = vec3(p - a, e.x - a.x) / radius;
+            strand = vec4(0.0);
+            gl_Position = vec4(p * vec2(2.0 / push[11].w, 2.0) - 1.0, 0.0, 1.0);
+            return;
+          }
+          bool hose = b.x > a.x;
+          float first = length(b - a) * (hose ? 1.11 : 1.0), down = length(e - b) * 1.13, total = first + down;
+          // More corners where the weight at the tip rounds the line off.
+          float s = push[10].z * total * u * (1.85 - 0.85 * u);
+          vec2 way = vec2(-1.0, 0.0), p = a + way * s;
+          if (hose) {
+            // Both arcs hang straight down where they meet. Even with the tank
+            // behind the outlet, the bend has the full width of the loop.
+            if (s <= first) {
+              p = curve(a, a + vec2((b.x-a.x)*0.61, 0.0), b + vec2(0.0, (a.y-b.y)*0.62), b, s / first, way);
+            } else {
+              vec2 dy = vec2(0.0, b.y-e.y);
+              p = curve(b, b - 0.58*dy, e + 0.39*dy, e, (s-first)/down, way);
+            }
+          } else if (s > first && down > 0.0) {
+            vec2 c = b - vec2(min(0.20, down * 0.58), 0.0), d = e + vec2(0.0, (b.y - e.y) * 0.66);
+            p = curve(b, c, d, e, (s - first) / down, way);
+          }
+          float f = s / total;
+          if (!hose) {
+            float slack = sin(f * 3.14159265);
+            p.y -= slack * slack * 0.016 * sin(f * 6.2831853 + push[8].z * 3.0);
+          }
+          float beat = (f - push[10].w) * 22.0;
+          float w = max(0.0052 * min(push[11].w, 1.0), 1.6 * size.w);
+          along = vec3(way, s / w);
+          strand = vec4(side * 4.5, (push[10].z * total - s) / w, exp(-beat * beat), 1.0 - f);
+          p += vec2(-way.y, way.x) * strand.x * w;
+          gl_Position = vec4(p * vec2(2.0 / push[11].w, 2.0) - 1.0, 0.0, 1.0);
+          if (dot(push[11].xyz, push[11].xyz) > 0.0) {
+            vec4 q = see * vec4(push[11].xyz, 1.0);
+            gl_Position.z = mix(0.0, q.z / q.w, 1.0 - smoothstep(0.0, 0.10, length(p - e)));
+          }
+        }
+        """), shade.piece("line_points", [shared, blood_strand.piece(), tin.metal()], shade.Glsl"""
+        in vec4 strand;
+        in vec3 along;
+        out vec4 color;
+        // The finish tube, with a steel plug and a brass collar at each end.
+        vec4 glass(vec3 pos, float full) {
+          float x = min(pos.x, pos.z-pos.x), y = pos.y;
+          float px = max(fwidth(y), 0.0001);
+          float plug = box_(vec2(x-1.6,y), vec2(1.6,1.16), 0.67);
+          float ring = box_(vec2(x-2.59,y), vec2(0.98,1.55), 0.32);
+          float lip = box_(vec2(x-3.77,y), vec2(0.34,1.26), 0.21);
+          float tube = max(2.8-x, abs(y)-1.0);
+          float edge = min(tube,min(plug,min(ring,lip)));
+          float a = mask_(edge - 0.11,px);
+          float level = pos.x-mix(2.6,pos.z-2.6,full) + 0.38*y*y;
+          vec3 ruby = mix(vec3(0.35,0.0,0.023),vec3(0.99,0.0,0.041),smoothstep(0.03,0.81,-y));
+          vec3 c = mix(vec3(0.23,0.109,0.088)+0.13*abs(y),ruby,mask_(level,px));
+          c += vec3(0.55,0.19,0.12)*glint(level*7.0);
+          c += vec3(0.60,0.53,0.59)*glint((y-0.44)*4.0);
+          c += vec3(0.86,0.77,0.78)*line_(y-0.4,0.10,px);
+          c += vec3(0.97,0.49,0.36)*line_(abs(y)-0.89,0.058,px);
+          c *= 0.50 + 0.50*smoothstep(3.98,4.92,x);
+          vec3 steel = 0.84*chrome(y/1.16) + 0.26*glint((plug+0.13)*6.0);
+          c = mix(c,steel,mask_(plug,px));
+          vec3 gold = vec3(1.,0.66,0.024)*(0.48+0.72*glint((y-0.16)*1.48)+0.59*glint((y+1.15)*4.5));
+          gold += vec3(1.,0.95,0.75)*glint((y-0.72)*5.3) + vec3(0.66,0.61,0.28)*glint((ring+0.16)*8.);
+          c = mix(c,gold,mask_(min(ring,lip),px));
+          c *= 1.0-0.84*line_(ring,0.10,px);
+          c = mix(vec3(0.08,0.03,0.025), c, mask_(edge+0.046,px));
+          return vec4(c,1.0)*a;
+        }
+        void main() {
+          if (push[8].w > 0.0) {
+            color = glass(along, push[10].z) * push[8].y;
+            return;
+          }
+          float tip = strand.y, beat = strand.z, middle, half_, leans, swells;
+          strand_at(strand.w, middle, half_, leans, swells);
+          // A round drop gathers at the free end. The pulse runs into it along the strand.
+          float r = 1.0 + 1.35 * push[8].x, neck = max(tip - r, 0.0) * 0.38;
+          float w = mix(1.0, half_ / ${blood_strand.HALF}, 0.58) + 0.50 * beat + (r - 1.0) * exp(-neck * neck);
+          float side = strand.x / w, end_ = min(tip / r - 1.0, 0.0), d = length(vec2(side, end_));
+          float solid = clamp(0.5 + (1.0 - d) / max(fwidth(d), 0.0001), 0.0, 1.0);
+          vec2 across = vec2(-along.y, along.x);
+          vec3 skin = normalize(vec3(across * side + along.xy * (swells - end_), sqrt(max(0.0, 1.0 - d*d)) + 0.02));
+          vec3 right = vec3(see[0][0], see[1][0], see[2][0]) * lens.x, up = vec3(see[0][1], see[1][1], see[2][1]) * lens.y, back = cross(right, up);
+          vec3 c = strand_light(vec2(0.0, strand.w), side, skin, right, up, back, -back, vec3(0.5));
+          float gleam = (side - 0.49) * 5.5;
+          c += vec3(1.0, 0.84, 0.76) * exp(-gleam * gleam) * (0.60 + 0.36 * beat);
+          c += vec3(0.48, 0.004, 0.012) * (1.0 - smoothstep(0.04, 0.84, abs(side + 0.36)));
+          // The ferrule that slips over the gauge outlet.
+          if (along.z < 3.2) {
+            float edge = abs(strand.x) - (along.z < 0.86 ? 1.88 : 1.57);
+            solid = clamp(0.5 - edge / max(fwidth(strand.x), 1.0e-5), 0.0, 1.0);
+            float band = (strand.x - 0.58) * 1.8;
+            c = vec3(0.32, 0.28, 0.24) * (0.24 + 5.8 * exp(-band * band) + smoothstep(0.14, 1.25, -strand.x));
+            c *= 1.0 - 0.86 * smoothstep(-0.42, 0.0, max(edge, 0.32 - abs(along.z - 0.86)));
+          }
+          color = vec4(c, 1.0) * solid;
+        }
+        """))
+}
+
+fn draw_line(mut l: stage.List, x: Line, strand: liquid.Strand, across: f32) {
+    if x.to <= 0.0 { return }
+    let far = x.far ?? space.ZERO
+    // The curve sets the centre and lean. These two slots carry the drop and opacity.
+    let flow = blood_strand.places(strand, x.drop, x.solid)
+    let push: [f32; 48] = [0.0; 48]
+    for i in 0..flow.len() { push[i] = flow[i] }
+    push[35] = x.radius
+    let ends = [x.start.0, x.start.1, x.end.0, x.end.1, x.bend.0, x.bend.1, x.to, x.beat, far.x, far.y, far.z, across]
+    for i in 0..ends.len() { push[i + flow.len()] = ends[i] }
+    l.draw(LINE, finish.NOTHING, 0, if x.radius > 0.0 { 6 } else { PIECES * 6 }, 0, 0, push)
+}
+
+pub fn draw_among(x: Option<Line>, strand: liquid.Strand, mut l: stage.List, across: f32) {
+    let .Some(it) = x else { return }
+    if it.far.is_none() { return }
+    l.how(stage.TEST + stage.OVER)
+    draw_line(mut l, it, strand, across)
+}
+
+pub fn draw_over(x: Option<Line>, strand: liquid.Strand, mut l: stage.List, across: f32) {
+    let .Some(it) = x else { return }
+    if it.far.is_some() { return }
+    l.how(stage.OVER)
+    draw_line(mut l, it, strand, across)
+}
+
+/// A piece of the line, in the world or on the canvas, for `scene.warm`.
+pub fn warm(mut l: stage.List, among: bool) {
+    let none: [f32; 48] = [0.0; 48]
+    l.how(if among { stage.TEST + stage.OVER } else { stage.OVER })
+    l.draw(LINE, finish.NOTHING, 0, 6, 0, 0, none)
+}
+
+fn in_picture(s: light.Seen, from_eye: space.V3) -> (f32, f32) {
+    let p = s.look.back().apply(from_eye)
+    let k = 0.5 / (std.f32.tan(s.high * 0.5) * std.f32.max(-p.z, 0.05))
+    (s.across * 0.5 + p.x * k, 0.5 + p.y * k)
+}
+
+fn runs(clock: u32, from: f32, to: f32) -> f32 { std.f32.smoothstep(from, to, clock.to_f32() * ride.STEP) }
+
+/// Turn down clear of the plate. On an upright screen leave enough of the
+/// drop for the long return to the tank.
+fn loop_at(g: Page, gauge: (f32, f32), end: (f32, f32)) -> (f32, f32) {
+    let room = g.right - g.edge
+    let run = std.f32.min(0.137, room * 0.10)
+    let out = std.f32.min(g.right, std.f32.max(gauge.0 + run, end.0))
+    let down = gauge.1 - end.1
+    let turn = std.f32.min(0.78 * down, 1.12 * (out - gauge.0))
+    (out, gauge.1 - turn)
+}
+
+/// From the gauge in the picture to the cap in the world, given from the eye, in meters.
+pub fn waiting_line(s: light.Seen, clock: u32, gauge: (f32, f32), cap: space.V3, at: f32, kept: [f32; 4]) -> Line {
+    let end = in_picture(s, cap)
+    let bend = loop_at(page(s.across, NAME, kept), gauge, end)
+    let there = runs(clock, 0.24, 1.38)
+    Line {
+        start: gauge, bend, end, to: there, far: .Some(cap),
+        drop: 1.0 - runs(clock, 1.24, 1.46), beat: if there < 1.0 { -1.0 } else { at * 1.32 - 0.10 },
+    }
+}
+
+/// Three pushes fill the gauge and reach the trail together, just before Go.
+pub fn third(clock: u32) -> f32 {
+    if clock >= 3 * race.BEAT { return 1.0 }
+    let number = clock / race.BEAT
+    let f = (clock % race.BEAT).to_f32() / (race.BEAT - 1).to_f32()
+    let part = if number == 2 { 0.54 * std.f32.smoothstep(0.0, 0.35, f) + 0.46 * std.f32.smoothstep(0.36, 0.96, f) } else { std.f32.smoothstep(0.0, 0.56, f) }
+    (number.to_f32() + part) / 3.0
+}
+
+pub fn counting_line(s: light.Seen, clock: u32, gauge: (f32, f32), trail: space.V3) -> Line {
+    let end = in_picture(s, trail)
+    let bend = gauge.0 - std.f32.max(0.012, (gauge.0 - end.0) * 0.25)
+    Line { start: gauge, bend: (bend, gauge.1), end, to: third(clock), far: .Some(trail) }
+}
+
+/// The clock counts up while the tube fills.
+fn poured(clock: u32) -> f32 { runs(clock, 0.15, 0.83) }
+
+/// The glass under the time. It fills from left to right.
+pub fn done_line(across: f32, r: race.Race, wide: f32, kept: [f32; 4]) -> Line {
+    let g = page(across, RESULT, kept)
+    let y = g.top - 0.271 * g.size
+    Line {
+        start: (g.edge, y), bend: (wide, y), end: (wide, y), radius: PLACE_GAUGE * PLACE_HEIGHT * g.size,
+        to: poured(r.clock), solid: shown(r.clock, 0.15),
+    }
+}

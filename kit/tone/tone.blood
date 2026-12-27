@@ -1,0 +1,201 @@
+// The small parts of a sound: luck, waves, filters, and numbers that glide. All of them work one sample at a time and never allocate.
+namespace tone
+
+/// Too quiet to hear and too big to be slow. Numbers near zero below 1e-38 take a processor many times longer, so what feeds back never gets there.
+pub const FAINT: f32 = 1.0e-20
+
+/// Luck that comes out the same every time from the same seed.
+@derive(Copy)
+pub struct Luck { priv at: u32 }
+
+pub fn luck(seed: u32) -> Luck { Luck { at: stir(seed) } }
+
+@overflow(wrap)
+fn stir(x: u32) -> u32 {
+    // The best 32-bit mixer of Hash Prospector.
+    let h = (x ^ x >> 16) * 0x21f0aaad
+    let g = (h ^ h >> 15) * 0x735a2d97
+    let r = g ^ g >> 15
+    if r == 0 { 0x9e3779b9 } else { r }
+}
+
+@inline
+fn next(mut l: Luck) -> u32 {
+    let x = l.at
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    l.at = x
+    x
+}
+
+/// 0 to 1.
+@inline
+pub fn Luck.some(mut l: Luck) -> f32 { (next(mut l) >> 8).to_f32() * 5.9604645e-8 }
+
+/// -1 to 1, every pitch as loud as every other: white noise.
+@inline
+pub fn Luck.hiss(mut l: Luck) -> f32 { next(mut l).to_i32().to_f32() * 4.656613e-10 }
+
+/// Around 0, mostly within -1 and 1, seldom far out.
+pub fn Luck.odd(mut l: Luck) -> f32 { (l.some() + l.some() + l.some() + l.some() - 2.0) * 1.7 }
+
+/// A sine by turns instead of by angle, good to a thousandth: 0.25 is the top. For any number of turns, forward or back.
+@inline
+pub fn sine(turns: f32) -> f32 {
+    let t = turns - std.f32.floor(turns + 0.5)
+    let y = 8.0 * t - 16.0 * t * std.f32.abs(t)
+    y * (0.775 + 0.225 * std.f32.abs(y))
+}
+
+/// How far to go each sample to be 63 percent there after `seconds`.
+pub fn reach(seconds: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(-1.0 / std.f32.max(seconds * rate, 0.001)) }
+
+/// The same for a filter that lets through what is below `hz`.
+pub fn below(hz: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(-std.f32.TAU * std.f32.min(hz / rate, 0.49)) }
+
+@inline
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// 0 up to `from`, 1 after `to`, and soft in between.
+@inline
+pub fn ramp(from: f32, to: f32, x: f32) -> f32 {
+    let t = within((x - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+@inline
+pub fn within(x: f32, low: f32, high: f32) -> f32 { if x < low { low } else if x > high { high } else { x } }
+
+/// Bends what is loud and never lets it past 1. Quiet sounds go through as they are.
+@inline
+pub fn squash(x: f32) -> f32 {
+    let a = std.f32.abs(x)
+    let y = if a < 0.5 { a } else { 1.0 - 0.25 / a }
+    if x < 0.0 { -y } else { y }
+}
+
+/// One number that remembers. It takes the edge off: lets low pitches through, or glides to a new place.
+@derive(Copy)
+pub struct Soft {
+    pub y: f32 = 0.0
+    pub k: f32
+}
+
+pub fn soft(hz: f32, rate: f32) -> Soft { Soft { k: below(hz, rate) } }
+
+pub fn glide(seconds: f32, rate: f32, from: f32) -> Soft { Soft { y: from, k: reach(seconds, rate) } }
+
+@inline
+pub fn Soft.low(mut s: Soft, x: f32) -> f32 {
+    s.y += (x - s.y) * s.k + FAINT
+    s.y
+}
+
+/// What is left when the low is taken away. With a very low pitch this keeps a sound centered.
+@inline
+pub fn Soft.high(mut s: Soft, x: f32) -> f32 { x - s.low(x) }
+
+/// Glides twice, so that even its speed never jumps. For places, whose speed is heard as pitch.
+@derive(Copy)
+pub struct Ease {
+    pub y: f32
+    priv half: f32
+    priv k: f32
+}
+
+pub fn ease(seconds: f32, rate: f32, from: f32) -> Ease { Ease { y: from, half: from, k: reach(seconds * 0.5, rate) } }
+
+@inline
+pub fn Ease.to(mut e: Ease, x: f32) -> f32 {
+    e.half += (x - e.half) * e.k
+    e.y += (e.half - e.y) * e.k
+    e.y
+}
+
+pub fn Ease.jump(mut e: Ease, x: f32) {
+    e.half = x
+    e.y = x
+}
+
+/// Follows how loud something is: up fast, down slowly.
+@derive(Copy)
+pub struct Follow {
+    pub y: f32 = 0.0
+    priv up: f32
+    priv down: f32
+}
+
+pub fn follow(up: f32, down: f32, rate: f32) -> Follow { Follow { up: reach(up, rate), down: reach(down, rate) } }
+
+@inline
+pub fn Follow.hear(mut f: Follow, x: f32) -> f32 {
+    let a = std.f32.abs(x)
+    f.y += (a - f.y) * (if a > f.y { f.up } else { f.down }) + FAINT
+    f.y
+}
+
+/// A filter with a pitch and a width, steady at any pitch it can be given, even while the pitch moves.
+@derive(Copy)
+pub struct Band {
+    priv a: f32 = 0.0
+    priv b: f32 = 0.0
+    priv g: f32
+    priv r: f32
+    priv d: f32
+}
+
+/// `narrow` is 0.7 for a plain slope and more for a peak.
+pub fn band(hz: f32, narrow: f32, rate: f32) -> Band {
+    let g = std.f32.tan(std.f32.PI * std.f32.min(hz / rate, 0.45))
+    let r = 1.0 / narrow
+    Band { g, r, d: 1.0 / (1.0 + g * (g + r)) }
+}
+
+/// Moves the pitch and keeps what is sounding.
+pub fn Band.tune(mut f: Band, hz: f32, narrow: f32, rate: f32) { f = Band { a: f.a, b: f.b, ..band(hz, narrow, rate) } }
+
+/// Gives what is below, around and above the pitch, as (low, middle, high). At its own pitch the middle is as loud as what goes in.
+@inline
+pub fn Band.split(mut f: Band, x: f32) -> (f32, f32, f32) {
+    let high = (x - f.a * (f.g + f.r) - f.b) * f.d
+    let mid = f.a + f.g * high
+    let low = f.b + f.g * mid
+    f.a = mid + f.g * high + FAINT
+    f.b = low + f.g * mid + FAINT
+    (low, mid * f.r, high)
+}
+
+@inline
+pub fn Band.middle(mut f: Band, x: f32) -> f32 { f.split(x).1 }
+
+@inline
+pub fn Band.low(mut f: Band, x: f32) -> f32 { f.split(x).0 }
+
+@inline
+pub fn Band.high(mut f: Band, x: f32) -> f32 { f.split(x).2 }
+
+/// A thing that rings when it is struck: one pitch that dies away. A strike of 1 rings as loud as 1.
+@derive(Copy)
+pub struct Ring {
+    priv a: f32 = 0.0
+    priv b: f32 = 0.0
+    priv p: f32
+    priv q: f32
+    priv k: f32
+}
+
+/// `seconds` until it is a thousandth of what it was.
+pub fn ring(hz: f32, seconds: f32, rate: f32) -> Ring {
+    let r = std.f32.exp(-6.9 / (seconds * rate))
+    let w = std.f32.TAU * std.f32.min(hz / rate, 0.49)
+    Ring { p: 2.0 * r * std.f32.cos(w), q: -r * r, k: std.f32.sin(w) }
+}
+
+@inline
+pub fn Ring.strike(mut r: Ring, x: f32) -> f32 {
+    let y = x * r.k + r.p * r.a + r.q * r.b + FAINT
+    r.b = r.a
+    r.a = y
+    y
+}

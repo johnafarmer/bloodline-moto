@@ -1,0 +1,97 @@
+// A ride made up for listening: every kind of moment, one after another. It tells the ears the same list the game does, 60 times a second.
+namespace hear
+
+pub const SCENES: [str; 11] = ["idle", "blips", "gears", "shut", "limiter", "jump", "rival", "beam", "wall", "slide", "crash"]
+/// When each one starts, in seconds, and where the last one ends.
+pub const STARTS: [f32; 12] = [0.0, 4.0, 8.0, 20.0, 24.0, 26.5, 30.5, 36.5, 42.5, 49.5, 55.0, 60.0]
+
+/// How fast each gear goes at 1000 revs a minute, in meters a second.
+const GEARS: [f32; 6] = [0.0, 1.75, 2.45, 3.15, 3.85, 4.5]
+
+pub struct Rider {
+    pub now: ears.Heard
+    revs: f32 = 1500.0
+    pause: f32 = 0.0
+    pulse: bike_heart.Pulse = bike_heart.Pulse {}
+}
+
+pub fn start() -> Rider { Rider { now: ears.Heard {} } }
+
+/// `tick` seconds later, at `time` since the start.
+pub fn Rider.go(mut r: Rider, time: f32, tick: f32) {
+    let scene: u64 = 0
+    while scene < 10 && time >= STARTS[scene + 1] { scene += 1 }
+    let t = time - STARTS[scene]
+    let first = t < tick
+    let h = ears.Heard { gear: r.now.gear, speed: r.now.speed, birds: 0.6, left: 260.0, right: 0.0 }
+    r.pause = std.f32.max(r.pause - tick, 0.0)
+    match scene {
+        0 => { h.sheep = 22.0; h.sheep_side = -0.5; h.gear = 0; h.speed = 0.0 }
+        1 => { h.throttle = if t < 0.3 || t > 0.8 && t < 1.0 || t > 1.5 && t < 2.1 { 0.8 } else { 0.0 }; h.gear = 0; h.speed = 0.0 }
+        2 => {
+            if first { h.gear = 1 }
+            h.throttle = 1.0
+        }
+        3 => { h.left = 70.0 }
+        4 => { h.throttle = 1.0; h.limiter = t > 0.25; h.gear = 2 }
+        5 => {
+            h.throttle = if t < 1.5 { 1.0 } else { 0.55 }
+            h.air = t > 0.7 && t < 2.2
+            h.landed = if t >= 2.2 && t < 2.2 + tick { 0.8 } else { 0.0 }
+            h.fork = if t > 2.2 && t < 2.6 { 2.5 } else { 0.1 }
+        }
+        6 => {
+            h.throttle = 0.45
+            let along = (t - 3.0) * 13.0
+            h.riders[0] = ears.Rider { far: std.f32.sqrt(along * along + 6.0), side: 0.9, ahead: if along > 0.0 { 1.0 } else { -1.0 }, revs: 8200.0, throttle: 1.0, hidden: tone.ramp(4.8, 5.6, t) }
+            h.riders[1] = ears.Rider { far: 60.0 + t * 4.0, side: -0.3, ahead: 1.0, revs: 6000.0 + 900.0 * tone.sine(t * 0.4), throttle: 0.7, hidden: 0.0 }
+            h.riders[5] = ears.Rider { far: 25.0, side: 0.2, ahead: 1.0, revs: 6500.0 + 1500.0 * tone.sine(t * 0.3), throttle: 0.8, hidden: 0.0 }
+        }
+        7 => { h.throttle = if t < 2.5 || t > 4.0 { 0.8 } else { 0.0 }; h.under = tone.ramp(0.3, 1.5, t) * (1.0 - tone.ramp(4.8, 5.8, t)); h.roof = 190.0 }
+        8 => { h.right = 9.0 + 5.0 * tone.sine(t * 0.23); h.throttle = if t < 3.0 || t > 4.5 { 1.0 } else { 0.0 }; h.ground = ground.ROCK }
+        9 => {
+            h.ground = if t < 3.0 { ground.GRAVEL } else { ground.GRASS }
+            h.throttle = 0.75
+            h.slide = 5.0 * tone.ramp(0.4, 1.0, t) * (1.0 - tone.ramp(3.6, 4.4, t))
+            h.spin = tone.ramp(0.6, 1.2, t) * (1.0 - tone.ramp(2.6, 3.2, t))
+        }
+        _ => { h.crashed = if first { 0.9 } else { 0.0 }; h.gear = 0; h.speed = 0.0; h.sheep = 14.0; h.sheep_side = 0.5 }
+    }
+    // The heart goes as the game has it go.
+    r.pulse.heart.step(bike_heart.rate(r.revs), tick)
+    if r.pulse.heart.struck { h.beat = 0.7 }
+    r.crank(mut h, scene, t, tick)
+    r.now = h
+}
+
+/// What the revs and the speed do with all that.
+fn Rider.crank(mut r: Rider, mut h: ears.Heard, scene: u64, t: f32, tick: f32) {
+    if h.gear == 0 {
+        r.revs += (if h.throttle > 0.5 { 21000.0 } else { (1500.0 - r.revs) * 3.2 }) * tick
+        r.revs = std.f32.min(r.revs, 9000.0)
+        h.revs = r.revs
+        return
+    }
+    let ratio = GEARS[h.gear.to_u64()]
+    if h.throttle > 0.9 && r.revs > 9150.0 && h.gear < 5 && !h.limiter && r.pause <= 0.0 {
+        h.gear += 1
+        ratio = GEARS[h.gear.to_u64()]
+        r.pause = 0.13
+    }
+    h.shifting = r.pause > 0.05
+    let push = if h.shifting { -1.0 } else { h.throttle * 17.0 / ratio - 0.9 - h.speed * h.speed * 0.0035 - (if h.throttle < 0.05 { 5.5 } else { 0.0 }) }
+    if h.limiter { push = 0.0 }
+    h.speed = std.f32.max(h.speed + push * tick, 1.5)
+    if scene == 5 && t < 0.02 { h.gear = 3 }
+    if scene == 6 || scene == 7 || scene == 8 { if t < 0.02 { h.gear = 4 } }
+    if scene == 9 && t < 0.02 { h.gear = 2; h.speed = 14.0 }
+    let want = std.f32.max(h.speed / ratio * 1000.0, 1700.0) + h.spin * 2600.0
+    if h.air { want += 2300.0 * h.throttle }
+    if h.limiter { want = 9500.0 }
+    // The clutch slips at the start, and lets the crank fall in a shift.
+    if h.throttle > 0.5 && want < 4200.0 { want = 4200.0 }
+    r.revs += (want - r.revs) * std.f32.min(tick * 16.0, 1.0)
+    r.revs = std.f32.min(r.revs, 9500.0)
+    h.revs = r.revs
+    h.fork = std.f32.max(h.fork, 0.25)
+}

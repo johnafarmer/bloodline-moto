@@ -1,0 +1,78 @@
+namespace path
+
+priv fn close(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
+
+/// A circle of radius 20 that turns right from the start at zero, heading toward -z, and climbs 1 in 10.
+priv fn round() -> Path {
+    let points: Vec<Point> = []
+    for i in 0..13 {
+        let a = i.to_f32() * 0.25
+        points.push(Point { x: 20.0 - 20.0 * a.cos(), y: a * 2.0, z: -20.0 * a.sin() })
+    }
+    Path.through(points, 0.5)
+}
+
+priv fn winding() -> Path {
+    Path.through([
+        Point { x: 0.0, y: 10.0, z: 0.0 }, Point { x: 8.0, y: 8.0, z: -40.0 }, Point { x: -20.0, y: 9.0, z: -90.0 }
+        Point { x: 15.0, y: 2.0, z: -130.0 }, Point { x: 60.0, y: 0.0, z: -120.0 }
+    ], 1.0)
+}
+
+test "a straight line is straight, and goes on straight past its ends" {
+    let p = Path.through([Point { x: 0.0, y: 5.0, z: 0.0 }, Point { x: 0.0, y: 0.0, z: -50.0 }], 1.0)
+    assert close(p.length(), 50.0, 0.001)
+    let q = p.at(12.25)
+    assert close(q.z, -12.25, 0.001) && close(q.y, 3.775, 0.001) && close(q.hz, -1.0, 0.0001) && close(q.bend, 0.0, 0.0001)
+    assert close(p.at(-10.0).z, 10.0, 0.001) && close(p.at(60.0).z, -60.0, 0.001) && close(p.at(60.0).y, -1.0, 0.001)
+}
+
+test "distance is distance along the ground, and bend is one over the radius, positive to the right" {
+    let p = round()
+    assert close(p.length(), 60.0, 0.6)
+    let q = p.at(30.0)
+    assert close(q.x, 20.0 - 20.0 * 1.5f32.cos(), 0.02) && close(q.z, -20.0 * 1.5f32.sin(), 0.02)
+    assert close(q.bend, 0.05, 0.001) && close(q.climb, 0.1, 0.002)
+}
+
+test "the line goes through its points" {
+    let p = winding()
+    let n = p.nearest(-20.0, -90.0)
+    assert close(n.side, 0.0, 0.01) && close(p.at(n.along).y, 9.0, 0.01)
+}
+
+test "place, heading and bend have no jumps" {
+    let p = winding()
+    assert p.length() > 150.0
+    let s: f32 = 0.0
+    while s < p.length() - 0.1 {
+        let a = p.at(s)
+        let b = p.at(s + 0.05)
+        assert close((b.x - a.x).hypot(b.z - a.z), 0.05, 0.0005)
+        assert close(a.hx, b.hx, 0.006) && close(a.hz, b.hz, 0.006) && close(a.bend, b.bend, 0.0015)
+        s += 0.37
+    }
+}
+
+test "the nearest place is found from a guess, on both sides and in turns" {
+    let p = winding()
+    assert p.length() > 150.0
+    let s: f32 = 5.0
+    while s < p.length() - 5.0 {
+        for k in 0..5 {
+            let side = k.to_f32() * 3.0 - 6.0
+            let q = p.at(s)
+            let n = p.near(q.x - q.hz * side, q.z + q.hx * side, s + 7.0 - 3.5 * k.to_f32())
+            assert close(n.along, s, 0.05) && close(n.side, side, 0.02)
+        }
+        s += 3.3
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn quiet(p: Path) -> f32 { p.near(3.0, -44.0, 40.0).along + p.at(17.0).x + p.nearest(0.0, -80.0).side }
+
+test "asking allocates nothing" {
+    let p = winding()
+    assert quiet(p).is_finite()
+}

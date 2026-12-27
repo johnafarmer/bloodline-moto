@@ -1,0 +1,153 @@
+// The right glove and sleeve as they lie on the grip, in parts that can move: the palm with its cuff, four fingers, a thumb, and the arm of a denim jacket.
+// The left ones are their mirror. Measured like bike_saddle.blood.
+namespace bike_glove
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> space.V3 { space.v3(x, y, z) }
+
+@inline
+fn on(a: f32, u: f32, b: f32) -> space.V3 { bike_hands.on_hand(a, u, b) }
+
+/// Which bones a corner moves with: two, and how much with the first.
+@derive(Copy)
+pub struct Tied {
+    pub one: u32
+    pub two: u32
+    pub much: f32
+}
+
+fn arm_way() -> space.V3 { bike_hands.ELBOW.minus(bike_hands.WRIST).unit() }
+
+/// The back of the hand, the heel under it, and the cuff with its strap.
+pub fn palm(q: space.V3) -> f32 {
+    let t = space.facing(bike_hands.BACK.times(-1.0).along(space.UP, 0.10), space.UP)
+    let back = shape.block(shape.seen_from(q, on(-0.0005, 0.0185, 0.0270), t), v(0.0500, 0.0175, 0.0430), 0.0165)
+    let heel = shape.egg(shape.seen_from(q, on(0.004, -0.0120, 0.0370), t), v(0.0420, 0.0200, 0.0330))
+    let d = shape.melt(back, heel, 0.022)
+    for i in 0..bike_hands.FINGERS {
+        let k = bike_hands.finger(i)[0]
+        d = shape.melt(d, shape.ball(q.minus(k.along(bike_hands.BACK, 0.004)), bike_hands.THICK[i] + 0.0016), 0.007)
+    }
+    let way = arm_way()
+    d = shape.melt(d, shape.cone(q, on(0.002, 0.0080, 0.0480), bike_hands.WRIST, 0.0350, 0.0340), 0.028)
+    // The cuff, drawn in where the strap goes round.
+    let r = q.minus(bike_hands.WRIST)
+    let s = r.dot(way)
+    let cuff = shape.cone(q, bike_hands.WRIST.along(way, -0.004), bike_hands.WRIST.along(way, 0.050), 0.0345, 0.0365)
+    let strap = shape.disk(r.along(way, 0.0100), way, 0.0378, 0.0105, 0.0030)
+    let end = shape.block(shape.seen_from(q, bike_hands.WRIST.along(way, -0.0105).along(space.UP, 0.0365).along(bike_hands.OUT, -0.006), space.facing(way, space.UP)), v(0.0150, 0.0024, 0.0085), 0.0018)
+    d = shape.join(shape.melt(shape.melt(d, cuff, 0.014), strap, 0.004), end)
+    // Cloth heaps up behind the strap.
+    d + 0.0011 * std.f32.sin(s * 470.0 + q.x * 70.0) * std.f32.max(0.0, 1.0 - std.f32.abs(s + 0.036) / 0.026)
+}
+
+/// The slab over the knuckles, bent with the hand.
+pub fn slab(q: space.V3) -> f32 {
+    let t = space.facing(bike_hands.BACK.times(-1.0).along(space.UP, 0.16), space.UP)
+    let r = shape.seen_from(q, on(0.0005, 0.0352, 0.0170), t)
+    shape.block(v(r.x, r.y + 2.2 * r.x * r.x, r.z - 2.0 * r.x * r.x), v(0.0370, 0.0068, 0.0100), 0.0034)
+}
+
+pub fn finger(q: space.V3, i: u64) -> f32 {
+    let j = bike_hands.finger(i)
+    let r = bike_hands.THICK[i]
+    let d = shape.melt(shape.cone(q, j[0], j[1], r, r * 0.97), shape.cone(q, j[1], j[2], r * 0.97, r * 0.93), 0.004)
+    d = shape.melt(d, shape.cone(q, j[2], j[3], r * 0.93, r * 0.84), 0.003)
+    // Leather folds over each joint.
+    for k in 1..3 {
+        let way = j[k + 1].minus(j[k - 1]).unit()
+        d += 0.0010 * std.f32.max(0.0, 1.0 - std.f32.abs(std.f32.abs(q.minus(j[k]).dot(way)) - 0.0034) / 0.0018) * std.f32.max(0.0, 1.0 - q.minus(j[k]).long() / 0.03)
+    }
+    d
+}
+
+pub fn thumb(q: space.V3) -> f32 {
+    let (a, b, c) = (on(-0.0400, 0.0040, 0.0330), on(-0.0590, -0.0050, 0.0060), on(-0.0540, -0.0210, -0.0150))
+    shape.melt(shape.cone(q, a, b, 0.0182, 0.0142), shape.cone(q, b, c, 0.0140, 0.0118), 0.007)
+}
+
+/// How a finger's corners move: each part with its own bone, going over from one to the next around a joint.
+fn tied_finger(q: space.V3, i: u64) -> Tied {
+    let j = bike_hands.finger(i)
+    let bone = bike_hands.FINGER + i.to_u32() * 3
+    let first = past(q, j[0], j[1], j[2])
+    if first < 1.0 { return Tied { one: bone, two: bone + 1, much: 1.0 - first } }
+    Tied { one: bone + 1, two: bone + 2, much: 1.0 - past(q, j[1], j[2], j[3]) }
+}
+
+/// 0 before the joint `j` between `a` and `b`, 1 past it.
+fn past(q: space.V3, a: space.V3, j: space.V3, b: space.V3) -> f32 {
+    let way = j.minus(a).unit().plus(b.minus(j).unit()).unit()
+    std.f32.smoothstep(-0.0065, 0.0065, q.minus(j).dot(way))
+}
+
+/// Everything of the right hand and arm, close enough to know what light it takes from its neighbors.
+pub fn near(p: space.V3) -> f32 {
+    let q = shape.mirrored(p)
+    let rough = q.minus(bike_hands.HAND).long() - 0.110
+    let arm = shape.cone(q, bike_hands.WRIST.along(arm_way(), 0.012), bike_hands.ELBOW, 0.0470, 0.0680)
+    if rough > 0.06 { return shape.join(rough, arm) }
+    let d = shape.join(palm(q), shape.join(thumb(q), arm))
+    for i in 0..bike_hands.FINGERS {
+        let j = bike_hands.finger(i)
+        d = shape.join(d, shape.join(shape.stick(q, j[0], j[1], 0.0130), shape.join(shape.stick(q, j[1], j[2], 0.0126), shape.stick(q, j[2], j[3], 0.0118))))
+    }
+    d
+}
+
+/// Where the sleeve begins, which way it runs, and how long it is.
+fn sleeve_from() -> space.V3 { bike_hands.WRIST.along(arm_way(), 0.014) }
+
+/// To the elbow and on up to the shoulder.
+const SLEEVE: f32 = 0.98
+/// Where the arm begins to bend, and over how long a way.
+const BENDS: f32 = 0.195
+const OVER: f32 = 0.210
+
+/// The middle of the arm `t` meters from the hem, and which way it runs there.
+fn arm_at(t: f32) -> (space.V3, space.V3) {
+    let way = arm_way()
+    let s = std.f32.max(t - BENDS, 0.0)
+    let upper = bike_hands.SHOULDER.minus(bike_hands.ELBOW).unit()
+    let turned = if s < OVER { s * s / (2.0 * OVER) } else { s - OVER * 0.5 }
+    (sleeve_from().along(way, t - turned).along(upper, turned), way.toward(upper, std.f32.min(s / OVER, 1.0)).unit())
+}
+
+/// Cloth that folds around an arm: rings that wander, deeper on the inside of the bend.
+fn folds(t: f32, a: f32) -> f32 {
+    let one = 1.0 - std.f32.hypot(std.f32.sin(t * 58.0 + std.f32.sin(a + 0.7) * 1.9 + 0.8 * std.f32.sin(t * 23.0)), 0.22)
+    let two = 1.0 - std.f32.hypot(std.f32.sin(t * 41.0 - a * 1.0 + 1.3 + std.f32.sin(a * 2.0) * 0.6), 0.22)
+    (one * one * 0.6 + two * two * 0.5) * (0.55 + 0.45 * std.f32.sin(a + 2.4 + t * 9.0))
+}
+
+/// The sleeve: one sheet of denim, rolled round the arm, with a folded hem. Its seam lies below, where nobody looks.
+pub fn sleeve(mut s: shape.Skin, around: u32, along: u32) {
+    shape.sheet(mut s, around, along, 0.0034, { u, w =>
+        // More corners at the hem, where the cloth is folded twice.
+        let t = if w < 0.16 { w / 0.16 * 0.030 } else if w < 0.82 { 0.030 + (w - 0.16) / 0.66 * 0.400 } else { 0.430 + (w - 0.82) / 0.18 * (SLEEVE - 0.430) }
+        let a = u * std.f32.TAU + std.f32.HALF_PI
+        let hem = 0.0030 * (1.0 - std.f32.smoothstep(0.0190, 0.0225, t)) - 0.0012 * std.f32.exp(-((t - 0.0235) / 0.0016) * ((t - 0.0235) / 0.0016))
+        let r = 0.0462 + 0.024 * std.f32.smoothstep(0.0, 0.26, t) + 0.0085 * std.f32.smoothstep(0.026, 0.080, t) * folds(t, a) + hem + 0.0012 * std.f32.sin(a * 3.0 + 1.0) * (1.0 - std.f32.smoothstep(0.0, 0.05, t))
+        let (sn, cs) = std.f32.sin_cos(a)
+        let (middle, way) = arm_at(t)
+        let one = way.cross(space.UP).unit()
+        middle.along(one, cs * r).along(way.cross(one), sn * r)
+    })
+}
+
+/// How a corner of a part moves. Parts 0 to 3 are the fingers.
+pub fn tied(part: u32, q: space.V3) -> Tied {
+    if part < 4 { return tied_finger(q, part.to_u64()) }
+    if part == THUMB { return Tied { one: bike_hands.THUMB, two: bike_hands.PALM, much: std.f32.smoothstep(-0.004, 0.018, on(-0.0400, 0.0040, 0.0330).minus(q).dot(bike_hands.BACK.along(bike_hands.OUT, 0.5).unit())) } }
+    if part == ARM {
+        let round = arm_way().plus(bike_hands.SHOULDER.minus(bike_hands.ELBOW).unit()).unit()
+        return Tied { one: bike_hands.UPPER, two: bike_hands.ARM, much: std.f32.smoothstep(-0.060, 0.060, q.minus(bike_hands.ELBOW).dot(round)) }
+    }
+    // The cuff follows the arm, the hand itself follows the bar.
+    Tied { one: bike_hands.ARM, two: bike_hands.PALM, much: std.f32.smoothstep(-0.022, 0.016, q.minus(bike_hands.WRIST).dot(arm_way())) }
+}
+
+pub const THUMB: u32 = 4
+pub const PALM: u32 = 5
+pub const SLAB: u32 = 6
+pub const ARM: u32 = 7

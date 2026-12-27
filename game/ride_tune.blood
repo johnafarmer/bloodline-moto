@@ -1,0 +1,270 @@
+// Every number that decides how the bike feels, each with what it does. Change these, not the code that reads them.
+namespace ride
+
+pub const STEP: f32 = 1.0 / 120.0
+pub const GRAVITY: f32 = 9.81
+
+// The bike and its rider, as one body. Places are measured from the middle of its weight: right, up, ahead.
+
+pub const MASS: f32 = 190.0
+/// How hard the body is to turn: nose up and down, left and right, and over to the side.
+pub const PITCH_WEIGHT: f32 = 40.0
+pub const YAW_WEIGHT: f32 = 32.0
+pub const ROLL_WEIGHT: f32 = 20.0
+pub const WHEEL: f32 = 0.33
+/// The axles with the suspension hanging free. Standing still they sit about 0.1 m higher.
+pub const FRONT_AHEAD: f32 = 0.80
+pub const REAR_AHEAD: f32 = -0.74
+pub const AXLE_UP: f32 = -0.57
+/// How far the fork leans back, in radians.
+pub const RAKE: f32 = 0.45
+
+// Suspension: one spring and damper for each wheel.
+
+pub const TRAVEL: f32 = 0.30
+/// Newtons a meter at the top of the travel, and how much harder it has grown at the bottom.
+pub const SPRING: f32 = 8200.0
+pub const SPRING_GROWS: f32 = 1.1
+/// Damping when it goes in, when it comes out, and the speed past which it grows slower: this much of before, going in and coming out.
+pub const DAMP_IN: f32 = 1150.0
+pub const DAMP_OUT: f32 = 2300.0
+pub const DAMP_KNEE: f32 = 0.6
+pub const DAMP_PAST_IN: f32 = 0.3
+pub const DAMP_PAST_OUT: f32 = 0.2
+/// How fast a wheel drops back to the ground by its own weight, in meters a second, before the spring pushes.
+pub const DROPS: f32 = 2.2
+/// How soon the damper notices: a wheel is heavy and a tire is soft, so it never feels the finest rattle.
+pub const DAMP_QUICK: f32 = 70.0
+/// The rubber at the end of the travel, and how much of its push it gives back.
+pub const STOP_AT: f32 = 0.255
+pub const STOP_SPRING: f32 = 52000.0
+pub const STOP_DAMP: f32 = 3200.0
+pub const STOP_BACK: f32 = 0.12
+
+/// How soon a wheel, and the whole bike, take a new tilt of the ground for real and not for the flank of a stone.
+pub const TILT_QUICK: f32 = 22.0
+pub const LIES_QUICK: f32 = 12.0
+/// The steepest side a wheel leans on, and the fastest a knock may spin the bike round, in radians a second.
+pub const TILT_MOST: f32 = 0.6
+pub const SPIN_MOST: f32 = 4.5
+
+// Tires. A slip is how far a wheel is from simply rolling, as a share of its speed.
+
+/// The slip at which a tire holds best, along and to the side.
+pub const PEAK_ALONG: f32 = 0.20
+pub const PEAK_SIDE: f32 = 0.19
+/// How much of the best grip is left in a full slide, and how gently it gets there.
+pub const SLIDE_KEEPS: f32 = 0.80
+pub const SLIDE_SOFT: f32 = 0.35
+/// How soon the grip follows the load, up and down.
+pub const LOAD_RISES: f32 = 30.0
+pub const LOAD_FALLS: f32 = 16.0
+/// Below this speed slips are measured against it, so that a standing bike is calm.
+pub const SLOW: f32 = 2.5
+/// How much of the swing of a wheel under a leaning bike its tire feels. A round tire rolls over instead.
+pub const TIRE_ROUND: f32 = 0.2
+pub const FRONT_SPIN_WEIGHT: f32 = 0.55
+pub const REAR_SPIN_WEIGHT: f32 = 0.75
+
+// Engine and gears.
+
+/// Newton meters at the best revs, and those revs in radians a second (6500 a minute).
+pub const TORQUE: f32 = 47.0
+pub const TORQUE_AT: f32 = 680.0
+pub const IDLE: f32 = 190.0
+/// The spark is cut above this (9400 a minute) and comes back a little lower.
+pub const LIMIT: f32 = 985.0
+pub const LIMIT_BACK: f32 = 945.0
+/// Extra revs in top gear, where there is no more shifting up.
+pub const FIFTH: f32 = 120.0
+/// How heavy the flywheel feels: bigger is lazier revs.
+pub const FLYWHEEL: f32 = 0.013
+/// Drag of the closed engine at rest, and what it grows by toward the limiter.
+pub const ENGINE_DRAG: f32 = 2.5
+pub const ENGINE_DRAG_GROWS: f32 = 5.5
+pub const CLUTCH: f32 = 115.0
+/// Turns of the engine for one of the rear wheel, gear by gear.
+pub const GEARS: [f32; 5] = [25.5, 18.8, 14.4, 11.3, 9.0]
+/// A shift: the cut, then the clutch coming back.
+pub const SHIFT_CUT: f32 = 0.075
+pub const SHIFT_BACK: f32 = 0.09
+
+// Brakes and what slows the bike by itself.
+
+/// Newton meters at the wheel.
+pub const FRONT_BRAKE: f32 = 620.0
+pub const REAR_BRAKE: f32 = 260.0
+/// How much harder the brakes bite on the nimble bike, and how much of the dive the rider holds back.
+pub const BRAKE_BITE: f32 = 0.38
+pub const BRAKE_LEVEL: f32 = 0.36
+pub const SLIDE_BRAKE: f32 = 700.0
+/// Air, for the square of the speed.
+pub const AIR_DRAG: f32 = 0.42
+
+// Turning.
+
+/// How much more the bike leans than the turn alone needs: dirt riders push it down and stay up themselves.
+pub const LEAN_OVER: f32 = 1.18
+pub const LEAN_MOST: f32 = 1.02
+/// How much of the grip a full turn asks for. The rest is there for the throttle.
+pub const TURN_SHARE: f32 = 0.88
+/// How quick the bike falls into a lean and stands up again, slow and at 30 m/s, in radians a second of its own swing.
+pub const LEAN_QUICK: f32 = 9.5
+pub const LEAN_QUICK_FAST: f32 = 7.2
+/// The fastest it turns round itself when slow, and the tightest circle, as one over its radius.
+pub const TURN_MOST: f32 = 1.5
+pub const TURN_TIGHT: f32 = 0.40
+/// How firmly the front wheel brings the turn to what the lean asks for.
+pub const TURN_FIRM: f32 = 11.0
+/// How much of the front wheel's push in a turn comes at once, instead of answering the rear.
+pub const TURN_AHEAD: f32 = 0.5
+/// How soon it makes up for a turn that stays too wide.
+pub const TURN_TRIM: f32 = 22.0
+pub const BARS_MOST: f32 = 0.80
+pub const BARS_QUICK: f32 = 28.0
+/// How far the back comes round, in radians: on the slide brake, and on a spinning wheel.
+pub const SLIDE_ANGLE: f32 = 0.55
+pub const POWER_ANGLE: f32 = 0.42
+pub const SLIDE_FIRM: f32 = 4.0
+
+// A bike that goes where it is pointed, for whoever holds the bars. The others ride by the tires alone.
+
+/// How hard it turns with the bars all the way over, as a share of gravity on bare earth, however fast it goes. The tires give what they can, and the rest is help.
+pub const CARVE: f32 = 1.60
+/// The fastest it turns when slow, in radians a second.
+pub const CARVE_ROUND: f32 = 1.2
+/// How soon the way it goes follows the hands, how soon the nose does, and how soon it stops sliding to the side, all a second. Late is worse than weak: somebody late at a bike that is late weaves.
+pub const CARVE_QUICK: f32 = 80.0
+pub const CARVE_NOSE: f32 = 45.0
+pub const CARVE_HOLDS: f32 = 2.0
+/// How far it leans for that: this much of what the turn alone would need, and how quickly. The turn does not wait for it.
+pub const CARVE_LEAN: f32 = 0.45
+pub const CARVE_LEANS: f32 = 6.0
+/// Thrown over fast, a bike leaves the ground: its wheels go up faster than its middle comes down. The rider pushes it down by this much of its weight, and it goes on turning for so many seconds of a hop.
+pub const CARVE_DOWN: f32 = 1.0
+pub const CARVE_HOP: f32 = 0.30
+/// How much harder the rider brings it in line in the air.
+pub const CARVE_FLIES: f32 = 3.0
+/// Pulling away, the rider leans into it: this much of what the gas lifts at the front he holds down, all of it up to the first speed and none from the second, in meters a second. Weight put back lets it rise.
+pub const CARVE_LEVEL: f32 = 0.80
+pub const CARVE_LEVELS: (f32, f32) = (14.0, 30.0)
+/// What a hard turn costs, in meters a second squared, at 30 m/s with the bars all the way over: the tires dig in.
+pub const CARVE_COSTS: f32 = 7.0
+/// How much more it takes to throw off whoever rides it.
+pub const CARVE_FORGIVES: f32 = 1.4
+
+// Hidden help. Each is one number; 0 turns it off.
+
+/// Balance: how much of the tires' push to one side the rider takes up, and the most he can (newton meters).
+pub const HELP_BALANCE: f32 = 0.94
+pub const HELP_BALANCE_MOST: f32 = 4500.0
+/// Arms: how much of the pull of brake and throttle on the nose of a leaned bike the rider holds against. Less, and braking in a turn runs wide.
+pub const HELP_ARMS: f32 = 0.85
+/// Traction: the slip, in shares of the best, at which the throttle is eased. Bigger is wilder.
+pub const HELP_TRACTION: f32 = 3.2
+/// Turning keeps this share of the side grip free, so the front never tucks by itself.
+pub const HELP_FRONT: f32 = 0.94
+/// Braking: how close to the best slip the brakes go before they are held.
+pub const HELP_BRAKES: f32 = 0.96
+/// How much the front brake lets go when the back wheel hardly touches any more.
+pub const HELP_LIGHT: f32 = 0.8
+/// Slide: how firmly the rider's body holds a slide at the angle he asked for.
+pub const HELP_SLIDE: f32 = 8.0
+/// Catch: how hard a slide past the wanted angle is pulled back.
+pub const HELP_CATCH: f32 = 4.0
+/// Front: how much the throttle gives in when the front hangs light in a turn, where it has to steer.
+pub const HELP_STEERS: f32 = 0.75
+/// Slipper: how much of the rear tire's grip the closed engine may use up. More makes the back hop and step out into turns.
+pub const HELP_SLIPPER: f32 = 0.30
+/// Wheelie and stoppie: how high the nose or the tail may come, in radians, before throttle and brake give in. The first number is for a rider who
+/// sits where he sits, the second for one who throws his weight back because he wants it.
+pub const HELP_WHEELIE: f32 = 0.2
+pub const HELP_WHEELIE_ASKED: f32 = 0.75
+pub const HELP_STOPPIE: f32 = 0.32
+/// Legs: how much of the throw of a small wave the rider soaks up with bent knees. Weight back leaves it all in, weight ahead takes more. Past
+/// the second number, in meters a second upward, it is a jump and nobody soaks it up.
+pub const HELP_LEGS: f32 = 0.8
+pub const HELP_LEGS_MOST: f32 = 2.6
+/// In the air a brake never stops a wheel below this share of the speed over the ground, so that it lands rolling.
+pub const HELP_ROLLING: f32 = 0.7
+/// In the air: how hard the bike is brought in line with the ground it will meet, and with the way it flies.
+pub const HELP_LANDING: f32 = 12.0
+pub const HELP_FLIGHT: f32 = 5.0
+/// Less than this in the air is a hop over a ripple, not a jump.
+pub const HOP: f32 = 0.1
+/// Feet: how hard the rider turns a bike that hardly moves.
+pub const HELP_FEET: f32 = 5.0
+
+// The rider's body.
+
+/// How far the rider moves the common weight ahead and back, in meters.
+pub const BODY_REACH: f32 = 0.16
+pub const BODY_QUICK: f32 = 7.0
+/// How much tighter a turn gets with the rider hanging all the way inside.
+pub const BODY_TURN: f32 = 0.12
+/// How far the rider tips the bike in flight, nose and side, in radians. Left alone, the nose follows the seat a little.
+pub const BODY_AIR: f32 = 1.02
+pub const BODY_SIDE: f32 = 1.09
+pub const BODY_SEAT: f32 = 0.45
+/// How quickly the bike follows the hands, and comes back when they let go.
+pub const BODY_SWING: f32 = 11.0
+/// Landing a jump with the bike still this far from the ground's angle throws him.
+pub const BODY_LANDING: f32 = 0.82
+
+// On one wheel.
+
+/// The height, in radians above the ground, at a little gas and at full gas.
+pub const LIFT_LOW: f32 = 0.32
+pub const LIFT_HIGH: f32 = 0.66
+/// How quickly the bike comes to balance and how fast a free front wheel loses its spin, a second.
+pub const LIFT_QUICK: f32 = 6.0
+pub const LIFT_DRAG: f32 = 0.40
+/// Below this many meters a second the clutch is still taking up from rest.
+pub const LIFT_START: f32 = 0.7
+/// Seconds until a full launch rises past balance, and until the rider runs out of reach.
+pub const LIFT_PAST: f32 = 0.88
+pub const LIFT_LOST: f32 = 1.65
+
+// Falling.
+
+/// Hitting the ground faster than this, straight into it, is a fall.
+pub const FALL_LANDING: f32 = 13.5
+/// Landing further off than this is a fall: over to the side, nose or tail, and sideways.
+pub const FALL_LEAN: f32 = 1.12
+pub const FALL_NOSE: f32 = 0.95
+pub const FALL_SIDEWAYS: f32 = 1.15
+/// The nose or the tail this far up in the air is a fall too: nobody holds on to that.
+pub const FALL_LOOP: f32 = 1.1
+/// Whoever rides a nimble bike holds on until it stands on end: the height of the nose over the tail, of 1.
+pub const FALL_STANDS: f32 = 0.995
+/// Lying further over than this, against the ground, is a fall.
+pub const FALL_OVER: f32 = 1.32
+/// Meters a second lost at once to something solid, and to another bike.
+pub const FALL_BUMP: f32 = 6.5
+pub const FALL_SHOVE: f32 = 7.0
+/// Seconds on the ground, and seconds of rolling again before everything is back in hand.
+pub const DOWN_TIME: f32 = 1.05
+pub const BACK_TIME: f32 = 0.40
+/// Seconds after coming back in which nothing knocks the rider off.
+pub const SAFE_TIME: f32 = 1.5
+/// Longer than this in the air is off the mountain.
+pub const LOST_TIME: f32 = 5.0
+
+/// What a kind of ground does: grip, the drag of rolling, fine bumps in meters, and the dust it gives.
+@derive(Copy)
+pub struct Earth {
+    pub grip: f32
+    pub drag: f32
+    pub grain: f32
+    pub dust: f32
+}
+
+pub fn earth(kind: u32) -> Earth {
+    match kind {
+        0 => Earth { grip: 1.0, drag: 0.028, grain: 0.003, dust: 1.0 },
+        1 => Earth { grip: 0.80, drag: 0.050, grain: 0.006, dust: 0.25 },
+        4 => Earth { grip: 0.97, drag: 0.030, grain: 0.003, dust: 0.45 },
+        2 => Earth { grip: 0.66, drag: 0.065, grain: 0.005, dust: 0.8 },
+        _ => Earth { grip: 1.08, drag: 0.018, grain: 0.002, dust: 0.1 },
+    }
+}

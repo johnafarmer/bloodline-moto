@@ -1,0 +1,4 @@
+Package {
+    name: "type"
+    deps: [Dep { name: "shade" }, Dep { name: "stage" }]
+}

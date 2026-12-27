@@ -1,0 +1,468 @@
+// The mountain as the graphics card asks about it: the same ground as `land.blood` and `land_surface.blood`, with the same numbers and the same chance, so
+// what is seen is what the wheels feel. Whoever changes one changes the other.
+namespace land_field
+
+/// The pictures these pieces read, and the places they are bound to.
+pub const HIGH: u32 = 200
+pub const LOOSE: u32 = 201
+pub const HINT: u32 = 202
+pub const TRAIL: u32 = 203
+pub const FAR: u32 = 204
+
+/// The far map: how many places each way, how far apart, and where it begins.
+pub const FAR_MANY: u64 = 257
+pub const FAR_GAP: f32 = 400.0
+pub const FAR_WEST: f32 = -51200.0
+pub const FAR_SOUTH: f32 = 49600.0
+
+/// How the trail lies in its picture: so many meters in a row, four rows for each.
+pub const ROW: u64 = 1024
+pub const PAGES: u64 = 5
+/// The row the hops are in.
+pub const HOPS: u64 = 20
+pub const ROWS: u64 = 21
+
+/// Chance and noise, exactly as in `land_grain.blood`. `foot` is how many meters one point of the picture covers: whatever is smaller fades away.
+pub fn grains() -> shade.Piece {
+    shade.piece("land_grains", [], shade.Glsl"""
+        float foot = 0.0;
+        // Heights are measured from here, the height of the eye, so that small steps are not lost in big numbers.
+        float level = 0.0;
+        // How much of something `size` meters wide can still be seen.
+        float fine(float size) { return clamp(2.0 - 3.4 * foot / size, 0.0, 1.0); }
+        uint hash(ivec2 p, uint seed) {
+          uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + seed * 2246822519u;
+          h = (h ^ (h >> 15)) * 2246822519u; h = (h ^ (h >> 13)) * 3266489917u;
+          return h ^ (h >> 16);
+        }
+        float unit(uint h, int part) { return float((h >> (part * 8)) & 255u) / 256.0; }
+        float corner(uint p) { uint h = (p ^ (p >> 15)) * 3439954283u; return float((h ^ (h >> 16)) & 65535u) * 0.00003051804 - 1.0; }
+        float grain(vec2 p, uint seed) {
+          vec2 f = floor(p), t = p - f; t = t * t * (3.0 - 2.0 * t);
+          uint q = uint(int(f.x)) * 374761393u + uint(int(f.y)) * 668265263u + seed * 2246822519u;
+          return mix(mix(corner(q), corner(q + 374761393u), t.x), mix(corner(q + 668265263u), corner(q + 374761393u + 668265263u), t.x), t.y);
+        }
+        float grain(float x, float z, uint seed) { return grain(vec2(x, z), seed); }
+        // As `grain`, for hills `size` meters apart, gone when they are too small to see.
+        float seen(vec2 p, float size, uint seed) { float k = fine(size); return k > 0.0 ? k * grain(p / size, seed) : 0.0; }
+        float cloud(vec2 p, int many, uint seed) {
+          float sum = 0.0, high = 0.55;
+          for (int k = 0; k < many; k++) { sum += high * grain(p, seed + uint(k)); high *= 0.5; p = vec2(p.x * 1.62 + p.y * 1.18, p.y * 1.62 - p.x * 1.18); }
+          return sum;
+        }
+        float mound(float d) { float t = 1.0 - d * d; return t > 0.0 ? t * t : 0.0; }
+        float wave(float t) { float h = fract(t) * 2.0; return h < 1.0 ? 4.0 * h * (1.0 - h) : -4.0 * (h - 1.0) * (2.0 - h); }
+        """)
+}
+
+/// The wide shape: height, and how it changes toward +x and +z.
+pub fn bed() -> shade.Piece {
+    shade.piece("land_bed", [grains()], shade.Glsl"""
+        uniform highp sampler2D t0_high;
+        uniform highp sampler2D t4_far;
+        vec3 smooth_bed(highp sampler2D map, vec2 at, float gap) {
+          ivec2 most = textureSize(map, 0) - 2;
+          vec2 i = clamp(floor(at + 0.5), vec2(1.0), vec2(most)), t = clamp(at - i, -0.5, 0.5);
+          ivec2 c = ivec2(i);
+          vec3 a = vec3(0.5 * (0.5 - t.x) * (0.5 - t.x), 0.75 - t.x * t.x, 0.5 * (0.5 + t.x) * (0.5 + t.x)), da = vec3(t.x - 0.5, -2.0 * t.x, t.x + 0.5);
+          vec3 b = vec3(0.5 * (0.5 - t.y) * (0.5 - t.y), 0.75 - t.y * t.y, 0.5 * (0.5 + t.y) * (0.5 + t.y)), db = vec3(t.y - 0.5, -2.0 * t.y, t.y + 0.5);
+          vec3 h, d;
+          for (int j = 0; j < 3; j++) {
+            vec3 r = vec3(texelFetch(map, c + ivec2(-1, j - 1), 0).r, texelFetch(map, c + ivec2(0, j - 1), 0).r, texelFetch(map, c + ivec2(1, j - 1), 0).r) - level;
+            h[j] = dot(r, a); d[j] = dot(r, da);
+          }
+          return vec3(dot(h, b), dot(d, b) / gap, -dot(h, db) / gap);
+        }
+        vec2 on_grid(vec2 p) { return vec2(p.x - ${land.WEST}, ${land.SOUTH} - p.y) / ${land.GAP}; }
+        vec3 bed(vec2 p) {
+          vec2 g = on_grid(p), rim = min(g, vec2(${(land.WIDE - 1).to_f32()}, ${(land.DEEP - 1).to_f32()}) - g);
+          float inside = smoothstep(2.0, 40.0, min(rim.x, rim.y));
+          vec3 b = vec3(0.0);
+          if (inside > 0.0) b = smooth_bed(t0_high, g, ${land.GAP}) * inside;
+          if (inside < 1.0) b += smooth_bed(t4_far, vec2(p.x - $FAR_WEST, $FAR_SOUTH - p.y) / $FAR_GAP, $FAR_GAP) * (1.0 - inside);
+          return b;
+        }
+        """)
+}
+
+/// The trail beside a place, and its own ground.
+pub fn way(l: land.Land) -> shade.Piece {
+    shade.piece("land_way", [bed()], shade.Glsl"""
+        uniform highp sampler2D t2_hint;
+        uniform highp sampler2D t3_trail;
+        struct Way { vec3 at; vec2 head; float climb, bend, wide, bank, rough, chop, rim, turns, lane, bare, stony; int hop; };
+        vec4 kept(int meter, int k) { return texelFetch(t3_trail, ivec2(meter & ${(ROW - 1).to_i64().to_i32()}, (meter >> 10) * 4 + k), 0); }
+        // `s` counts from the line's own beginning, behind the start.
+        const float LAST = ${last_of(l.trail)};
+        void line_at(float s, out vec3 at, out vec2 head, out float climb, out float bend) {
+          float c = clamp(s, 0.0, LAST), f = fract(c), g = 1.0 - f, over = s - c;
+          int i = int(c);
+          vec4 a = kept(i, 0), b = kept(i + 1, 0), p = kept(i, 1), q = kept(i + 1, 1); a.y -= level; b.y -= level;
+          float to = f * f * (3.0 - 2.0 * f), leave = f * g * g, into = -f * f * g;
+          at = mix(a.xyz, b.xyz, to) + vec3(p.x, a.w, p.y) * leave + vec3(q.x, b.w, q.y) * into;
+          head = normalize(mix(p.xy, q.xy, f)); climb = mix(a.w, b.w, f); bend = mix(p.z, q.z, f);
+          if (over != 0.0) { at += vec3(head.x, climb, head.y) * over; bend = 0.0; }
+        }
+        // How far along and how far to the right a place is, from a guess.
+        vec2 beside(vec2 p, float guess, int rounds) {
+          float side = 0.0;
+          for (int k = 0; k < rounds; k++) {
+            vec3 at; vec2 head; float climb, bend;
+            line_at(guess, at, head, climb, bend);
+            vec2 d = p - at.xz;
+            side = d.y * head.x - d.x * head.y;
+            guess += dot(d, head) / max(1.0 - bend * side, 0.4);
+          }
+          return vec2(guess, side);
+        }
+        float hint(vec2 p) {
+          vec2 g = floor(on_grid(p) + 0.5);
+          if (g.x < 1.0 || g.y < 1.0 || g.x > ${(land.WIDE - 2).to_f32()} || g.y > ${(land.DEEP - 2).to_f32()}) return -1.0;
+          return texelFetch(t2_hint, ivec2(g), 0).r - 1.0;
+        }
+        Way way_at(float s) {
+          Way w;
+          line_at(s, w.at, w.head, w.climb, w.bend);
+          float c = clamp(s, 0.0, LAST), f = fract(c);
+          int i = int(c);
+          vec4 a = mix(kept(i, 2), kept(i + 1, 2), f), b = kept(i, 3);
+          w.wide = mix(kept(i, 1).w, kept(i + 1, 1).w, f);
+          w.bank = a.x; w.rough = a.y; w.chop = a.z; w.rim = a.w;
+          vec2 e = mix(b.zw, kept(i + 1, 3).zw, f);
+          w.turns = b.x; w.lane = e.x; w.bare = e.y; w.hop = int(floor(b.y)); w.stony = clamp((mix(fract(b.y), fract(kept(i + 1, 3).y), f) - 0.02) / 0.9, 0.0, 1.0);
+          return w;
+        }
+        float ease(float t) { return t * t * (3.0 - 2.0 * t); }
+        float lift(Way w, float s, float side) {
+          if (w.hop < 0) return 0.0;
+          vec4 a = texelFetch(t3_trail, ivec2(w.hop * 2, ${HOPS.to_i64().to_i32()}), 0), b = texelFetch(t3_trail, ivec2(w.hop * 2 + 1, ${HOPS.to_i64().to_i32()}), 0);
+          float u = s - a.x, up = a.y, flat_ = a.z, down = a.w, high = b.x, total = up + flat_ + down;
+          int kind = int(b.y);
+          if (u <= 0.0 || u >= total) return 0.0;
+          if (kind == ${course.ROLLER.to_i32()} || kind == ${course.HOLLOW.to_i32()}) { float t = u < up ? u / up : (total - u) / down; return (kind == ${course.HOLLOW.to_i32()} ? -high : high) * ease(t); }
+          if (u < up) { float t = u / up; return high * t * t; }
+          float v = u - up;
+          if (kind == ${course.BREAK.to_i32()}) {
+            if (v >= flat_) return -${hops.SUNK} * high * (1.0 - ease((v - flat_) / down));
+            float low = ${hops.FOOT} - ${hops.FOOT + hops.SUNK} * ease(v / flat_);
+            return high * (low + (1.0 - low) * (1.0 - ease(min(v / 0.8, 1.0))));
+          }
+          if (v < flat_) {
+            if (kind != ${course.DOUBLE.to_i32()}) return high;
+            float deep = high * 0.8 * ease(clamp(min(v / 2.5, (flat_ - v) / 5.0), 0.0, 1.0));
+            return high - deep * (0.15 + 0.85 * ease(clamp(side / 0.7 + 0.5, 0.0, 1.0)));
+          }
+          float t = (v - flat_) / down;
+          return high * (1.0 - t) * (1.0 - t) * (1.0 + t * 1.2);
+        }
+        // How far the trail's own ground reaches beyond its edge.
+        float reach(float s, float side) {
+          float after = s - ${l.lead + l.trail.stand};
+          return ${surface.REACH} + (side < 0.0 && after > -26.0 && after < 34.0 ? 3.4 * smoothstep(-26.0, -14.0, after) * (1.0 - smoothstep(20.0, 34.0, after)) : 0.0);
+        }
+        // How far outside the bare earth a point is (x), less than nothing on it, and how far right of the middle of the main line (y).
+        vec2 wear(Way w, float along, float side) {
+          float off = side - w.lane - 0.09 * grain(along * 0.21, 0.5, 81u), way = off > 0.0 ? 3.5 : 7.5;
+          float torn = (0.02 + 0.10 * w.bare) * grain(along * 1.7, way, 83u) + 0.03 * grain(along * 5.3, side * 3.0, 84u), bite = (0.02 + 0.24 * w.bare) * smoothstep(0.1, 0.6, grain(along * 0.9, way, 76u));
+          return vec2(abs(off) - w.bare * (1.0 + 0.22 * grain(along * 0.37, 0.5, 82u)) - torn + bite, off);
+        }
+        float step_down(float out_) { return -0.008 * (1.0 - smoothstep(-0.09, 0.04, out_)); }
+        // The same edge for the eye alone: a cut, and outside of a bend the earth that wheels have thrown up, with a rut inside of it.
+        float edge_seen(float out_, float outside) { return outside * (0.110 * mound((out_ - 0.10) / 0.20) - 0.030 * mound((out_ + 0.14) / 0.12)) - 0.036 * (1.0 - smoothstep(-0.07, 0.03, out_)); }
+        // How far behind the lip of a jump a place is, or 99. The lip is broken, so its edge is ragged.
+        float past_lip(Way w, float s, float side) {
+          if (w.hop < 0) return 99.0;
+          vec4 a = texelFetch(t3_trail, ivec2(w.hop * 2, ${HOPS.to_i64().to_i32()}), 0), b = texelFetch(t3_trail, ivec2(w.hop * 2 + 1, ${HOPS.to_i64().to_i32()}), 0);
+          int kind = int(b.y);
+          if (kind == ${course.ROLLER.to_i32()} || kind == ${course.HOLLOW.to_i32()} || b.x < 0.34) return 99.0;
+          return s - a.x - a.y + 0.30 * grain(side / 0.75, 0.5, 71u) + 0.16 * seen(vec2(side, 0.5), 0.22, 72u);
+        }
+        // A scar beside the earth, where somebody went once: short, thin, and gone again after a few meters. 0 to 1.
+        float scar(Way w, float along, float off) {
+          float way = off > 0.0 ? 1.0 : -1.0, there = smoothstep(-0.05, 0.25, grain(along / 60.0, way * 5.5, 79u));
+          if (there <= 0.0) return 0.0;
+          there *= smoothstep(0.32, 0.60, grain(along / 3.1, way * 9.5, 77u));
+          if (there <= 0.0) return 0.0;
+          float line = w.bare + 0.45 + 0.6 * grain(along / 5.0, way * 3.5, 78u);
+          return there * (1.0 - smoothstep(0.02, 0.07 + foot * 0.6, abs(abs(off) - line) - 0.03 * grain(along * 2.0, way, 73u))) * min(0.10 / max(foot, 0.10), 1.0);
+        }
+        // What changes slowly along the trail is worked out once for a point, and its height as often as somebody asks for the slope.
+        struct Cut { float dirt, loose, worn, inside, rough, berm, outside, scar, lip, broad, middle; vec2 wear; };
+        float bare_at(float s) { float c = clamp(s, 0.0, LAST), f = fract(c); int i = int(c); return mix(kept(i, 3).w, kept(i + 1, 3).w, f); }
+        // Where the bare earth widens, at a jump and in bends, no edge says so. Over 20 to 30 meters the turf breaks up into islands, two or three lines run
+        // together, and only the middle is trodden bare. A wheel feels the plain ribbon as in `land_surface.blood`: this only moves the edge that is seen.
+        void fray(Way w, float along, float s, float side, inout Cut c) {
+          if (foot > 0.8) return;
+          float back = min(bare_at(s - 4.0), bare_at(s - 9.0)), wide = max(max(bare_at(s + 6.0) * 0.96, bare_at(s + 13.0) * 0.88), max(bare_at(s + 21.0) * 0.70, bare_at(s - 7.0) * 0.86)), way = c.wear.y > 0.0 ? 1.5 : 6.5;
+          float least = min(w.bare, back), most = max(w.bare, wide); c.broad = smoothstep(0.48, 0.85, most);
+          most += c.broad * (0.10 + 0.95 * smoothstep(-0.25, 0.55, grain(along / 6.1, way, 531u) + 0.4 * grain(along / 1.9, way, 532u)));
+          c.middle = 1.0 - smoothstep(0.30, 1.0, abs(c.wear.y) / max(most, 0.1));
+          float span = most - least, much = smoothstep(0.10, 0.28, span);
+          if (much <= 0.0) return;
+          float t = (c.wear.x + w.bare - least) / span;
+          if (t > 1.9) return;
+          vec2 q = vec2(along, side);
+          float turf = 0.62 * grain(along / 1.45, side / 0.52, 533u) + 0.42 * seen(q * vec2(0.6, 1.0), 0.27, 534u) + 0.24 * seen(q, 0.105, 535u) + 0.10 * seen(q, 0.04, 536u);
+          // Where wheels go, up to two thirds of a meter from the middle, no tuft stands. The lines somebody took come in from the side.
+          float line = 0.62 + 0.42 * grain(along / 12.0, way, 537u);
+          turf -= 1.05 * mound((t - line) * span / 0.17) * smoothstep(-0.35, 0.05, grain(along / 8.0, way, 538u));
+          c.wear.x = mix(c.wear.x, (t + 0.95 * turf * smoothstep(0.66, 0.98, abs(c.wear.y) + 0.06 * turf) - 0.52 - 0.16 * c.broad) * 0.32, much);
+        }
+        Cut cut_of(Way w, float s, float side) {
+          Cut c;
+          float half_ = w.wide * 0.5, along = s - ${l.lead}, outer = w.bank > 0.0 ? -side : side;
+          c.inside = clamp((0.3 * half_ - outer) / half_, 0.0, 1.0) * smoothstep(0.012, 0.045, abs(w.bend));
+          c.rough = min(w.rough + c.inside * 0.55, 1.0);
+          c.wear = wear(w, along, side); c.broad = 0.0; c.middle = 1.0;
+          fray(w, along, s, side, c);
+          c.worn = mound(c.wear.y / 0.54);
+          // A ribbon thinner than a point of the picture still tints it.
+          float soft = 0.015 + 0.6 * foot;
+          c.lip = past_lip(w, s, side);
+          float shoulder = c.lip < 0.5 && c.lip > -14.0 ? smoothstep(-14.0, -9.0, c.lip) * (0.12 + 0.34 * grain(along / 1.7 + side * 0.6, side / 0.55, 48u) + 0.34 * seen(vec2(along, side), 0.48, 47u) + 0.16 * seen(vec2(along, side), 0.17, 46u)) : 0.0;
+          // It is torn at its sides alone: the way of the wheels stays bare.
+          shoulder *= smoothstep(0.66, 0.98, abs(c.wear.y));
+          c.dirt = 1.0 - smoothstep(-soft, soft, c.wear.x + max(shoulder, -0.12) + 0.05 * seen(vec2(along, side), 0.22, 74u) + 0.02 * seen(vec2(along, side), 0.07, 75u));
+          c.loose = c.dirt > 0.0 ? smoothstep(0.30, 0.54, grain(along * 0.11, side * 0.7, 2372314u) + 0.35 * c.inside + 0.3 * w.chop) : 0.0;
+          c.berm = w.bank > 0.0 ? -1.0 : 1.0;
+          // Weak and broken where only the ribbon swings, strong where the course itself bends.
+          c.outside = w.turns * c.wear.y < 0.0 && abs(c.wear.x) < 0.45 && foot < 0.3 ? smoothstep(0.003, 0.010, abs(w.turns)) : 0.0;
+          if (c.outside > 0.0) {
+            float heavy = smoothstep(0.004, 0.015, abs(w.bend)), whole = smoothstep(-0.35, 0.25, grain(along / 1.1, 0.5, 70u) + 0.4 * grain(along / 0.35, 0.5, 62u));
+            c.outside *= mix(0.45 * whole, 0.6 + 0.4 * whole, heavy) * (1.0 - smoothstep(0.03, 0.15, w.rim));
+          }
+          c.scar = scar(w, along, c.wear.y);
+          return c;
+        }
+        // The earth thrown up outside of a bend, and the lumps at the ends of a broken edge, as in `land_surface.blood`.
+        float rim_from(Way w, float along) { return max(w.wide * 0.35, w.lane * (w.bend > 0.0 ? -1.0 : 1.0) + w.bare + 0.12) + 0.10 * grain(along * 0.35, 0.5, 57u); }
+        float rim_of(Way w, float along, float side) {
+          if (w.rim < 0.01) return 0.0;
+          float x = ((w.bend > 0.0 ? -side : side) - rim_from(w, along)) / clamp(w.wide / 2.6, 0.55, 1.0);
+          if (x <= 0.0 || x >= 1.30) return 0.0;
+          float top = 0.86 + 0.22 * grain(along * 0.9, 0.5, 56u) + 0.12 * grain(along * 2.7, x * 2.0, 55u), whole = 0.35 + 0.65 * smoothstep(-0.60, -0.25, grain(along * 0.22, 0.5, 54u));
+          return w.rim * top * whole * smoothstep(0.0, 0.30, x) * (1.0 - smoothstep(0.42, 1.30, x));
+        }
+        float lumps(Way w, float s, float side) {
+          float x = abs(side) - max(w.wide * 0.5 - 0.30, 0.95);
+          if (w.hop < 0 || x <= 0.0 || x >= 1.5) return 0.0;
+          vec4 a = texelFetch(t3_trail, ivec2(w.hop * 2, ${HOPS.to_i64().to_i32()}), 0);
+          float v = s - a.x - a.y;
+          if (abs(v) > 1.3 || int(texelFetch(t3_trail, ivec2(w.hop * 2 + 1, ${HOPS.to_i64().to_i32()}), 0).y) != ${course.BREAK.to_i32()}) return 0.0;
+          return 0.26 * mound((v + 0.45) / 0.85) * smoothstep(0.0, 0.22, x) * (1.0 - smoothstep(0.55, 1.5, x)) * (0.65 + 0.55 * grain(side * 2.1, v * 1.7, 53u));
+        }
+        // The height of the trail's ground. `side` may be a little beside the point `c` was made for. Loose stones are things of their own (`land_loose.blood`).
+        float cut_high(Way w, Cut c, float y, float s, float side, float beside_) {
+          float half_ = w.wide * 0.5, along = s - ${l.lead}, past = abs(side) - half_, on = 1.0 - smoothstep(-0.05, 0.35, past), up_ = lift(w, s, side);
+          float high = y - w.bank * clamp(side, -half_ - 0.6, half_ + 0.6) + up_ * (1.0 - smoothstep(0.0, 2.6, past)), up = clamp((c.berm * side - half_ * 0.25) / (half_ * 0.75 + 0.35), 0.0, 1.0);
+          high += abs(w.bank) * 1.9 * up * up;
+          high += rim_of(w, along, side) + lumps(w, s, side);
+          if (on <= 0.0) return high;
+          float rut = abs(c.wear.y + beside_) / 0.34;
+          high += on * (0.030 * (1.0 - 0.7 * w.rough) + 0.05 * c.inside) * (0.35 * mound(rut / 1.9) - 1.35 * mound(rut)) + step_down(c.wear.x + beside_ * sign(c.wear.y));
+          if (w.chop > 0.02) high += on * w.chop * 0.036 * wave(along / 1.85 + 0.25 * grain(along * 0.2, side, 80u));
+          if (foot < 0.35) high += on * (0.02 * grain(along * 1.15, side * 1.3, 85u) + 0.008 * grain(along * 3.1, side * 3.4, 87u)) * (0.7 + 0.9 * c.rough);
+          return high;
+        }
+        float foot_of(float along, float ahead) {
+          if (ahead <= -4.0 || ahead >= ${surface.BANK}) return 0.0;
+          return smoothstep(-4.0, 10.0, ahead) * (1.0 - smoothstep(${surface.BANK - 30.0}, ${surface.BANK}, ahead)) * smoothstep(-0.22, 0.10, grain(along / 7.0, 0.5, 14306631u));
+        }
+        // Rubble at the foot of the whole bank, over two to three meters: 1 in the middle of it.
+        float rubble_of(float along, float ahead, float past) {
+          if (ahead <= -4.0 || ahead >= ${surface.BANK} || past < 0.0 || past > 4.4) return 0.0;
+          float slid = smoothstep(-0.40, 0.25, grain(along * 0.115, 4.5, 172357122u) + 0.35 * grain(along * 0.37, 4.5, 58u)), clear = smoothstep(28.0, 42.0, ahead) * (1.0 - smoothstep(128.0, 142.0, ahead)), toe = 1.5 - slid * (1.5 - 0.65 * clear);
+          return smoothstep(-4.0, 10.0, ahead) * (1.0 - smoothstep(${surface.BANK - 30.0}, ${surface.BANK}, ahead)) * smoothstep(toe - 0.15, toe + 0.55, past) * (1.0 - smoothstep(2.6, 4.4, past)) * (0.45 + 0.55 * slid);
+        }
+        float pile(float along, float past, float much) {
+          return much <= 0.0 ? 0.0 : 0.55 * much * smoothstep(0.35, 1.3, past) * smoothstep(-0.25, 0.55, grain(along * 0.8, past * 0.9, 52u) + 0.4 * grain(along * 2.1, past * 2.3, 51u));
+        }
+        // How much of the pale wall is drawn as rock of its own (`land_wall.blood`), which stands in front of the ground here. Then where its face begins, and
+        // how far from it broken rock lies, as in `land_surface.blood`.
+        float skinned(float along) {
+          float t = (along - ${l.wall_from}) / ${l.wall_to - l.wall_from};
+          return t <= 0.0 || t >= 1.0 ? 0.0 : smoothstep(0.08, 0.30, smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.82, 1.0, t)));
+        }
+        float face_from(float along) { return 1.15 + 0.7 * grain(along * 0.09, 0.5, 137663987u) + 0.35 * grain(along * 0.5, 0.5, 96u); }
+        float strewn(float along) { return 0.40 + 1.55 * smoothstep(-0.25, 0.55, grain(along / 7.3, 0.5, 78065322u) + 0.5 * grain(along / 2.6, 0.5, 41u)); }
+        // Outcrops on the bank before the wall, as in `land_wall.blood`.
+        float banked(float along) {
+          float ahead = ${l.wall_from} - along;
+          return ahead <= 4.0 || ahead >= 168.0 ? 0.0 : smoothstep(4.0, 10.0, ahead) * (1.0 - smoothstep(156.0, 168.0, ahead)) * smoothstep(-0.34, -0.10, grain(along / 15.0, 0.5, 164719187u));
+        }
+        float ledge(float along, float past, float much) {
+          if (much <= 0.0 || past < 0.8 || past > 5.5) return 0.0;
+          float face = past - 1.75 - 0.80 * grain(along * 0.17, 0.5, 81449227u) - 0.32 * grain(along * 0.8, 0.5, 68u), joint = 1.0 - 0.6 * mound(grain(along * 0.55, 2.5, 65u) * 5.0);
+          float up = clamp(face / 0.14, 0.0, 1.0) * (0.72 + 0.30 * grain(along * 0.4, 1.5, 64u)) + clamp((face - 0.80) / 0.16, 0.0, 1.0) * 0.45;
+          return much * joint * up * (1.0 - smoothstep(1.2, 2.8, face));
+        }
+        float wall(float along, float past, float t) {
+          if (t <= 0.0 || t >= 1.0 || past < 0.5 || past > 34.0) return 0.0;
+          float ends = smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.82, 1.0, t));
+          float face = past - 0.8 - 0.7 * grain(along * 0.09, 0.5, 137663987u) - 0.35 * grain(along * 0.5, 0.5, 96u);
+          float notch = 1.0 - 0.55 * mound(grain(along * 0.07, 7.5, 56221955u) * 6.0), s = clamp(face / 0.75, 0.0, 4.0), i = floor(s);
+          return 8.5 * ends * notch * (i + min((s - i) * 2.6, 1.0)) / 4.0 * (0.86 + 0.14 * grain(along * 0.21, 3.5, 70785212u)) * (1.0 - smoothstep(5.0, 34.0, past));
+        }
+        """)
+}
+
+/// The last place the card may ask for: a step must have a meter after it.
+priv fn last_of(t: trail.Trail) -> f32 {
+    let (from, to) = t.ends()
+    to - from - 0.01
+}
+
+/// All of the ground: its height, and what it is made of.
+pub fn ground_piece(l: land.Land) -> shade.Piece {
+    // Another shape beside the trail, when the place has one.
+    let needs: Vec<shade.Piece> = [way(l), land_sward.piece()]
+    let bank: str = ""
+    let approach = if l.place() == .Dolomites { dolomites.approach() } else { "" }
+    if place.bank(l.place()) is .Some(own) {
+        needs.push(own)
+        bank = " h = bank(vec2(along, near.y), past, y, h);"
+    }
+    shade.piece("land_ground", needs, shade.Glsl"""
+        uniform highp sampler2D t1_loose;
+        // `face` is where a point is on the rock: on a wall that is along it and up it, not across the map. The last ones are kept for asking the height again.
+        struct Ground { float high, turf, scree, bare, slab, dirt, loose, worn, slope; vec2 face; float broken, sheer, paths, bald, trod, stony, rim, heap, gap, thrown, hollow, grit, dusk; vec2 near; bool out_there, on_trail; Cut cut; };
+        float broken(vec2 p) { return grain(p / 26.0, 31u) * 0.55 + grain(p / 6.5, 32u) * 0.33 + seen(p, 1.9, 33u) * 0.16; }
+        // What the mountain is made of here. `b` is its wide shape.
+        void made_of(inout Ground g, vec2 p, vec3 b, float past) {
+          float clear = smoothstep(14.0, 38.0, past + 9.0 * grain(p / 12.0, 19u));
+          g.slope = length(b.yz);
+          float lie = texture(t1_loose, (on_grid(p) + 0.5) / vec2(textureSize(t1_loose, 0))).r;
+          lie = lie > 0.0 ? smoothstep(0.25, 0.75, lie + (foot < 0.5 ? 0.35 * (1.0 - smoothstep(0.12, 0.5, foot)) * grain(p / 3.7, 37u) : 0.0)) : 0.0;
+          g.bare = g.slope > 1.1 ? clear * smoothstep(1.84, 1.98, g.slope + 0.25 * grain(p / 27.0, 21u) + 0.20 * grain(p / 6.3, 18u) + 0.10 * seen(p, 1.9, 17u)) : 0.0;
+          g.scree = lie * (1.0 - g.bare);
+          g.turf = 1.0 - max(g.bare, g.scree);
+          g.paths = smoothstep(0.27, 0.42, g.slope) * (1.0 - smoothstep(0.55, 0.75, g.slope)) * g.turf * fine(3.0);
+          if (g.paths > 0.0) g.paths *= ${land.HOOF} * clamp(0.35 + grain(p / 24.0, 20u), 0.0, 1.0);
+          // On a steep side limestone breaks through the grass.
+          g.sheer = g.turf * clear * smoothstep(0.72, 1.0, g.slope);
+          g.broken = foot < 4.0 && g.sheer > 0.0 ? broken(p) : 0.0;
+          g.slab = g.broken > 0.52 ? smoothstep(0.05, 0.35, (g.broken - 0.52) * 22.0) * g.sheer * fine(9.0) : 0.0;
+          if (g.slope > 0.95) g.face = vec2(abs(b.y) > abs(b.z) ? p.y : p.x + 900.0, b.x + level);
+        }
+        // How much the ground stands over its wide shape.
+        float rise(Ground g, vec2 p, float high) {
+          float up = 0.0;
+          if (g.turf > 0.0) {
+            up += g.turf * (0.42 * seen(p, 13.0, 22u) + 0.12 * seen(p, 4.1, 23u) + 0.035 * seen(p, 1.2, 24u));
+            if (g.paths > 0.0) up += g.paths * wave((high + level) / 1.1 + 1.6 * grain(p / 9.0, 25u));
+          }
+          if (g.scree > 0.0) up += g.scree * (0.16 * seen(p, 2.4, 26u) + 0.07 * seen(p, 0.8, 27u));
+          if (g.bare > 0.0) {
+            up += g.bare * 0.8 * seen(p, 7.0, 28u);
+            float k = fine(3.4), kk = fine(5.5);
+            if (k > 0.0) up += g.bare * k * 0.5 * clamp(grain((high + level) / 3.4 + 0.5 * grain(p / 23.0, 30u), (p.x + p.y) / 70.0, 36u) * 3.0, -1.0, 1.0);
+            if (kk > 0.0) up += g.bare * kk * 0.35 * grain((p.x - p.y) / 5.5, (high + level) / 11.0, 29u);
+          }
+          if (g.broken > 0.46) {
+            float s = (broken(p) - 0.52) * 22.0;
+            if (s > 0.0) up += g.sheer * (0.42 + 0.30 * seen(p, 3.1, 35u) + 0.16 * seen(p, 1.1, 34u) + 0.12 * min(s, 3.0)) * min(s * 1.6, 1.0);
+          }
+          return up;
+        }
+        // The height of a point close by. `high` is the wide shape there, `y` the height of the trail's middle, `near` how far along it and to the side.
+        float height_of(Ground g, vec2 p, float high, Way w, float y, vec2 near, float beside_) {
+          float h = high;
+          if (g.out_there) {
+            h += rise(g, p, high);
+            float past = abs(near.y) - w.wide * 0.5, along = near.x - ${l.lead}, t = (along - ${l.wall_from}) / ${l.wall_to - l.wall_from};
+            if (near.y < 0.0 && past < 34.0 && t > 0.0 && t < 1.0) h += wall(along, past, t) * (1.0 - skinned(along) * (1.0 - smoothstep(5.3, 6.1, past)));
+            if (near.y < 0.0 && past < 3.2) h -= 2.6 * banked(along) * smoothstep(1.2, 1.9, past) * (1.0 - smoothstep(2.6, 3.1, past));
+            if (near.y < 0.0 && past < 5.5) h += ledge(along, past, foot_of(along, ${l.wall_from} - along)) + pile(along, past, rubble_of(along, ${l.wall_from} - along, past));$bank
+          }
+          if (!g.on_trail) return h;
+          float far = reach(near.x, near.y);
+          return mix(h, cut_high(w, g.cut, y, near.x, near.y, beside_), 1.0 - smoothstep(far - ${surface.REACH - 0.25}, far, abs(near.y) - w.wide * 0.5));
+        }
+        // Around the lip of a jump and behind it hardly any turf is left.
+        float lip_bald(Way w, vec2 near) { float v = past_lip(w, near.x, near.y); return 0.42 * smoothstep(-1.5, 0.0, v) * (1.0 - smoothstep(2.0, 6.0, v)); }
+        // How far the turf is worn through, 0 to 1. Beside the earth it is broken for a few meters on one side, then on the other, then not at all, wide where
+        // much is ridden and at the lip of a jump; elsewhere there is a patch now and then. Tufts still stand in it, so nothing has an outline. `edge` is how
+        // far outside the bare earth a point is.
+        float worn_through(vec2 p, float edge, Way w, vec2 near, float scarred, float rubble_, out float rim) {
+          float way = near.y > 0.0 ? 4.5 : 11.5, many = smoothstep(0.22, 0.75, w.bare), past = abs(near.y) - w.wide * 0.5, v = 0.30 * grain(p / 21.0, 303u) - 0.12;
+          if (edge < 3.0) {
+            float uneven = smoothstep(-0.10, 0.50, grain(near.x / 8.3, way, 304u) + 0.45 * grain(near.x / 2.9, way, 311u));
+            v += (1.0 - smoothstep(0.0, 0.35 + 1.9 * many * uneven, edge)) * (0.08 + uneven * (0.40 * many + 0.35 * w.stony) + 0.22 * w.stony) + (w.hop >= 0 && w.bare < 0.5 ? lip_bald(w, near) * (0.35 + 0.65 * uneven) : 0.0);
+          }
+          v += 0.60 * rubble_ + 0.30 * grain(p / 2.3, 301u) + 0.20 * grain(p / 0.75, 302u);
+          float bald = 0.0; rim = 0.0;
+          if (v > 0.12) {
+            float wear = 0.95 * v + 0.42 * seen(p, 0.34, 305u) + 0.34 * seen(p, 0.13, 306u);
+            // The roots hang over the exposed soil. The cut casts a narrow shadow inside each patch.
+            rim = mound((wear - 0.52) / 0.19) * fine(0.20);
+            bald = smoothstep(0.40, 0.62 + foot, wear);
+          }
+          if (past > 0.8 && past < 9.0) {
+            float way = near.y > 0.0 ? 5.5 : 15.5, line = 4.2 + 2.6 * grain(near.x / 47.0, way, 306u) + 0.35 * grain(near.x / 6.0, way, 307u), there = smoothstep(0.0, 0.3, grain(near.x / 85.0, way, 308u)) * smoothstep(-0.1, 0.25, grain(near.x / 7.0, way, 310u)) * 0.7;
+            if (there > 0.0) bald = max(bald, there * (1.0 - smoothstep(0.05, 0.13 + foot * 0.6, abs(past - line) - 0.07 * grain(near.x / 1.3, way, 309u))) * min(0.22 / max(foot, 0.22), 1.0));
+          }
+          return max(bald, 0.55 * scarred);
+        }
+        // The grass, stones and riders stand on the trail even where it crosses a hollow.
+        // Keep its height through the two-meter cells, then let it meet the hill as the last trail samples go.
+        float drawn_height(Ground g, float hill) {
+          return mix(g.high, hill, g.on_trail ? smoothstep(2.0, 4.0, foot) : 0.0);
+        }
+        // Everything about a point. `near` is how far along the trail and to its side it is, with a side of 999 where there is none.
+        Ground ground_of(vec2 p, vec3 b, bool by, Way w, float y, vec2 near) {
+          Ground g; g.turf = 1.0; g.scree = g.bare = g.slab = g.dirt = g.loose = g.worn = g.slope = g.broken = g.sheer = g.paths = g.bald = g.trod = g.stony = g.rim = g.heap = g.gap = g.thrown = g.hollow = g.grit = g.dusk = 0.0; g.near = near; g.face = p;
+          float past = by ? abs(near.y) - w.wide * 0.5 : 999.0, edge = 99.0;
+          g.out_there = past > -0.4; g.on_trail = by && past < reach(near.x, near.y);
+          if (g.out_there) made_of(g, p, b, past);
+          if (g.on_trail) { g.cut = cut_of(w, near.x, near.y); g.dirt = g.cut.dirt; g.loose = g.cut.loose; g.worn = g.cut.worn; edge = g.cut.wear.x; g.stony = w.stony * (1.0 - smoothstep(0.6, 1.8, past)); g.trod = 1.0 - smoothstep(-0.5, 0.7, past);
+            // Under the edge of the turf it is dark, here and there and not all along, and most of all in the rut outside of a bend.
+            if (edge < 0.0 && edge > -0.32 && foot < 0.09) {
+              float torn = smoothstep(-0.05, 0.40, grain(near / vec2(0.8, 0.5), 69u) + 0.5 * g.cut.outside);
+              g.rim = (1.0 - smoothstep(0.0, 0.05 + 0.05 * w.bare + 0.20 * g.cut.outside * g.cut.outside, -edge)) * max(g.cut.wear.y > 0.0 ? 1.0 : 0.55, g.cut.outside) * torn * fine(0.14);
+            }
+            g.heap = g.cut.outside * mound((edge - 0.09) / 0.17);
+            // Up to the rim of a bend all is ridden bare. The rim is loose earth, pale on top, and dark at its foot, where it hangs over.
+            g.hollow = smoothstep(0.03, 0.20, w.rim);
+            if (w.rim > 0.02) {
+              float narrow = clamp(w.wide / 2.6, 0.55, 1.0), x = ((w.bend > 0.0 ? -near.y : near.y) - rim_from(w, near.x - ${l.lead})) / narrow, much = smoothstep(0.04, 0.16, w.rim), torn = 0.30 * grain(near / vec2(1.3, 0.7), 50u) + 0.22 * seen(near, 0.31, 49u);
+              // Only on the outer side of the bare earth, with a tuft left here and there before the rim, and torn where the rim runs out into the grass.
+              if ((w.bend > 0.0 ? -g.cut.wear.y : g.cut.wear.y) > 0.0) {
+                g.thrown = much * (1.0 - smoothstep(0.50, 0.90, x + torn)) * (x < 0.0 ? 1.0 - smoothstep(0.24, 0.40, torn + 0.45 * (1.0 - narrow)) : 1.0);
+                g.heap = max(g.heap, much * mound((x - 0.45) / 0.25));
+              }
+              g.rim = max(g.rim, much * mound((x - 0.03) / 0.20) * (0.75 + 0.5 * torn));
+            }
+            // Behind a broken lip lies a gap of shade.
+            if (g.cut.lip < 9.0) g.gap = smoothstep(-0.03, 0.05, g.cut.lip) * (1.0 - smoothstep(0.45, 1.25, g.cut.lip)) * (1.0 - smoothstep(0.95, 1.5, abs(g.cut.wear.y)));
+          }
+          if (!by) { w.wide = 0.0; w.bare = 0.0; }
+          if (g.turf > 0.0 && foot < 1.2) {
+            float rim, fallen = by && near.y < 0.0 && past < 5.0 ? rubble_of(near.x - ${l.lead}, ${l.wall_from} - near.x + ${l.lead}, past) : 0.0;
+            g.bald = g.turf * worn_through(p, edge, w, near, g.on_trail ? g.cut.scar : 0.0, fallen, rim);
+            if (past > 1.5) g.bald = max(g.bald, 0.60 * g.turf * trodden(p, b.x + level, g.slope));
+            g.rim = max(g.rim, rim * (1.0 - g.dirt));
+          }
+          g.bald = max(g.bald, g.turf * g.thrown);
+          // At the foot of the pale wall the turf thins out between broken rock, and right under the face there is shade.
+          if (by && near.y < 0.0 && past > -1.0 && past < 5.0) {
+            float along = near.x - ${l.lead}, wall_ = skinned(along), much = max(wall_, banked(along));
+            if (much > 0.0) {
+              float from = (wall_ > 0.0 ? face_from(along) + 0.30 : 1.45) - past, uneven = 0.55 * seen(p, 0.75, 42u) + 0.40 * seen(p, 0.26, 43u) + 0.20 * seen(p, 0.09, 44u);
+              g.grit = much * (1.0 - smoothstep(0.50, 0.86, max(from, 0.0) / strewn(along) + uneven + 0.95 * smoothstep(-0.42, 0.02, grain(p / 1.35, 66u) + 0.6 * uneven))); g.dusk = much * (1.0 - smoothstep(0.02, 0.50, from + 0.25 * uneven));
+              g.bald = max(g.bald, g.turf * g.grit);
+            }
+          }
+          g.high = height_of(g, p, b.x, w, y, near, 0.0);
+          if (by && near.y < 0.0 && past > 0.5 && past < 34.0) {
+            float along = near.x - ${l.lead}, up = wall(along, past, (along - ${l.wall_from}) / ${l.wall_to - l.wall_from});
+            float face = smoothstep(0.2, 0.6, up) * max(1.0 - smoothstep(4.5, 6.0, past), smoothstep(2.6, 3.4, up));
+            // In front of the pale wall lies earth, and on top of it turf climbs down between slabs.
+            face *= 1.0 - skinned(along) * (past < 5.4 ? 1.0 : 1.0 - smoothstep(0.05, 0.22, grain(p / 5.1, 64u) + 0.5 * grain(p / 1.7, 65u) - 0.10));
+            g.bare = max(g.bare, face); g.turf *= 1.0 - face;
+            if (up > 0.05 && past < 6.0) g.face = vec2(near.x + 500.0, g.high + level);
+          }
+          ${approach}
+          return g;
+        }
+        """)
+}
